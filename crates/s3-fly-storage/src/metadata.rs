@@ -1,0 +1,864 @@
+use chrono::{DateTime, Duration, Utc};
+use parking_lot::RwLock;
+use s3_fly_core::{
+    validate_bucket_name, BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, LifecycleRule,
+    MultipartPart, MultipartUpload, ObjectMetadata, Result, S3FlyError, VersioningState,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CatalogSnapshot {
+    pub buckets: BTreeMap<String, BucketConfig>,
+    /// bucket -> key -> versions (chronological; last entry is latest)
+    pub objects: BTreeMap<String, BTreeMap<String, Vec<ObjectMetadata>>>,
+    pub multipart_uploads: BTreeMap<String, MultipartUpload>,
+}
+
+/// Paginated result of S3 `ListObjectsV2`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListObjectsResult {
+    pub bucket: String,
+    pub prefix: String,
+    pub delimiter: Option<String>,
+    pub max_keys: usize,
+    pub is_truncated: bool,
+    pub next_continuation_token: Option<String>,
+    pub contents: Vec<ObjectMetadata>,
+    pub common_prefixes: Vec<String>,
+}
+
+/// Crash-safe persistent S3 catalog supporting buckets, versioning, delete markers,
+/// multipart uploads, lifecycle rules, tagging, bucket policy, CORS, and gossip CRDT merge.
+pub struct MetadataStore {
+    root: PathBuf,
+    catalog_path: PathBuf,
+    state: RwLock<CatalogSnapshot>,
+}
+
+impl MetadataStore {
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        fs::create_dir_all(&root)?;
+        fs::create_dir_all(root.join("multipart"))?;
+        let catalog_path = root.join("catalog.json");
+
+        let state = if catalog_path.exists() {
+            let raw = fs::read_to_string(&catalog_path)?;
+            serde_json::from_str(&raw).map_err(|e| S3FlyError::Serialization(e.to_string()))?
+        } else {
+            CatalogSnapshot::default()
+        };
+
+        Ok(Self {
+            root,
+            catalog_path,
+            state: RwLock::new(state),
+        })
+    }
+
+    fn persist_locked(&self, snap: &CatalogSnapshot) -> Result<()> {
+        let json =
+            serde_json::to_vec_pretty(snap).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+        let tmp = self.root.join(format!("catalog.{}.tmp", Uuid::new_v4()));
+        {
+            let mut f = File::create(&tmp)?;
+            f.write_all(&json)?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, &self.catalog_path)?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Bucket Operations
+    // -------------------------------------------------------------------------
+
+    pub fn create_bucket(&self, name: &str, erasure_profile: ErasureProfile) -> Result<BucketConfig> {
+        validate_bucket_name(name)?;
+        let mut guard = self.state.write();
+        if guard.buckets.contains_key(name) {
+            return Err(S3FlyError::BucketAlreadyOwnedByYou(name.to_string()));
+        }
+        let cfg = BucketConfig::new(name, erasure_profile);
+        guard.buckets.insert(name.to_string(), cfg.clone());
+        guard.objects.entry(name.to_string()).or_default();
+        self.persist_locked(&guard)?;
+        Ok(cfg)
+    }
+
+    pub fn delete_bucket(&self, name: &str) -> Result<()> {
+        let mut guard = self.state.write();
+        if !guard.buckets.contains_key(name) {
+            return Err(S3FlyError::NoSuchBucket(name.to_string()));
+        }
+        let has_live = guard
+            .objects
+            .get(name)
+            .map(|objs| objs.values().any(|vs| !vs.is_empty()))
+            .unwrap_or(false);
+        if has_live {
+            return Err(S3FlyError::BucketNotEmpty(name.to_string()));
+        }
+        guard.buckets.remove(name);
+        guard.objects.remove(name);
+        self.persist_locked(&guard)?;
+        Ok(())
+    }
+
+    pub fn get_bucket(&self, name: &str) -> Result<BucketConfig> {
+        let guard = self.state.read();
+        guard
+            .buckets
+            .get(name)
+            .cloned()
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))
+    }
+
+    pub fn list_buckets(&self) -> Vec<BucketConfig> {
+        self.state.read().buckets.values().cloned().collect()
+    }
+
+    pub fn set_bucket_versioning(&self, name: &str, versioning: VersioningState) -> Result<()> {
+        let mut guard = self.state.write();
+        let b = guard
+            .buckets
+            .get_mut(name)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
+        b.versioning = versioning;
+        self.persist_locked(&guard)
+    }
+
+    pub fn set_bucket_encryption(&self, name: &str, encryption: EncryptionConfig) -> Result<()> {
+        let mut guard = self.state.write();
+        let b = guard
+            .buckets
+            .get_mut(name)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
+        b.encryption = encryption;
+        self.persist_locked(&guard)
+    }
+
+    pub fn set_bucket_lifecycle(&self, name: &str, rules: Vec<LifecycleRule>) -> Result<()> {
+        let mut guard = self.state.write();
+        let b = guard
+            .buckets
+            .get_mut(name)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
+        b.lifecycle_rules = rules;
+        self.persist_locked(&guard)
+    }
+
+    pub fn set_bucket_tags(&self, name: &str, tags: BTreeMap<String, String>) -> Result<()> {
+        let mut guard = self.state.write();
+        let b = guard
+            .buckets
+            .get_mut(name)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
+        b.tags = tags;
+        self.persist_locked(&guard)
+    }
+
+    pub fn set_bucket_policy(&self, name: &str, policy: Option<String>) -> Result<()> {
+        let mut guard = self.state.write();
+        let b = guard
+            .buckets
+            .get_mut(name)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
+        b.policy_json = policy;
+        self.persist_locked(&guard)
+    }
+
+    pub fn set_bucket_cors(&self, name: &str, rules: Vec<CorsRule>) -> Result<()> {
+        let mut guard = self.state.write();
+        let b = guard
+            .buckets
+            .get_mut(name)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
+        b.cors_rules = rules;
+        self.persist_locked(&guard)
+    }
+
+    // -------------------------------------------------------------------------
+    // Object Metadata & Versioning Operations
+    // -------------------------------------------------------------------------
+
+    pub fn put_object_meta(&self, mut meta: ObjectMetadata) -> Result<ObjectMetadata> {
+        let mut guard = self.state.write();
+        let versioning = guard
+            .buckets
+            .get(&meta.bucket)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(meta.bucket.clone()))?
+            .versioning;
+
+        let versions = guard
+            .objects
+            .entry(meta.bucket.clone())
+            .or_default()
+            .entry(meta.key.clone())
+            .or_default();
+
+        match versioning {
+            VersioningState::Enabled => {
+                for existing in versions.iter_mut() {
+                    existing.is_latest = false;
+                }
+                meta.is_latest = true;
+                versions.push(meta.clone());
+            }
+            VersioningState::Suspended => {
+                for existing in versions.iter_mut() {
+                    existing.is_latest = false;
+                }
+                versions.retain(|v| v.version_id != "null");
+                meta.version_id = "null".to_string();
+                meta.is_latest = true;
+                versions.push(meta.clone());
+            }
+            VersioningState::Disabled => {
+                meta.version_id = "null".to_string();
+                meta.is_latest = true;
+                versions.clear();
+                versions.push(meta.clone());
+            }
+        }
+
+        self.persist_locked(&guard)?;
+        Ok(meta)
+    }
+
+    pub fn get_object_meta(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+    ) -> Result<ObjectMetadata> {
+        let guard = self.state.read();
+        if !guard.buckets.contains_key(bucket) {
+            return Err(S3FlyError::NoSuchBucket(bucket.to_string()));
+        }
+        let versions = guard
+            .objects
+            .get(bucket)
+            .and_then(|m| m.get(key))
+            .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?;
+
+        let meta = match version_id {
+            Some(vid) => versions
+                .iter()
+                .find(|v| v.version_id == vid)
+                .ok_or_else(|| S3FlyError::NoSuchVersion(vid.to_string()))?,
+            None => versions
+                .iter()
+                .rev()
+                .find(|v| v.is_latest)
+                .or_else(|| versions.last())
+                .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?,
+        };
+
+        if meta.is_delete_marker {
+            return Err(S3FlyError::NoSuchKey(format!("{key} (delete marker)")));
+        }
+        Ok(meta.clone())
+    }
+
+    pub fn record_object_access(&self, bucket: &str, key: &str, version_id: &str) -> u64 {
+        let mut guard = self.state.write();
+        if let Some(versions) = guard.objects.get_mut(bucket).and_then(|m| m.get_mut(key)) {
+            if let Some(v) = versions.iter_mut().find(|v| v.version_id == version_id) {
+                v.access_count += 1;
+                v.last_accessed = Utc::now();
+                return v.access_count;
+            }
+        }
+        0
+    }
+
+    pub fn update_object_shards(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: &str,
+        shard_index: usize,
+        assigned_nodes: Vec<String>,
+    ) -> Result<()> {
+        let mut guard = self.state.write();
+        if let Some(versions) = guard.objects.get_mut(bucket).and_then(|m| m.get_mut(key)) {
+            if let Some(v) = versions.iter_mut().find(|v| v.version_id == version_id) {
+                if let Some(s) = v.shards.get_mut(shard_index) {
+                    s.assigned_nodes = assigned_nodes;
+                    self.persist_locked(&guard)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_object_tags(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+        tags: BTreeMap<String, String>,
+    ) -> Result<()> {
+        let mut guard = self.state.write();
+        if !guard.buckets.contains_key(bucket) {
+            return Err(S3FlyError::NoSuchBucket(bucket.to_string()));
+        }
+        let versions = guard
+            .objects
+            .get_mut(bucket)
+            .and_then(|m| m.get_mut(key))
+            .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?;
+
+        let target = match version_id {
+            Some(vid) => versions
+                .iter_mut()
+                .find(|v| v.version_id == vid)
+                .ok_or_else(|| S3FlyError::NoSuchVersion(vid.to_string()))?,
+            None => versions
+                .iter_mut()
+                .rev()
+                .find(|v| v.is_latest)
+                .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?,
+        };
+        target.tags = tags;
+        self.persist_locked(&guard)
+    }
+
+    /// Delete an object or a specific version.
+    /// If `force_ransomware_protection` is true, automatically enables versioning & inserts a
+    /// recoverable DeleteMarker instead of destroying data!
+    pub fn delete_object(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+        force_ransomware_protection: bool,
+    ) -> Result<(bool, Option<String>)> {
+        let mut guard = self.state.write();
+        let bucket_cfg = guard
+            .buckets
+            .get_mut(bucket)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(bucket.to_string()))?;
+
+        if force_ransomware_protection && bucket_cfg.ransomware_shield {
+            bucket_cfg.versioning = VersioningState::Enabled;
+        }
+        let versioning = bucket_cfg.versioning;
+        let erasure_profile = bucket_cfg.erasure_profile;
+
+        let bucket_map = guard.objects.entry(bucket.to_string()).or_default();
+
+        if let Some(vid) = version_id {
+            if let Some(versions) = bucket_map.get_mut(key) {
+                let before = versions.len();
+                versions.retain(|v| v.version_id != vid);
+                if versions.len() < before {
+                    if let Some(last) = versions.last_mut() {
+                        last.is_latest = true;
+                    }
+                    if versions.is_empty() {
+                        bucket_map.remove(key);
+                    }
+                    self.persist_locked(&guard)?;
+                    return Ok((false, Some(vid.to_string())));
+                }
+            }
+            return Ok((false, None));
+        }
+
+        match versioning {
+            VersioningState::Enabled | VersioningState::Suspended => {
+                let versions = bucket_map.entry(key.to_string()).or_default();
+                for v in versions.iter_mut() {
+                    v.is_latest = false;
+                }
+                let dm_id = if versioning == VersioningState::Enabled {
+                    Uuid::new_v4().to_string()
+                } else {
+                    "null".to_string()
+                };
+                let now = Utc::now();
+                versions.push(ObjectMetadata {
+                    bucket: bucket.to_string(),
+                    key: key.to_string(),
+                    version_id: dm_id.clone(),
+                    is_delete_marker: true,
+                    is_latest: true,
+                    size: 0,
+                    etag: String::new(),
+                    content_type: String::new(),
+                    blake3_root: String::new(),
+                    user_metadata: BTreeMap::new(),
+                    tags: BTreeMap::new(),
+                    storage_class: "STANDARD".to_string(),
+                    encrypted: false,
+                    sse_nonce: None,
+                    created_at: now,
+                    erasure_profile,
+                    encoded_payload_len: 0,
+                    shards: Vec::new(),
+                    access_count: 0,
+                    last_accessed: now,
+                });
+                self.persist_locked(&guard)?;
+                Ok((true, Some(dm_id)))
+            }
+            VersioningState::Disabled => {
+                bucket_map.remove(key);
+                self.persist_locked(&guard)?;
+                Ok((false, None))
+            }
+        }
+    }
+
+    /// Standard S3 `ListObjectsV2` with `prefix`, `delimiter`, `max_keys`, and `continuation_token`.
+    pub fn list_objects_v2(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        delimiter: Option<&str>,
+        max_keys: usize,
+        continuation_token: Option<&str>,
+    ) -> Result<ListObjectsResult> {
+        let guard = self.state.read();
+        if !guard.buckets.contains_key(bucket) {
+            return Err(S3FlyError::NoSuchBucket(bucket.to_string()));
+        }
+
+        let max_keys = max_keys.clamp(1, 1000);
+        let mut contents = Vec::new();
+        let mut common_prefixes = BTreeSet::new();
+        let mut is_truncated = false;
+        let mut next_token = None;
+
+        if let Some(bucket_objs) = guard.objects.get(bucket) {
+            for (key, versions) in bucket_objs.iter() {
+                if !key.starts_with(prefix) {
+                    continue;
+                }
+                if let Some(token) = continuation_token {
+                    if key.as_str() <= token {
+                        continue;
+                    }
+                }
+                let Some(latest) = versions.iter().rev().find(|v| v.is_latest) else {
+                    continue;
+                };
+                if latest.is_delete_marker {
+                    continue;
+                }
+
+                if let Some(delim) = delimiter {
+                    if !delim.is_empty() {
+                        let rest = &key[prefix.len()..];
+                        if let Some(pos) = rest.find(delim) {
+                            let cp = format!("{prefix}{}", &rest[..pos + delim.len()]);
+                            common_prefixes.insert(cp);
+                            continue;
+                        }
+                    }
+                }
+
+                if contents.len() >= max_keys {
+                    is_truncated = true;
+                    next_token = contents.last().map(|o: &ObjectMetadata| o.key.clone());
+                    break;
+                }
+                contents.push(latest.clone());
+            }
+        }
+
+        Ok(ListObjectsResult {
+            bucket: bucket.to_string(),
+            prefix: prefix.to_string(),
+            delimiter: delimiter.map(String::from),
+            max_keys,
+            is_truncated,
+            next_continuation_token: next_token,
+            contents,
+            common_prefixes: common_prefixes.into_iter().collect(),
+        })
+    }
+
+    pub fn list_object_versions(&self, bucket: &str, prefix: &str) -> Result<Vec<ObjectMetadata>> {
+        let guard = self.state.read();
+        if !guard.buckets.contains_key(bucket) {
+            return Err(S3FlyError::NoSuchBucket(bucket.to_string()));
+        }
+        let mut out = Vec::new();
+        if let Some(bucket_objs) = guard.objects.get(bucket) {
+            for (key, versions) in bucket_objs {
+                if key.starts_with(prefix) {
+                    out.extend(versions.iter().cloned());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Return every non-delete-marker object version across all buckets (used by Macrophage scrubber).
+    pub fn all_live_objects(&self) -> Vec<ObjectMetadata> {
+        let guard = self.state.read();
+        let mut out = Vec::new();
+        for objs in guard.objects.values() {
+            for versions in objs.values() {
+                for v in versions {
+                    if !v.is_delete_marker && !v.shards.is_empty() {
+                        out.push(v.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    // -------------------------------------------------------------------------
+    // Multipart Upload Operations
+    // -------------------------------------------------------------------------
+
+    pub fn create_multipart_upload(
+        &self,
+        bucket: &str,
+        key: &str,
+        content_type: String,
+        user_metadata: BTreeMap<String, String>,
+    ) -> Result<MultipartUpload> {
+        let mut guard = self.state.write();
+        if !guard.buckets.contains_key(bucket) {
+            return Err(S3FlyError::NoSuchBucket(bucket.to_string()));
+        }
+        let upload_id = Uuid::new_v4().to_string();
+        let upload = MultipartUpload {
+            upload_id: upload_id.clone(),
+            bucket: bucket.to_string(),
+            key: key.to_string(),
+            content_type,
+            user_metadata,
+            initiated_at: Utc::now(),
+            parts: BTreeMap::new(),
+        };
+        fs::create_dir_all(self.root.join("multipart").join(&upload_id))?;
+        guard.multipart_uploads.insert(upload_id, upload.clone());
+        self.persist_locked(&guard)?;
+        Ok(upload)
+    }
+
+    pub fn put_multipart_part(
+        &self,
+        upload_id: &str,
+        part_number: u32,
+        data: &[u8],
+    ) -> Result<MultipartPart> {
+        if !(1..=10000).contains(&part_number) {
+            return Err(S3FlyError::InvalidPart(
+                "partNumber must be between 1 and 10000".into(),
+            ));
+        }
+        let etag = s3_fly_core::crypto::md5_etag(data);
+        let blake3_hash = s3_fly_core::crypto::blake3_hex(data);
+        let part_dir = self.root.join("multipart").join(upload_id);
+        let part_path = part_dir.join(format!("{part_number:05}.part"));
+
+        let mut guard = self.state.write();
+        let upload = guard
+            .multipart_uploads
+            .get_mut(upload_id)
+            .ok_or_else(|| S3FlyError::NoSuchUpload(upload_id.to_string()))?;
+
+        fs::create_dir_all(&part_dir)?;
+        let tmp = part_dir.join(format!("{part_number:05}.tmp"));
+        {
+            let mut f = File::create(&tmp)?;
+            f.write_all(data)?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, &part_path)?;
+
+        let part = MultipartPart {
+            part_number,
+            etag,
+            size: data.len() as u64,
+            blake3_hash,
+            uploaded_at: Utc::now(),
+        };
+        upload.parts.insert(part_number, part.clone());
+        self.persist_locked(&guard)?;
+        Ok(part)
+    }
+
+    pub fn assemble_multipart_upload(
+        &self,
+        upload_id: &str,
+        requested_parts: &[(u32, String)],
+    ) -> Result<(MultipartUpload, Vec<u8>, String)> {
+        let guard = self.state.read();
+        let upload = guard
+            .multipart_uploads
+            .get(upload_id)
+            .cloned()
+            .ok_or_else(|| S3FlyError::NoSuchUpload(upload_id.to_string()))?;
+        drop(guard);
+
+        let part_dir = self.root.join("multipart").join(upload_id);
+        let mut combined = Vec::new();
+        let mut etags = Vec::new();
+
+        let part_nums: Vec<u32> = if requested_parts.is_empty() {
+            upload.parts.keys().copied().collect()
+        } else {
+            requested_parts.iter().map(|(n, _)| *n).collect()
+        };
+
+        for part_num in part_nums {
+            let meta = upload.parts.get(&part_num).ok_or_else(|| {
+                S3FlyError::InvalidPart(format!("missing part {part_num} in upload {upload_id}"))
+            })?;
+            let path = part_dir.join(format!("{part_num:05}.part"));
+            let bytes = fs::read(path)?;
+            combined.extend_from_slice(&bytes);
+            etags.push(meta.etag.clone());
+        }
+
+        let final_etag = s3_fly_core::crypto::multipart_etag(&etags);
+        self.abort_multipart_upload(upload_id)?;
+        Ok((upload, combined, final_etag))
+    }
+
+    pub fn abort_multipart_upload(&self, upload_id: &str) -> Result<()> {
+        let mut guard = self.state.write();
+        guard.multipart_uploads.remove(upload_id);
+        let part_dir = self.root.join("multipart").join(upload_id);
+        if part_dir.exists() {
+            let _ = fs::remove_dir_all(part_dir);
+        }
+        self.persist_locked(&guard)
+    }
+
+    pub fn list_multipart_uploads(&self, bucket: &str) -> Result<Vec<MultipartUpload>> {
+        let guard = self.state.read();
+        if !guard.buckets.contains_key(bucket) {
+            return Err(S3FlyError::NoSuchBucket(bucket.to_string()));
+        }
+        Ok(guard
+            .multipart_uploads
+            .values()
+            .filter(|u| u.bucket == bucket)
+            .cloned()
+            .collect())
+    }
+
+    pub fn get_multipart_upload(&self, upload_id: &str) -> Result<MultipartUpload> {
+        self.state
+            .read()
+            .multipart_uploads
+            .get(upload_id)
+            .cloned()
+            .ok_or_else(|| S3FlyError::NoSuchUpload(upload_id.to_string()))
+    }
+
+    // -------------------------------------------------------------------------
+    // Lifecycle Reaper & Gossip CRDT Sync
+    // -------------------------------------------------------------------------
+
+    /// Evaluate all enabled lifecycle rules across all buckets and expire aged objects/versions.
+    pub fn apply_lifecycle_rules(&self, now: DateTime<Utc>) -> Result<usize> {
+        let mut guard = self.state.write();
+        let mut expired = 0usize;
+        let bucket_configs: Vec<BucketConfig> = guard.buckets.values().cloned().collect();
+
+        for bcfg in bucket_configs {
+            if bcfg.lifecycle_rules.is_empty() {
+                continue;
+            }
+            let Some(objs) = guard.objects.get_mut(&bcfg.name) else {
+                continue;
+            };
+            let mut empty_keys = Vec::new();
+            for (key, versions) in objs.iter_mut() {
+                for rule in &bcfg.lifecycle_rules {
+                    if !rule.enabled || !key.starts_with(&rule.prefix) {
+                        continue;
+                    }
+                    let before = versions.len();
+                    versions.retain(|v| {
+                        let age = now.signed_duration_since(v.created_at);
+                        if v.is_latest {
+                            if let Some(days) = rule.expiration_days {
+                                if age >= Duration::days(days as i64) {
+                                    return false;
+                                }
+                            }
+                        } else if let Some(days) = rule.noncurrent_expiration_days {
+                            if age >= Duration::days(days as i64) {
+                                return false;
+                            }
+                        }
+                        true
+                    });
+                    expired += before.saturating_sub(versions.len());
+                }
+                if versions.is_empty() {
+                    empty_keys.push(key.clone());
+                } else if !versions.iter().any(|v| v.is_latest) {
+                    if let Some(last) = versions.last_mut() {
+                        last.is_latest = true;
+                    }
+                }
+            }
+            for k in empty_keys {
+                objs.remove(&k);
+            }
+        }
+
+        if expired > 0 {
+            self.persist_locked(&guard)?;
+        }
+        Ok(expired)
+    }
+
+    pub fn export_snapshot(&self) -> CatalogSnapshot {
+        self.state.read().clone()
+    }
+
+    /// Monotonic CRDT merge of catalog state gossiped from another host in the hive.
+    pub fn merge_snapshot(&self, remote: CatalogSnapshot) -> Result<usize> {
+        let mut guard = self.state.write();
+        let mut merged = 0usize;
+        for (bname, bcfg) in remote.buckets {
+            guard.buckets.entry(bname.clone()).or_insert_with(|| {
+                merged += 1;
+                bcfg
+            });
+            guard.objects.entry(bname).or_default();
+        }
+        for (bname, robjs) in remote.objects {
+            let local_bucket = guard.objects.entry(bname).or_default();
+            for (key, rversions) in robjs {
+                let lversions = local_bucket.entry(key).or_default();
+                for rv in rversions {
+                    if !lversions.iter().any(|lv| lv.version_id == rv.version_id) {
+                        lversions.push(rv);
+                        merged += 1;
+                    }
+                }
+                lversions.sort_by_key(|v| v.created_at);
+                for v in lversions.iter_mut() {
+                    v.is_latest = false;
+                }
+                if let Some(last) = lversions.last_mut() {
+                    last.is_latest = true;
+                }
+            }
+        }
+        if merged > 0 {
+            self.persist_locked(&guard)?;
+        }
+        Ok(merged)
+    }
+
+    pub fn total_objects_and_bytes(&self) -> (usize, usize, u64) {
+        let guard = self.state.read();
+        let bucket_count = guard.buckets.len();
+        let mut object_count = 0usize;
+        let mut total_bytes = 0u64;
+        for objs in guard.objects.values() {
+            for versions in objs.values() {
+                if let Some(latest) = versions.iter().rev().find(|v| v.is_latest) {
+                    if !latest.is_delete_marker {
+                        object_count += 1;
+                        total_bytes += latest.size;
+                    }
+                }
+            }
+        }
+        (bucket_count, object_count, total_bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use s3_fly_core::ErasureProfile;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("s3-fly-test-{label}-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn bucket_versioning_multipart_and_lifecycle_work() {
+        let dir = temp_dir("storage");
+        let meta = MetadataStore::open(&dir).unwrap();
+        meta.create_bucket("alpha-hive", ErasureProfile::eleven_nines())
+            .unwrap();
+        meta.set_bucket_versioning("alpha-hive", VersioningState::Enabled)
+            .unwrap();
+
+        let now = Utc::now();
+        let make_obj = |vid: &str, created: DateTime<Utc>| ObjectMetadata {
+            bucket: "alpha-hive".into(),
+            key: "logs/app.log".into(),
+            version_id: vid.into(),
+            is_delete_marker: false,
+            is_latest: true,
+            size: 42,
+            etag: "abc".into(),
+            content_type: "text/plain".into(),
+            blake3_root: "root".into(),
+            user_metadata: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            storage_class: "STANDARD".into(),
+            encrypted: true,
+            sse_nonce: None,
+            created_at: created,
+            erasure_profile: ErasureProfile::eleven_nines(),
+            encoded_payload_len: 42,
+            shards: Vec::new(),
+            access_count: 0,
+            last_accessed: created,
+        };
+
+        meta.put_object_meta(make_obj("v1", now - Duration::days(40)))
+            .unwrap();
+        meta.put_object_meta(make_obj("v2", now)).unwrap();
+
+        assert_eq!(meta.list_object_versions("alpha-hive", "logs/").unwrap().len(), 2);
+
+        // Apply lifecycle rule expiring noncurrent versions older than 30 days
+        meta.set_bucket_lifecycle(
+            "alpha-hive",
+            vec![LifecycleRule {
+                id: "expire-old".into(),
+                prefix: "logs/".into(),
+                enabled: true,
+                expiration_days: None,
+                noncurrent_expiration_days: Some(30),
+            }],
+        )
+        .unwrap();
+        let reaped = meta.apply_lifecycle_rules(now).unwrap();
+        assert_eq!(reaped, 1);
+        assert_eq!(meta.list_object_versions("alpha-hive", "logs/").unwrap().len(), 1);
+
+        // Multipart upload assembly
+        let up = meta
+            .create_multipart_upload("alpha-hive", "big.bin", "application/octet-stream".into(), BTreeMap::new())
+            .unwrap();
+        let p1 = meta.put_multipart_part(&up.upload_id, 1, b"hello ").unwrap();
+        let p2 = meta.put_multipart_part(&up.upload_id, 2, b"swarm!").unwrap();
+        let (_, bytes, etag) = meta
+            .assemble_multipart_upload(&up.upload_id, &[(1, p1.etag), (2, p2.etag)])
+            .unwrap();
+        assert_eq!(bytes, b"hello swarm!");
+        assert!(etag.ends_with("-2"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
