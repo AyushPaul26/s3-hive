@@ -6,15 +6,76 @@ use gpui::{
 use s3_fly_core::{NodeState, StorageVisibility};
 
 impl S3FlyDesktopApp {
-    /// Everyday Non-Tech View 1: Clean, distraction-free personal drive (Finder / iCloud inspired).
+    /// Apple HIG Daylight input field with crisp system-blue focus ring.
+    pub(crate) fn render_light_input_field(
+        &self,
+        id: &'static str,
+        target: ActiveInput,
+        value: &str,
+        placeholder: &str,
+        masked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.active_input == target;
+        let blink = ((self.anim_time() * 2.2) as i32) % 2 == 0;
+        let shown = if value.is_empty() {
+            if focused && blink {
+                "|".to_string()
+            } else {
+                placeholder.to_string()
+            }
+        } else {
+            let text = if masked {
+                "•".repeat(value.chars().count())
+            } else {
+                value.to_string()
+            };
+            if focused && blink {
+                format!("{text}|")
+            } else {
+                text
+            }
+        };
+
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex_1()
+            .min_w_0()
+            .px(px(14.0))
+            .py(px(9.0))
+            .rounded(px(10.0))
+            .bg(rgb(if focused { LIGHT_CARD } else { LIGHT_WELL }))
+            .border_1()
+            .border_color(if focused {
+                rgb(APPLE_BLUE).into()
+            } else {
+                rgba(LIGHT_RIM_SUBTLE)
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.focus_input(target, window, cx);
+            }))
+            .child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .text_sm()
+                    .text_color(rgb(if value.is_empty() && !focused {
+                        LIGHT_INK_MUTED
+                    } else {
+                        LIGHT_INK_PRIMARY
+                    }))
+                    .child(shown),
+            )
+    }
+
+    /// Everyday View 1: Apple iCloud Drive × Google Drive Daylight File Browser.
     pub(crate) fn render_everyday_files_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let bucket_name = self.selected_bucket.clone();
+        let pretty_name = humanize_space_name(&bucket_name);
         let active_scope = self.active_scope;
         let is_pol = self.is_pollinator_preview();
 
-        let common_cnt = self.browse.as_ref().map(|b| b.common_count).unwrap_or(0);
-        let priv_cnt = self.browse.as_ref().map(|b| b.private_count).unwrap_or(0);
-        let local_cnt = self.browse.as_ref().map(|b| b.local_count).unwrap_or(0);
         let total_files = self.browse.as_ref().map(|b| b.total_files).unwrap_or(0);
         let total_bytes = self.browse.as_ref().map(|b| b.total_bytes).unwrap_or(0);
         let vault_locked = self.browse.as_ref().map(|b| b.vault_locked).unwrap_or(false);
@@ -22,15 +83,27 @@ impl S3FlyDesktopApp {
         let (lane_label, lane_sub) = match active_scope {
             StorageVisibility::Common => (
                 "Shared Drive",
-                "Backed up automatically and shared with everyone in your family group.",
+                format!(
+                    "{total_files} item{} · {} · Shared with family and backed up automatically",
+                    if total_files == 1 { "" } else { "s" },
+                    format_bytes(total_bytes)
+                ),
             ),
             StorageVisibility::PrivateVault => (
                 "Private Lockbox",
-                "Encrypted privately for you — nobody else can open or see these files.",
+                format!(
+                    "{total_files} item{} · {} · Encrypted privately — only you can open these files",
+                    if total_files == 1 { "" } else { "s" },
+                    format_bytes(total_bytes)
+                ),
             ),
             StorageVisibility::LocalOnly => (
-                "This Computer Only",
-                "Kept only on this Mac and never synced to other devices.",
+                "This Mac",
+                format!(
+                    "{total_files} item{} · {} · Stored only on this computer",
+                    if total_files == 1 { "" } else { "s" },
+                    format_bytes(total_bytes)
+                ),
             ),
         };
 
@@ -42,28 +115,30 @@ impl S3FlyDesktopApp {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap_5()
+            .gap_6()
             .w_full()
-            .max_w(px(1060.0))
+            .max_w(px(1020.0))
             .mx_auto();
 
-        // 1. Clean Executive Page Header
+        // 1. Clean Apple-style Page Title + Quiet Actions
         let mut header_actions = div().flex().flex_row().items_center().gap_2().flex_shrink_0();
         if can_upload {
             header_actions = header_actions.child(
                 div()
                     .id("ev-new-folder-btn")
                     .cursor_pointer()
-                    .px(px(12.0))
-                    .py(px(7.0))
-                    .rounded(px(8.0))
-                    .bg(rgba(GLASS_BTN_BG))
-                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(RIM_MEDIUM)))
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .rounded_full()
+                    .bg(rgb(LIGHT_CARD))
+                    .hover(|s| s.bg(rgb(LIGHT_HOVER)))
                     .border_1()
-                    .border_color(rgba(RIM_SUBTLE))
+                    .border_color(rgba(LIGHT_RIM))
+                    .shadow(light_card_shadows())
                     .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(INK_PRIMARY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_nowrap()
+                    .text_color(rgb(LIGHT_INK_PRIMARY))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_new_folder = !this.show_new_folder;
                         if this.show_new_folder {
@@ -80,15 +155,14 @@ impl S3FlyDesktopApp {
                 div()
                     .id("ev-exit-guest")
                     .cursor_pointer()
-                    .px(px(12.0))
-                    .py(px(7.0))
-                    .rounded(px(8.0))
-                    .bg(rgba(TINT_GOLD_BG))
-                    .border_1()
-                    .border_color(rgba(TINT_GOLD_BD))
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .rounded_full()
+                    .bg(rgba(APPLE_AMBER_TINT))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(ACCENT_HONEY))
+                    .whitespace_nowrap()
+                    .text_color(rgb(APPLE_AMBER))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.action_toggle_pollinator_preview(cx);
                     }))
@@ -98,6 +172,7 @@ impl S3FlyDesktopApp {
 
         page = page.child(
             div()
+                .w_full()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -107,112 +182,64 @@ impl S3FlyDesktopApp {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
+                        .flex_1()
                         .min_w_0()
+                        .gap(px(4.0))
                         .child(
                             div()
+                                .w_full()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap_2()
+                                .gap_3()
                                 .child(
                                     div()
-                                        .text_xl()
+                                        .text_2xl()
                                         .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(INK_PRIMARY))
-                                        .child(bucket_name.clone()),
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .whitespace_nowrap()
+                                        .child(pretty_name),
                                 )
-                                .child(neutral_chip(lane_label)),
+                                .child(light_pill(
+                                    lane_label,
+                                    match active_scope {
+                                        StorageVisibility::Common => APPLE_GREEN_TINT,
+                                        StorageVisibility::PrivateVault => APPLE_VIOLET_TINT,
+                                        StorageVisibility::LocalOnly => APPLE_BLUE_TINT,
+                                    },
+                                    match active_scope {
+                                        StorageVisibility::Common => APPLE_GREEN,
+                                        StorageVisibility::PrivateVault => APPLE_VIOLET,
+                                        StorageVisibility::LocalOnly => APPLE_BLUE,
+                                    },
+                                )),
                         )
                         .child(
                             div()
+                                .w_full()
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
                                 .child(lane_sub),
                         ),
                 )
                 .child(header_actions),
         );
 
-        // 2. Clean Quick Location Switcher Pills
-        if !is_pol {
-            let mut lane_bar = div().flex().flex_row().items_center().gap_2();
-            for (sc, label, cnt, id) in [
-                (
-                    StorageVisibility::Common,
-                    "Shared Drive",
-                    common_cnt,
-                    "ev-lane-common",
-                ),
-                (
-                    StorageVisibility::PrivateVault,
-                    "Private Lockbox",
-                    priv_cnt,
-                    "ev-lane-private",
-                ),
-                (
-                    StorageVisibility::LocalOnly,
-                    "This Computer",
-                    local_cnt,
-                    "ev-lane-local",
-                ),
-            ] {
-                let active = active_scope == sc;
-                lane_bar = lane_bar.child(
-                    div()
-                        .id(id)
-                        .cursor_pointer()
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
-                        .bg(if active {
-                            rgb(ACCENT_BLUE).into()
-                        } else {
-                            rgba(GLASS_BTN_BG)
-                        })
-                        .hover(|s| {
-                            if active {
-                                s.bg(rgb(ACCENT_BLUE_HOVER))
-                            } else {
-                                s.bg(rgba(GLASS_BTN_HOVER))
-                            }
-                        })
-                        .border_1()
-                        .border_color(if active {
-                            rgb(ACCENT_BLUE).into()
-                        } else {
-                            rgba(RIM_SUBTLE)
-                        })
-                        .text_xs()
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.action_set_scope(sc, cx);
-                        }))
-                        .child(format!("{label} ({cnt})")),
-                );
-            }
-            page = page.child(lane_bar);
-        }
-
-        // Inline New Folder Bar
+        // Inline New Folder Sheet
         if self.show_new_folder {
             page = page.child(
-                glass_panel().p_4().child(
+                light_sheet().p_4().child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_3()
-                        .child(self.render_input_field(
+                        .child(self.render_light_input_field(
                             "ev-new-folder-input",
                             ActiveInput::NewFolder,
                             &self.input_folder,
-                            "Folder name (e.g. Summer Photos)…",
+                            "New folder name (e.g. Summer Photos)…",
                             false,
                             cx,
                         ))
@@ -220,14 +247,16 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-create-folder-confirm")
                                 .cursor_pointer()
+                                .flex_shrink_0()
                                 .px_4()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgb(ACCENT_BLUE))
-                                .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                .py(px(9.0))
+                                .rounded_full()
+                                .bg(rgb(APPLE_BLUE))
+                                .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
+                                .whitespace_nowrap()
+                                .text_color(rgb(0xffffff))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_submit_new_folder(cx);
                                 }))
@@ -237,12 +266,14 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-create-folder-cancel")
                                 .cursor_pointer()
+                                .flex_shrink_0()
                                 .px_3()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(GLASS_BTN_BG))
+                                .py(px(9.0))
+                                .rounded_full()
+                                .bg(rgb(LIGHT_WELL))
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
+                                .whitespace_nowrap()
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_new_folder = false;
                                     this.active_input = ActiveInput::None;
@@ -254,20 +285,21 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // Inline New Space Bar (triggered from sidebar "+ New")
+        // Inline New Space Sheet
         if self.show_new_space {
             page = page.child(
-                glass_panel().p_4().child(
+                light_sheet().p_4().child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_3()
-                        .child(self.render_input_field(
+                        .child(self.render_light_input_field(
                             "ev-new-space-input",
                             ActiveInput::NewSpace,
                             &self.input_space,
-                            "New top-level folder name (e.g. family-albums)…",
+                            "New space name (e.g. Family Albums)…",
                             false,
                             cx,
                         ))
@@ -275,14 +307,16 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-create-space-confirm")
                                 .cursor_pointer()
+                                .flex_shrink_0()
                                 .px_4()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgb(ACCENT_BLUE))
-                                .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                .py(px(9.0))
+                                .rounded_full()
+                                .bg(rgb(APPLE_BLUE))
+                                .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
+                                .whitespace_nowrap()
+                                .text_color(rgb(0xffffff))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_submit_new_space(cx);
                                 }))
@@ -292,12 +326,14 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-create-space-cancel")
                                 .cursor_pointer()
+                                .flex_shrink_0()
                                 .px_3()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(GLASS_BTN_BG))
+                                .py(px(9.0))
+                                .rounded_full()
+                                .bg(rgb(LIGHT_WELL))
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
+                                .whitespace_nowrap()
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_new_space = false;
                                     this.active_input = ActiveInput::None;
@@ -309,7 +345,7 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // 3. Clean Minimal Dropzone Strip
+        // 2. Soft Pale-Blue Apple Drop Strip
         if can_upload {
             page = page.child(
                 div()
@@ -318,11 +354,11 @@ impl S3FlyDesktopApp {
                     .w_full()
                     .px_5()
                     .py_4()
-                    .rounded(px(12.0))
-                    .bg(rgb(SURFACE_CARD))
-                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)).border_color(rgb(ACCENT_BLUE)))
+                    .rounded(px(14.0))
+                    .bg(rgb(LIGHT_DROP_BG))
+                    .hover(|s| s.border_color(rgb(APPLE_BLUE)))
                     .border_1()
-                    .border_color(rgba(RIM_MEDIUM))
+                    .border_color(rgba(LIGHT_DROP_BD))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -338,32 +374,38 @@ impl S3FlyDesktopApp {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_w_0()
                             .gap(px(2.0))
                             .child(
                                 div()
+                                    .w_full()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
                                     .child(format!("Drop files here to save to {lane_label}")),
                             )
                             .child(
                                 div()
+                                    .w_full()
                                     .text_xs()
-                                    .text_color(rgb(INK_MUTED))
-                                    .child("Files are encrypted automatically before backup."),
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .child("Automatically encrypted and backed up across your devices."),
                             ),
                     )
                     .child(
                         div()
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded(px(8.0))
-                            .bg(rgba(GLASS_BTN_BG))
+                            .flex_shrink_0()
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded_full()
+                            .bg(rgb(LIGHT_CARD))
                             .border_1()
-                            .border_color(rgba(RIM_MEDIUM))
+                            .border_color(rgba(LIGHT_RIM))
                             .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(INK_PRIMARY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .text_color(rgb(APPLE_BLUE))
                             .child("Browse Finder"),
                     ),
             );
@@ -373,45 +415,50 @@ impl S3FlyDesktopApp {
         if let Some(tr) = self.core.active_transfer() {
             let pct = tr.fraction.clamp(0.0, 1.0);
             page = page.child(
-                glass_panel()
+                light_sheet()
                     .p_4()
                     .gap_2()
-                    .border_color(rgba(TINT_BLUE_BD))
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
+                            .gap_3()
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
                                     .child(format!("{} — {}", tr.title, tr.detail)),
                             )
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(ACCENT_BLUE))
+                                    .text_color(rgb(APPLE_BLUE))
                                     .child(format!("{:.0}%", pct * 100.0)),
                             ),
                     )
-                    .child(progress_meter(pct, ACCENT_BLUE)),
+                    .child(light_progress_meter(pct, APPLE_BLUE)),
             );
         }
 
-        // Active Share Link Card
+        // Active Share Link Sheet
         if let Some(share) = &self.share_link {
             let dl_copy = share.download_url.clone();
             page = page.child(
-                glass_panel()
+                light_sheet()
                     .p_4()
-                    .gap_2()
-                    .border_color(rgba(TINT_CYAN_BD))
+                    .gap_3()
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -423,17 +470,21 @@ impl S3FlyDesktopApp {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
-                                    .child(soft_chip(
-                                        "Link Ready (5 min)",
-                                        TINT_CYAN_BG,
-                                        TINT_CYAN_BD,
-                                        ACCENT_CYAN,
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(light_pill(
+                                        "Share Link Ready (5 min)",
+                                        APPLE_BLUE_TINT,
+                                        APPLE_BLUE,
                                     ))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_PRIMARY))
+                                            .text_color(rgb(LIGHT_INK_PRIMARY))
                                             .child(share.key.clone()),
                                     ),
                             )
@@ -443,21 +494,23 @@ impl S3FlyDesktopApp {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
+                                    .flex_shrink_0()
                                     .child(
                                         div()
                                             .id("ev-copy-share")
                                             .cursor_pointer()
                                             .px_3()
-                                            .py(px(5.0))
-                                            .rounded(px(7.0))
-                                            .bg(rgb(ACCENT_BLUE))
+                                            .py(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(APPLE_BLUE))
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_PRIMARY))
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(0xffffff))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.action_copy_text(
                                                     dl_copy.clone(),
-                                                    "Download link copied to clipboard",
+                                                    "Download link copied",
                                                     cx,
                                                 );
                                             }))
@@ -467,76 +520,176 @@ impl S3FlyDesktopApp {
                                         div()
                                             .id("ev-close-share")
                                             .cursor_pointer()
-                                            .px_2()
-                                            .py(px(5.0))
-                                            .rounded(px(7.0))
-                                            .bg(rgba(GLASS_BTN_BG))
+                                            .px_3()
+                                            .py(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(LIGHT_WELL))
                                             .text_xs()
-                                            .text_color(rgb(INK_SECONDARY))
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(LIGHT_INK_SECONDARY))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.share_link = None;
                                                 cx.notify();
                                             }))
-                                            .child("Dismiss"),
+                                            .child("Done"),
                                     ),
                             ),
                     )
                     .child(
                         div()
+                            .w_full()
                             .px_3()
                             .py_2()
                             .rounded(px(8.0))
-                            .bg(rgb(SURFACE_WELL))
+                            .bg(rgb(LIGHT_WELL))
                             .text_xs()
-                            .text_color(rgb(INK_SECONDARY))
+                            .text_color(rgb(LIGHT_INK_SECONDARY))
                             .truncate()
                             .child(share.download_url.clone()),
                     ),
             );
         }
 
-        // 4. Clean Finder-Style File Table + Optional Side Preview Panel
-        let mut table_card = glass_panel().flex_1().min_w_0().overflow_hidden();
+        let folders = self
+            .browse
+            .as_ref()
+            .map(|b| b.folders.clone())
+            .unwrap_or_default();
+        let files = self
+            .browse
+            .as_ref()
+            .map(|b| b.files.clone())
+            .unwrap_or_default();
+
+        // 3. Google Drive / iCloud-style Visual Folder Cards Row
+        if !vault_locked && !folders.is_empty() {
+            let mut folder_grid = div().w_full().flex().flex_row().flex_wrap().gap_3();
+            for (idx, f) in folders.iter().enumerate() {
+                let pfx = f.prefix.clone();
+                folder_grid = folder_grid.child(
+                    div()
+                        .id(SharedString::from(format!("ev-dir-{idx}")))
+                        .cursor_pointer()
+                        .w(px(210.0))
+                        .px_4()
+                        .py_3()
+                        .rounded(px(14.0))
+                        .bg(rgb(LIGHT_CARD))
+                        .hover(|s| s.bg(rgb(LIGHT_HOVER)))
+                        .border_1()
+                        .border_color(rgba(LIGHT_RIM_SUBTLE))
+                        .shadow(light_card_shadows())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_open_folder(&pfx, cx);
+                        }))
+                        .child(light_icon_tile("DIR", APPLE_BLUE_TINT, APPLE_BLUE))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .child(f.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_MUTED))
+                                        .child(format!(
+                                            "{} item{}",
+                                            f.file_count,
+                                            if f.file_count == 1 { "" } else { "s" }
+                                        )),
+                                ),
+                        ),
+                );
+            }
+            page = page.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(LIGHT_INK_MUTED))
+                            .child("FOLDERS"),
+                    )
+                    .child(folder_grid),
+            );
+        }
+
+        // 4. Pure White File List Sheet + Optional Preview Sheet
+        let mut table_card = light_sheet().flex_1().min_w_0().overflow_hidden();
 
         // Breadcrumb bar
-        let mut crumbs = div().flex().flex_row().items_center().gap_1().min_w_0();
+        let mut crumbs = div().flex().flex_row().items_center().gap_1().flex_1().min_w_0();
         if let Some(br) = &self.browse {
             for (idx, c) in br.breadcrumbs.iter().enumerate() {
                 if idx > 0 {
-                    crumbs = crumbs.child(div().text_xs().text_color(rgb(INK_MUTED)).child("/"));
+                    crumbs = crumbs.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(LIGHT_INK_MUTED))
+                            .child("/"),
+                    );
                 }
                 let pfx = c.prefix.clone();
                 let is_last = idx + 1 == br.breadcrumbs.len();
+                let label = if idx == 0 {
+                    humanize_space_name(&c.label)
+                } else {
+                    c.label.clone()
+                };
                 crumbs = crumbs.child(
                     div()
                         .id(SharedString::from(format!("ev-crumb-{idx}")))
                         .cursor_pointer()
-                        .px(px(6.0))
+                        .px(px(7.0))
                         .py(px(3.0))
                         .rounded(px(6.0))
-                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                        .hover(|s| s.bg(rgb(LIGHT_WELL)))
                         .text_xs()
                         .font_weight(if is_last {
                             FontWeight::SEMIBOLD
                         } else {
                             FontWeight::MEDIUM
                         })
-                        .text_color(rgb(if is_last { INK_PRIMARY } else { INK_SECONDARY }))
+                        .whitespace_nowrap()
+                        .text_color(rgb(if is_last {
+                            LIGHT_INK_PRIMARY
+                        } else {
+                            LIGHT_INK_SECONDARY
+                        }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_open_folder(&pfx, cx);
                         }))
-                        .child(c.label.clone()),
+                        .child(label),
                 );
             }
         }
 
         table_card = table_card.child(
             div()
-                .px_4()
-                .py(px(10.0))
-                .bg(rgb(SURFACE_WELL))
+                .w_full()
+                .px_5()
+                .py_3()
                 .border_b_1()
-                .border_color(rgba(RIM_SUBTLE))
+                .border_color(rgba(LIGHT_RIM_SUBTLE))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -545,12 +698,14 @@ impl S3FlyDesktopApp {
                 .child(crumbs)
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_xs()
-                        .text_color(rgb(INK_MUTED))
+                        .text_color(rgb(LIGHT_INK_MUTED))
                         .whitespace_nowrap()
                         .child(format!(
-                            "{total_files} file{} · {}",
-                            if total_files == 1 { "" } else { "s" },
+                            "{} file{} · {}",
+                            files.len(),
+                            if files.len() == 1 { "" } else { "s" },
                             format_bytes(total_bytes)
                         )),
                 ),
@@ -559,7 +714,8 @@ impl S3FlyDesktopApp {
         if vault_locked {
             table_card = table_card.child(
                 div()
-                    .py_10()
+                    .w_full()
+                    .py_12()
                     .px_6()
                     .flex()
                     .flex_col()
@@ -569,75 +725,25 @@ impl S3FlyDesktopApp {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_PRIMARY))
+                            .text_color(rgb(LIGHT_INK_PRIMARY))
                             .child(if is_pol {
                                 "Private files are hidden in Guest view"
                             } else {
-                                "Private Lockbox (Locked)"
+                                "Private Lockbox"
                             }),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(INK_SECONDARY))
+                            .text_color(rgb(LIGHT_INK_SECONDARY))
                             .child(if is_pol {
-                                "Only files in Shared Drive are visible to guests."
+                                "Only files in Shared Drive are visible with a guest link."
                             } else {
-                                "These files belong to another user's private lockbox."
+                                "These files belong to another member's private lockbox."
                             }),
                     ),
             );
         } else {
-            // Table Column Header
-            table_card = table_card.child(
-                div()
-                    .px_4()
-                    .py(px(8.0))
-                    .bg(rgb(SURFACE_WELL))
-                    .border_b_1()
-                    .border_color(rgba(RIM_SUBTLE))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_MUTED))
-                            .child("NAME"),
-                    )
-                    .child(
-                        div()
-                            .w(px(120.0))
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_MUTED))
-                            .child("ADDED BY"),
-                    )
-                    .child(
-                        div()
-                            .w(px(82.0))
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_MUTED))
-                            .child("SIZE"),
-                    )
-                    .child(
-                        div()
-                            .w(px(184.0))
-                            .flex()
-                            .justify_end()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_MUTED))
-                            .child("ACTIONS"),
-                    ),
-            );
-
-            // Up-one-folder row
             if !self.current_prefix.is_empty() {
                 let parent = self
                     .current_prefix
@@ -649,11 +755,12 @@ impl S3FlyDesktopApp {
                     div()
                         .id("ev-row-up")
                         .cursor_pointer()
-                        .px_4()
-                        .py(px(10.0))
+                        .w_full()
+                        .px_5()
+                        .py_3()
                         .border_b_1()
-                        .border_color(rgba(RIM_SUBTLE))
-                        .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                        .border_color(rgba(LIGHT_RIM_SUBTLE))
+                        .hover(|s| s.bg(rgb(LIGHT_HOVER)))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -661,116 +768,73 @@ impl S3FlyDesktopApp {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_open_folder(&parent, cx);
                         }))
-                        .child(everyday_file_badge(
-                            "..",
-                            GLASS_BTN_BG,
-                            RIM_SUBTLE,
-                            INK_SECONDARY,
-                        ))
+                        .child(light_icon_tile("↑", 0x0000000a, LIGHT_INK_SECONDARY))
                         .child(
                             div()
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(INK_SECONDARY))
-                                .child("Back up one folder"),
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
+                                .child("Back to parent folder"),
                         ),
                 );
             }
 
-            let folders = self
-                .browse
-                .as_ref()
-                .map(|b| b.folders.clone())
-                .unwrap_or_default();
-            let files = self
-                .browse
-                .as_ref()
-                .map(|b| b.files.clone())
-                .unwrap_or_default();
-
-            for (idx, f) in folders.iter().enumerate() {
-                let pfx = f.prefix.clone();
+            if !files.is_empty() {
                 table_card = table_card.child(
                     div()
-                        .id(SharedString::from(format!("ev-dir-{idx}")))
-                        .cursor_pointer()
-                        .px_4()
-                        .py(px(10.0))
+                        .w_full()
+                        .px_5()
+                        .py(px(8.0))
+                        .bg(rgb(LIGHT_SIDEBAR))
                         .border_b_1()
-                        .border_color(rgba(RIM_SUBTLE))
-                        .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                        .border_color(rgba(LIGHT_RIM_SUBTLE))
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_3()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.action_open_folder(&pfx, cx);
-                        }))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_3()
-                                .child(everyday_file_badge(
-                                    "DIR",
-                                    TINT_GOLD_BG,
-                                    TINT_GOLD_BD,
-                                    ACCENT_HONEY,
-                                ))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(INK_PRIMARY))
-                                                .truncate()
-                                                .child(f.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(INK_MUTED))
-                                                .child(format!(
-                                                    "{} item{}",
-                                                    f.file_count,
-                                                    if f.file_count == 1 { "" } else { "s" }
-                                                )),
-                                        ),
-                                ),
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(LIGHT_INK_MUTED))
+                                .child("NAME"),
                         )
                         .child(
                             div()
                                 .w(px(120.0))
+                                .flex_shrink_0()
                                 .text_xs()
-                                .text_color(rgb(INK_MUTED))
-                                .child("Folder"),
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(LIGHT_INK_MUTED))
+                                .child("ADDED BY"),
                         )
                         .child(
                             div()
-                                .w(px(82.0))
+                                .w(px(80.0))
+                                .flex_shrink_0()
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
-                                .child(format_bytes(f.total_bytes)),
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(LIGHT_INK_MUTED))
+                                .child("SIZE"),
                         )
                         .child(
                             div()
-                                .w(px(184.0))
+                                .w(px(180.0))
+                                .flex_shrink_0()
                                 .flex()
                                 .justify_end()
-                                .child(neutral_chip("Open")),
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(LIGHT_INK_MUTED))
+                                .child("ACTIONS"),
                         ),
                 );
             }
 
             for (idx, f) in files.iter().enumerate() {
-                let (badge_lbl, bg_t, bd_t, ink_t) = everyday_file_style(&f.name);
+                let (badge_lbl, bg_t, ink_t) = light_file_style(&f.name);
                 let sel = self.selected_preview_key.as_deref() == Some(f.key.as_str());
                 let key_prev = f.key.clone();
                 let key_dl = f.key.clone();
@@ -781,7 +845,8 @@ impl S3FlyDesktopApp {
                 let b_del = bucket_name.clone();
 
                 let mut actions = div()
-                    .w(px(184.0))
+                    .w(px(180.0))
+                    .flex_shrink_0()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -791,15 +856,15 @@ impl S3FlyDesktopApp {
                         div()
                             .id(SharedString::from(format!("ev-dl-{idx}")))
                             .cursor_pointer()
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .bg(rgba(GLASS_BTN_BG))
-                            .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                            .border_1()
-                            .border_color(rgba(RIM_SUBTLE))
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded_full()
+                            .bg(rgb(LIGHT_WELL))
+                            .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
                             .text_xs()
-                            .text_color(rgb(INK_PRIMARY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .whitespace_nowrap()
+                            .text_color(rgb(LIGHT_INK_PRIMARY))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.action_download_object(&b_dl, &key_dl, cx);
@@ -813,34 +878,32 @@ impl S3FlyDesktopApp {
                             div()
                                 .id(SharedString::from(format!("ev-share-{idx}")))
                                 .cursor_pointer()
-                                .px(px(8.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .bg(rgba(GLASS_BTN_BG))
-                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded_full()
+                                .bg(rgb(LIGHT_WELL))
+                                .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
+                                .font_weight(FontWeight::MEDIUM)
+                                .whitespace_nowrap()
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.action_copy_presign(&b_sh, &key_sh, cx);
                                 }))
-                                .child("Link"),
+                                .child("Share"),
                         )
                         .child(
                             div()
                                 .id(SharedString::from(format!("ev-del-{idx}")))
                                 .cursor_pointer()
-                                .px(px(7.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .bg(rgba(TINT_RED_BG))
-                                .hover(|s| s.border_color(rgba(TINT_RED_BD)))
-                                .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
+                                .px(px(8.0))
+                                .py(px(5.0))
+                                .rounded_full()
+                                .bg(rgba(APPLE_RED_TINT))
                                 .text_xs()
-                                .text_color(rgb(ACCENT_ROSE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(APPLE_RED))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.action_delete_object(&b_del, &key_del, cx);
@@ -853,16 +916,17 @@ impl S3FlyDesktopApp {
                     div()
                         .id(SharedString::from(format!("ev-file-{idx}")))
                         .cursor_pointer()
-                        .px_4()
-                        .py(px(10.0))
+                        .w_full()
+                        .px_5()
+                        .py_3()
                         .border_b_1()
-                        .border_color(rgba(RIM_SUBTLE))
+                        .border_color(rgba(LIGHT_RIM_SUBTLE))
                         .bg(if sel {
-                            rgba(TINT_BLUE_BG)
+                            rgba(APPLE_BLUE_TINT)
                         } else {
                             rgba(0x00000000)
                         })
-                        .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                        .hover(|s| s.bg(rgb(LIGHT_HOVER)))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -878,24 +942,27 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_3()
-                                .child(everyday_file_badge(badge_lbl, bg_t, bd_t, ink_t))
+                                .child(light_icon_tile(badge_lbl, bg_t, ink_t))
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
+                                        .flex_1()
                                         .min_w_0()
                                         .child(
                                             div()
+                                                .w_full()
+                                                .truncate()
                                                 .text_sm()
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(INK_PRIMARY))
-                                                .truncate()
+                                                .text_color(rgb(LIGHT_INK_PRIMARY))
                                                 .child(f.name.clone()),
                                         )
                                         .child(
                                             div()
+                                                .w_full()
                                                 .text_xs()
-                                                .text_color(rgb(INK_MUTED))
+                                                .text_color(rgb(LIGHT_INK_MUTED))
                                                 .child(f.created_at.format("%b %d, %Y").to_string()),
                                         ),
                                 ),
@@ -903,25 +970,28 @@ impl S3FlyDesktopApp {
                         .child(
                             div()
                                 .w(px(120.0))
+                                .flex_shrink_0()
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
                                 .truncate()
                                 .child(f.uploaded_by_name.clone()),
                         )
                         .child(
                             div()
-                                .w(px(82.0))
+                                .w(px(80.0))
+                                .flex_shrink_0()
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
                                 .child(format_bytes(f.size)),
                         )
                         .child(actions),
                 );
             }
 
-            if folders.is_empty() && files.is_empty() {
+            if files.is_empty() {
                 table_card = table_card.child(
                     div()
+                        .w_full()
                         .py_12()
                         .px_6()
                         .flex()
@@ -932,22 +1002,32 @@ impl S3FlyDesktopApp {
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
-                                .child("This folder is empty"),
+                                .text_color(rgb(LIGHT_INK_PRIMARY))
+                                .child(if folders.is_empty() {
+                                    "No files yet"
+                                } else {
+                                    "No files in this folder"
+                                }),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(INK_MUTED))
+                                .text_color(rgb(LIGHT_INK_MUTED))
                                 .child(format!(
-                                    "Drop files above or click Upload to save them safely in {lane_label}."
+                                    "Drop files above or click Upload to save them safely into {lane_label}."
                                 )),
                         ),
                 );
             }
         }
 
-        let mut split = div().flex().flex_row().items_start().gap_4().w_full().child(table_card);
+        let mut split = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap_4()
+            .child(table_card);
 
         if let Some(sel_key) = &self.selected_preview_key {
             let fname = sel_key.rsplit('/').next().unwrap_or(sel_key).to_string();
@@ -963,7 +1043,7 @@ impl S3FlyDesktopApp {
                         txt.clone()
                     } else {
                         format!(
-                            "Type: {}\nSize: {}\n\nClick Download to open this file on your Mac.",
+                            "Kind: {}\nSize: {}\n\nClick Download to open this file on your Mac.",
                             p.content_type,
                             format_bytes(p.size)
                         )
@@ -971,18 +1051,19 @@ impl S3FlyDesktopApp {
                 }
             };
 
-            let mut pv_actions = div().flex().flex_row().items_center().gap_2().child(
+            let mut pv_actions = div().w_full().flex().flex_row().items_center().gap_2().child(
                 div()
                     .id("ev-prev-dl")
                     .cursor_pointer()
-                    .px_3()
-                    .py(px(6.0))
-                    .rounded(px(8.0))
-                    .bg(rgb(ACCENT_BLUE))
-                    .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                    .px_4()
+                    .py(px(7.0))
+                    .rounded_full()
+                    .bg(rgb(APPLE_BLUE))
+                    .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(INK_PRIMARY))
+                    .whitespace_nowrap()
+                    .text_color(rgb(0xffffff))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.action_download_object(&b_dl, &k_dl, cx);
                     }))
@@ -993,28 +1074,29 @@ impl S3FlyDesktopApp {
                     div()
                         .id("ev-prev-link")
                         .cursor_pointer()
-                        .px_3()
-                        .py(px(6.0))
-                        .rounded(px(8.0))
-                        .bg(rgba(GLASS_BTN_BG))
-                        .border_1()
-                        .border_color(rgba(RIM_SUBTLE))
+                        .px_4()
+                        .py(px(7.0))
+                        .rounded_full()
+                        .bg(rgb(LIGHT_WELL))
                         .text_xs()
-                        .text_color(rgb(INK_PRIMARY))
+                        .font_weight(FontWeight::MEDIUM)
+                        .whitespace_nowrap()
+                        .text_color(rgb(LIGHT_INK_PRIMARY))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_copy_presign(&b_sh, &k_sh, cx);
                         }))
-                        .child("Share Link"),
+                        .child("Copy Link"),
                 );
             }
 
             split = split.child(
-                glass_panel()
+                light_sheet()
                     .w(px(300.0))
                     .p_4()
                     .gap_3()
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1027,19 +1109,20 @@ impl S3FlyDesktopApp {
                                     .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
                                     .child(fname),
                             )
                             .child(
                                 div()
                                     .id("ev-prev-close")
                                     .cursor_pointer()
+                                    .flex_shrink_0()
                                     .px_2()
                                     .py(px(2.0))
-                                    .rounded(px(6.0))
-                                    .bg(rgba(GLASS_BTN_BG))
+                                    .rounded_full()
+                                    .bg(rgb(LIGHT_WELL))
                                     .text_xs()
-                                    .text_color(rgb(INK_SECONDARY))
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.selected_preview_key = None;
                                         this.selected_preview = None;
@@ -1050,15 +1133,16 @@ impl S3FlyDesktopApp {
                     )
                     .child(
                         div()
+                            .w_full()
                             .p_3()
-                            .rounded(px(9.0))
-                            .bg(rgb(SURFACE_WELL))
+                            .rounded(px(10.0))
+                            .bg(rgb(LIGHT_SIDEBAR))
                             .border_1()
-                            .border_color(rgba(RIM_SUBTLE))
+                            .border_color(rgba(LIGHT_RIM_SUBTLE))
                             .max_h(px(260.0))
                             .overflow_hidden()
                             .text_xs()
-                            .text_color(rgb(INK_SECONDARY))
+                            .text_color(rgb(LIGHT_INK_SECONDARY))
                             .child(preview_body),
                     )
                     .child(pv_actions),
@@ -1068,7 +1152,7 @@ impl S3FlyDesktopApp {
         page.child(split)
     }
 
-    /// Everyday Non-Tech View 2: Family & Sharing (plain-English Guest Links + Family Groups).
+    /// Everyday View 2: Family & Sharing (Apple Daylight clean guest links + family groups).
     pub(crate) fn render_everyday_sharing_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active_guests = self.pollinators.iter().filter(|p| !p.revoked).count();
         let base_web = self
@@ -1081,13 +1165,14 @@ impl S3FlyDesktopApp {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap_5()
+            .gap_6()
             .w_full()
-            .max_w(px(1060.0))
+            .max_w(px(1020.0))
             .mx_auto();
 
         page = page.child(
             div()
+                .w_full()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1097,18 +1182,22 @@ impl S3FlyDesktopApp {
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w_0()
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_xl()
+                                .w_full()
+                                .text_2xl()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(INK_PRIMARY))
+                                .text_color(rgb(LIGHT_INK_PRIMARY))
                                 .child("Family & Sharing"),
                         )
                         .child(
                             div()
+                                .w_full()
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
                                 .child("Invite a guest to view shared files or connect another family computer."),
                         ),
                 )
@@ -1118,20 +1207,22 @@ impl S3FlyDesktopApp {
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .flex_shrink_0()
                         .child(
                             div()
                                 .id("ev-join-clipboard")
                                 .cursor_pointer()
-                                .px_3()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(GLASS_BTN_BG))
-                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                .px_4()
+                                .py(px(8.0))
+                                .rounded_full()
+                                .bg(rgb(LIGHT_CARD))
+                                .hover(|s| s.bg(rgb(LIGHT_HOVER)))
                                 .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
+                                .border_color(rgba(LIGHT_RIM))
                                 .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(INK_PRIMARY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .whitespace_nowrap()
+                                .text_color(rgb(LIGHT_INK_PRIMARY))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_join_group_from_clipboard(cx);
                                 }))
@@ -1141,14 +1232,15 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-new-family-grp")
                                 .cursor_pointer()
-                                .px_3()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgb(ACCENT_BLUE))
-                                .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                .px_4()
+                                .py(px(8.0))
+                                .rounded_full()
+                                .bg(rgb(APPLE_BLUE))
+                                .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
+                                .whitespace_nowrap()
+                                .text_color(rgb(0xffffff))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_create_group(cx);
                                 }))
@@ -1157,44 +1249,55 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        // Card 1: Invite a Guest (Pollinator Pass in plain English)
-        let mut guest_card = glass_panel()
+        // Card 1: Guest Links
+        let mut guest_card = light_sheet()
             .p_5()
             .gap_4()
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .gap_4()
                     .child(
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_w_0()
                             .gap(px(3.0))
                             .child(
                                 div()
-                                    .text_sm()
+                                    .w_full()
+                                    .text_base()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
                                     .child("Invite a Guest to View Shared Files"),
                             )
                             .child(
                                 div()
+                                    .w_full()
                                     .text_xs()
-                                    .text_color(rgb(INK_SECONDARY))
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
                                     .child("Guests only see your Shared Drive. Your Private Lockbox is always hidden."),
                             ),
                     )
-                    .child(neutral_chip(format!("{active_guests} Active"))),
+                    .child(light_pill(
+                        format!("{active_guests} Active"),
+                        APPLE_GREEN_TINT,
+                        APPLE_GREEN,
+                    )),
             )
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_3()
-                    .child(self.render_input_field(
+                    .child(self.render_light_input_field(
                         "ev-guest-name-input",
                         ActiveInput::PollinatorName,
                         &self.input_pollinator_name,
@@ -1206,14 +1309,16 @@ impl S3FlyDesktopApp {
                         div()
                             .id("ev-create-guest-link")
                             .cursor_pointer()
+                            .flex_shrink_0()
                             .px_4()
-                            .py(px(7.0))
-                            .rounded(px(8.0))
-                            .bg(rgb(ACCENT_BLUE))
-                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                            .py(px(9.0))
+                            .rounded_full()
+                            .bg(rgb(APPLE_BLUE))
+                            .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_PRIMARY))
+                            .whitespace_nowrap()
+                            .text_color(rgb(0xffffff))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.action_submit_pollinator_pass(cx);
                             }))
@@ -1226,7 +1331,7 @@ impl S3FlyDesktopApp {
             let link_copy = link.clone();
             let pid_prev = p.pass_id.clone();
             let pid_rev = p.pass_id.clone();
-            let mut row_btns = div().flex().flex_row().items_center().gap_2();
+            let mut row_btns = div().flex().flex_row().items_center().gap_2().flex_shrink_0();
             if !p.revoked {
                 row_btns = row_btns
                     .child(
@@ -1234,13 +1339,15 @@ impl S3FlyDesktopApp {
                             .id(SharedString::from(format!("ev-gcopy-{idx}")))
                             .cursor_pointer()
                             .px_3()
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(rgba(GLASS_BTN_BG))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(LIGHT_CARD))
                             .border_1()
-                            .border_color(rgba(RIM_SUBTLE))
+                            .border_color(rgba(LIGHT_RIM))
                             .text_xs()
-                            .text_color(rgb(INK_PRIMARY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .whitespace_nowrap()
+                            .text_color(rgb(LIGHT_INK_PRIMARY))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.action_copy_text(link_copy.clone(), "Guest link copied", cx);
                             }))
@@ -1251,13 +1358,15 @@ impl S3FlyDesktopApp {
                             .id(SharedString::from(format!("ev-gprev-{idx}")))
                             .cursor_pointer()
                             .px_3()
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(rgba(GLASS_BTN_BG))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(LIGHT_CARD))
                             .border_1()
-                            .border_color(rgba(RIM_SUBTLE))
+                            .border_color(rgba(LIGHT_RIM))
                             .text_xs()
-                            .text_color(rgb(INK_SECONDARY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .whitespace_nowrap()
+                            .text_color(rgb(LIGHT_INK_SECONDARY))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.action_preview_specific_pollinator(&pid_prev, cx);
                             }))
@@ -1268,13 +1377,13 @@ impl S3FlyDesktopApp {
                             .id(SharedString::from(format!("ev-grev-{idx}")))
                             .cursor_pointer()
                             .px_3()
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(rgba(TINT_RED_BG))
-                            .border_1()
-                            .border_color(rgba(TINT_RED_BD))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .bg(rgba(APPLE_RED_TINT))
                             .text_xs()
-                            .text_color(rgb(ACCENT_ROSE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .text_color(rgb(APPLE_RED))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.action_revoke_pollinator(&pid_rev, cx);
                             }))
@@ -1283,12 +1392,13 @@ impl S3FlyDesktopApp {
             }
             guest_card = guest_card.child(
                 div()
+                    .w_full()
                     .px_4()
                     .py_3()
-                    .rounded(px(10.0))
-                    .bg(rgb(SURFACE_WELL))
+                    .rounded(px(12.0))
+                    .bg(rgb(LIGHT_SIDEBAR))
                     .border_1()
-                    .border_color(rgba(RIM_SUBTLE))
+                    .border_color(rgba(LIGHT_RIM_SUBTLE))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1298,11 +1408,12 @@ impl S3FlyDesktopApp {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
-                            .min_w_0()
                             .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
                             .child(
                                 div()
+                                    .w_full()
                                     .flex()
                                     .flex_row()
                                     .items_center()
@@ -1311,24 +1422,20 @@ impl S3FlyDesktopApp {
                                         div()
                                             .text_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_PRIMARY))
+                                            .text_color(rgb(LIGHT_INK_PRIMARY))
                                             .child(p.guest_name.clone()),
                                     )
                                     .child(if p.revoked {
-                                        soft_chip("Removed", TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE)
+                                        light_pill("Removed", APPLE_RED_TINT, APPLE_RED)
                                     } else {
-                                        soft_chip(
-                                            "Active",
-                                            TINT_GREEN_BG,
-                                            TINT_GREEN_BD,
-                                            ACCENT_EMERALD,
-                                        )
+                                        light_pill("Active", APPLE_GREEN_TINT, APPLE_GREEN)
                                     }),
                             )
                             .child(
                                 div()
+                                    .w_full()
                                     .text_xs()
-                                    .text_color(rgb(INK_MUTED))
+                                    .text_color(rgb(LIGHT_INK_MUTED))
                                     .truncate()
                                     .child(link),
                             ),
@@ -1338,34 +1445,40 @@ impl S3FlyDesktopApp {
         }
         page = page.child(guest_card);
 
-        // Card 2: Connect Another Computer (Create or Join by Name + Password)
+        // Card 2: Connect Another Computer
         let is_create = self.group_form_mode == GroupFormMode::Create;
         page = page.child(
-            glass_panel()
+            light_sheet()
                 .p_5()
-                .gap_3()
+                .gap_4()
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap_4()
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
+                                .flex_1()
+                                .min_w_0()
                                 .gap(px(3.0))
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .w_full()
+                                        .text_base()
                                         .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(INK_PRIMARY))
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
                                         .child("Connect Another Family Computer"),
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_xs()
-                                        .text_color(rgb(INK_SECONDARY))
+                                        .text_color(rgb(LIGHT_INK_SECONDARY))
                                         .child("Use the same group name and password on any Mac or PC to sync automatically."),
                                 ),
                         )
@@ -1373,29 +1486,30 @@ impl S3FlyDesktopApp {
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_shrink_0()
                                 .gap_1()
                                 .p(px(3.0))
-                                .rounded(px(8.0))
-                                .bg(rgb(SURFACE_WELL))
-                                .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
+                                .rounded_full()
+                                .bg(rgb(LIGHT_WELL))
                                 .child(
                                     div()
                                         .id("ev-gf-create")
                                         .cursor_pointer()
                                         .px_3()
-                                        .py(px(4.0))
-                                        .rounded(px(6.0))
+                                        .py(px(5.0))
+                                        .rounded_full()
                                         .bg(if is_create {
-                                            rgb(SURFACE_ELEVATED)
+                                            rgb(LIGHT_CARD)
                                         } else {
-                                            rgb(SURFACE_WELL)
+                                            rgb(LIGHT_WELL)
                                         })
                                         .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .whitespace_nowrap()
                                         .text_color(rgb(if is_create {
-                                            INK_PRIMARY
+                                            LIGHT_INK_PRIMARY
                                         } else {
-                                            INK_MUTED
+                                            LIGHT_INK_MUTED
                                         }))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.group_form_mode = GroupFormMode::Create;
@@ -1408,18 +1522,20 @@ impl S3FlyDesktopApp {
                                         .id("ev-gf-join")
                                         .cursor_pointer()
                                         .px_3()
-                                        .py(px(4.0))
-                                        .rounded(px(6.0))
+                                        .py(px(5.0))
+                                        .rounded_full()
                                         .bg(if !is_create {
-                                            rgb(SURFACE_ELEVATED)
+                                            rgb(LIGHT_CARD)
                                         } else {
-                                            rgb(SURFACE_WELL)
+                                            rgb(LIGHT_WELL)
                                         })
                                         .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .whitespace_nowrap()
                                         .text_color(rgb(if !is_create {
-                                            INK_PRIMARY
+                                            LIGHT_INK_PRIMARY
                                         } else {
-                                            INK_MUTED
+                                            LIGHT_INK_MUTED
                                         }))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.group_form_mode = GroupFormMode::JoinPassphrase;
@@ -1431,11 +1547,12 @@ impl S3FlyDesktopApp {
                 )
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_3()
-                        .child(self.render_input_field(
+                        .child(self.render_light_input_field(
                             "ev-grp-name",
                             ActiveInput::GroupName,
                             &self.input_group_name,
@@ -1443,7 +1560,7 @@ impl S3FlyDesktopApp {
                             false,
                             cx,
                         ))
-                        .child(self.render_input_field(
+                        .child(self.render_light_input_field(
                             "ev-grp-pass",
                             ActiveInput::GroupPassphrase,
                             &self.input_group_pass,
@@ -1455,14 +1572,16 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-grp-submit")
                                 .cursor_pointer()
+                                .flex_shrink_0()
                                 .px_4()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgb(ACCENT_BLUE))
-                                .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                .py(px(9.0))
+                                .rounded_full()
+                                .bg(rgb(APPLE_BLUE))
+                                .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
+                                .whitespace_nowrap()
+                                .text_color(rgb(0xffffff))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_submit_group_form(cx);
                                 }))
@@ -1471,12 +1590,13 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        // Card 3: Active Family Groups
-        let mut groups_card = glass_panel().p_5().gap_3().child(
+        // Card 3: Your Family Groups
+        let mut groups_card = light_sheet().p_5().gap_3().child(
             div()
-                .text_sm()
+                .w_full()
+                .text_base()
                 .font_weight(FontWeight::BOLD)
-                .text_color(rgb(INK_PRIMARY))
+                .text_color(rgb(LIGHT_INK_PRIMARY))
                 .child("Your Family Groups"),
         );
         for (idx, ov) in self.groups.iter().enumerate() {
@@ -1488,14 +1608,23 @@ impl S3FlyDesktopApp {
                 .cloned()
                 .unwrap_or_else(|| self.selected_bucket.clone());
             let invite = ov.magnet_uri.clone();
+            let pretty_buckets = ov
+                .group
+                .buckets
+                .iter()
+                .map(|b| humanize_space_name(b))
+                .collect::<Vec<_>>()
+                .join(", ");
+
             groups_card = groups_card.child(
                 div()
+                    .w_full()
                     .px_4()
                     .py_3()
-                    .rounded(px(10.0))
-                    .bg(rgb(SURFACE_WELL))
+                    .rounded(px(12.0))
+                    .bg(rgb(LIGHT_SIDEBAR))
                     .border_1()
-                    .border_color(rgba(RIM_SUBTLE))
+                    .border_color(rgba(LIGHT_RIM_SUBTLE))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1505,9 +1634,12 @@ impl S3FlyDesktopApp {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_w_0()
                             .gap(px(2.0))
                             .child(
                                 div()
+                                    .w_full()
                                     .flex()
                                     .flex_row()
                                     .items_center()
@@ -1516,24 +1648,24 @@ impl S3FlyDesktopApp {
                                         div()
                                             .text_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_PRIMARY))
+                                            .text_color(rgb(LIGHT_INK_PRIMARY))
                                             .child(ov.group.name.clone()),
                                     )
-                                    .child(soft_chip(
+                                    .child(light_pill(
                                         format!(
                                             "{dev_count} device{}",
                                             if dev_count == 1 { "" } else { "s" }
                                         ),
-                                        TINT_GREEN_BG,
-                                        TINT_GREEN_BD,
-                                        ACCENT_EMERALD,
+                                        APPLE_GREEN_TINT,
+                                        APPLE_GREEN,
                                     )),
                             )
                             .child(
                                 div()
+                                    .w_full()
                                     .text_xs()
-                                    .text_color(rgb(INK_MUTED))
-                                    .child(format!("Shared folders: {}", ov.group.buckets.join(", "))),
+                                    .text_color(rgb(LIGHT_INK_MUTED))
+                                    .child(format!("Shared folders: {pretty_buckets}")),
                             ),
                     )
                     .child(
@@ -1542,38 +1674,42 @@ impl S3FlyDesktopApp {
                             .flex_row()
                             .items_center()
                             .gap_2()
+                            .flex_shrink_0()
                             .child(
                                 div()
                                     .id(SharedString::from(format!("ev-gopen-{idx}")))
                                     .cursor_pointer()
                                     .px_3()
-                                    .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .bg(rgba(GLASS_BTN_BG))
+                                    .py(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgb(LIGHT_CARD))
                                     .border_1()
-                                    .border_color(rgba(RIM_SUBTLE))
+                                    .border_color(rgba(LIGHT_RIM))
                                     .text_xs()
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.action_select_bucket(&first_bucket, "", cx);
                                     }))
-                                    .child("Open Folder"),
+                                    .child("Open"),
                             )
                             .child(
                                 div()
                                     .id(SharedString::from(format!("ev-ginv-{idx}")))
                                     .cursor_pointer()
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .bg(rgb(ACCENT_BLUE))
+                                    .px_4()
+                                    .py(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgb(APPLE_BLUE))
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(0xffffff))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.action_copy_text(
                                             invite.clone(),
-                                            "Family invite link copied to clipboard",
+                                            "Family invite link copied",
                                             cx,
                                         );
                                     }))
@@ -1585,50 +1721,63 @@ impl S3FlyDesktopApp {
         page.child(groups_card)
     }
 
-    /// Everyday Non-Tech View 3: Backup & Safety (calm backup summary, devices, recovery words & view switcher).
+    /// Everyday View 3: Apple System Settings-style Backup & Safety (ZERO broken flex wrapping!).
     pub(crate) fn render_everyday_safety_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let alive = self.status.alive_nodes;
         let total = self.status.total_nodes;
+        let offline = total.saturating_sub(alive);
         let losses = self.status.durability.max_simultaneous_losses;
-        let has_warn = self.status.durability.quorum_warning.is_some();
         let phrase_copy = self.vault_info.recovery_phrase.clone();
+        let words: Vec<String> = self
+            .vault_info
+            .recovery_phrase
+            .split(|c: char| c.is_whitespace() || c == '-')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
 
         let mut page = div()
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap_5()
+            .gap_6()
             .w_full()
-            .max_w(px(1060.0))
+            .max_w(px(1020.0))
             .mx_auto();
 
+        // Title
         page = page.child(
             div()
+                .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
                 .child(
                     div()
-                        .text_xl()
+                        .w_full()
+                        .text_2xl()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(INK_PRIMARY))
+                        .text_color(rgb(LIGHT_INK_PRIMARY))
                         .child("Backup & Safety"),
                 )
                 .child(
                     div()
+                        .w_full()
                         .text_xs()
-                        .text_color(rgb(INK_SECONDARY))
-                        .child("Check your backup health, connected devices, and private recovery words."),
+                        .text_color(rgb(LIGHT_INK_SECONDARY))
+                        .child("Monitor your backup protection, connected devices, and private recovery key."),
                 ),
         );
 
-        // 1. Peace-of-Mind Hero Card
+        // 1. Hero Protection Sheet + 3-Stat Summary Row (explicit w_full + flex_1 + min_w_0!)
+        let healthy = offline == 0 && alive > 0;
         page = page.child(
-            glass_panel()
-                .p_5()
-                .border_color(rgba(if has_warn { TINT_GOLD_BD } else { TINT_GREEN_BD }))
+            light_sheet()
+                .p_6()
+                .gap_5()
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1642,38 +1791,57 @@ impl S3FlyDesktopApp {
                                 .gap_4()
                                 .flex_1()
                                 .min_w_0()
-                                .child(everyday_file_badge(
-                                    if has_warn { "!" } else { "OK" },
-                                    if has_warn { TINT_GOLD_BG } else { TINT_GREEN_BG },
-                                    if has_warn { TINT_GOLD_BD } else { TINT_GREEN_BD },
-                                    if has_warn { ACCENT_HONEY } else { ACCENT_EMERALD },
-                                ))
+                                .child(
+                                    div()
+                                        .w(px(46.0))
+                                        .h(px(46.0))
+                                        .rounded(px(13.0))
+                                        .flex_shrink_0()
+                                        .bg(rgba(if healthy {
+                                            APPLE_GREEN_TINT
+                                        } else {
+                                            APPLE_AMBER_TINT
+                                        }))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(if healthy {
+                                            APPLE_GREEN
+                                        } else {
+                                            APPLE_AMBER
+                                        }))
+                                        .child(if healthy { "✓" } else { "!" }),
+                                )
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(3.0))
+                                        .flex_1()
                                         .min_w_0()
+                                        .gap(px(3.0))
                                         .child(
                                             div()
-                                                .text_base()
+                                                .w_full()
+                                                .text_lg()
                                                 .font_weight(FontWeight::BOLD)
-                                                .text_color(rgb(INK_PRIMARY))
-                                                .child(if has_warn {
-                                                    "Your files are encrypted — tip to strengthen backups"
-                                                } else {
+                                                .text_color(rgb(LIGHT_INK_PRIMARY))
+                                                .child(if healthy {
                                                     "Your files are safely backed up"
+                                                } else {
+                                                    "Some devices are offline — files remain safe"
                                                 }),
                                         )
                                         .child(
                                             div()
+                                                .w_full()
                                                 .text_xs()
-                                                .text_color(rgb(INK_SECONDARY))
-                                                .child(if has_warn {
-                                                    "Adding one more computer or cloud backup keeps files available even when laptops sleep.".to_string()
-                                                } else {
-                                                    format!("Encrypted and safely distributed across {alive} of {total} connected devices. Even if {losses} device{} stop working at once, nothing is lost.", if losses == 1 { "" } else { "s" })
-                                                }),
+                                                .text_color(rgb(LIGHT_INK_SECONDARY))
+                                                .child(format!(
+                                                    "End-to-end encrypted across {alive} of {total} connected devices. Even if {losses} device{} stop working at once, nothing is lost.",
+                                                    if losses == 1 { "" } else { "s" }
+                                                )),
                                         ),
                                 ),
                         )
@@ -1681,159 +1849,129 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-check-files-now")
                                 .cursor_pointer()
+                                .flex_shrink_0()
                                 .px_4()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(GLASS_BTN_BG))
-                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
+                                .py(px(8.0))
+                                .rounded_full()
+                                .bg(rgb(LIGHT_WELL))
+                                .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
                                 .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(INK_PRIMARY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .whitespace_nowrap()
+                                .text_color(rgb(LIGHT_INK_PRIMARY))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_heal_swarm(cx);
                                 }))
-                                .child("Check Files Now"),
+                                .child("Verify Backups"),
+                        ),
+                )
+                .child(div().w_full().h(px(1.0)).bg(rgba(LIGHT_RIM_SUBTLE)))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_MUTED))
+                                        .child("Connected Devices"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .child(format!("{alive} of {total} Online")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_MUTED))
+                                        .child("Device Failure Protection"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .child(format!("Survives {losses} Lost Devices")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_MUTED))
+                                        .child("Privacy Encryption"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(APPLE_GREEN))
+                                        .child("AES-256 Active"),
+                                ),
                         ),
                 ),
         );
 
-        // 2. Connected Devices Card (Plain English)
-        let mut dev_card = glass_panel().p_5().gap_3().child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(INK_PRIMARY))
-                                .child("Connected Devices"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
-                                .child("Computers holding encrypted backup copies of your drive."),
-                        ),
-                )
-                .child(neutral_chip(format!("{alive} Online"))),
-        );
+        // 2. Connected Devices Sheet (clean 2-column rows)
+        let mut dev_grid = div().w_full().flex().flex_col().gap_2();
+        for pair in self.nodes.chunks(2) {
+            let mut row = div().w_full().flex().flex_row().gap_3();
+            for n in pair {
+                let up = n.state == NodeState::Alive;
+                let aging = n.device_profile.is_aging();
+                let client_only = !n.device_profile.storage_eligible;
+                let status_pill = if !up {
+                    light_pill("Offline", APPLE_RED_TINT, APPLE_RED)
+                } else if client_only {
+                    light_pill("Viewing Only", 0x0000000a, LIGHT_INK_SECONDARY)
+                } else if aging {
+                    light_pill("Older Device", APPLE_AMBER_TINT, APPLE_AMBER)
+                } else {
+                    light_pill("Backed Up", APPLE_GREEN_TINT, APPLE_GREEN)
+                };
 
-        let mut dev_rows = div().flex().flex_col().gap_2();
-        for n in &self.nodes {
-            let up = n.state == NodeState::Alive;
-            let aging = n.device_profile.is_aging();
-            let client_only = !n.device_profile.storage_eligible;
-            let status_chip = if !up {
-                soft_chip("Offline", TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE)
-            } else if client_only {
-                neutral_chip("Viewing Only")
-            } else if aging {
-                soft_chip("Older Device", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
-            } else {
-                soft_chip("Backed Up", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
-            };
-            dev_rows = dev_rows.child(
-                div()
-                    .px_4()
-                    .py_3()
-                    .rounded(px(10.0))
-                    .bg(rgb(SURFACE_WELL))
-                    .border_1()
-                    .border_color(rgba(RIM_SUBTLE))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .w(px(7.0))
-                                    .h(px(7.0))
-                                    .rounded_full()
-                                    .bg(rgb(if !up {
-                                        ACCENT_ROSE
-                                    } else if aging {
-                                        ACCENT_HONEY
-                                    } else {
-                                        ACCENT_EMERALD
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_PRIMARY))
-                                            .child(n.device_profile.model_name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(INK_MUTED))
-                                            .child(if client_only {
-                                                "Client access only".to_string()
-                                            } else {
-                                                format!("{} stored", format_bytes(n.bytes_stored))
-                                            }),
-                                    ),
-                            ),
-                    )
-                    .child(status_chip),
-            );
-        }
-        dev_card = dev_card.child(dev_rows);
-        page = page.child(dev_card);
-
-        // 3. Private Recovery Words Card
-        page = page.child(
-            glass_panel()
-                .p_5()
-                .gap_3()
-                .child(
+                row = row.child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(INK_PRIMARY))
-                                .child("Your Private Recovery Words"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
-                                .child("Save these 16 words in a safe place to unlock your Private Lockbox on a new Mac or phone."),
-                        ),
-                )
-                .child(
-                    div()
-                        .px_3()
-                        .py(px(10.0))
-                        .rounded(px(9.0))
-                        .bg(rgb(SURFACE_WELL))
+                        .flex_1()
+                        .min_w_0()
+                        .px_4()
+                        .py_3()
+                        .rounded(px(12.0))
+                        .bg(rgb(LIGHT_SIDEBAR))
                         .border_1()
-                        .border_color(rgba(RIM_SUBTLE))
+                        .border_color(rgba(LIGHT_RIM_SUBTLE))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1841,24 +1979,201 @@ impl S3FlyDesktopApp {
                         .gap_3()
                         .child(
                             div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
                                 .flex_1()
                                 .min_w_0()
+                                .child(
+                                    div()
+                                        .w(px(8.0))
+                                        .h(px(8.0))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(if !up {
+                                            APPLE_RED
+                                        } else if aging {
+                                            APPLE_AMBER_DOT
+                                        } else {
+                                            APPLE_GREEN_DOT
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .truncate()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(LIGHT_INK_PRIMARY))
+                                                .child(n.device_profile.model_name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .text_xs()
+                                                .text_color(rgb(LIGHT_INK_MUTED))
+                                                .child(if client_only {
+                                                    "Access only".to_string()
+                                                } else {
+                                                    format!(
+                                                        "{} stored",
+                                                        format_bytes(n.bytes_stored)
+                                                    )
+                                                }),
+                                        ),
+                                ),
+                        )
+                        .child(status_pill),
+                );
+            }
+            if pair.len() == 1 {
+                row = row.child(div().flex_1().min_w_0());
+            }
+            dev_grid = dev_grid.child(row);
+        }
+
+        page = page.child(
+            light_sheet()
+                .p_5()
+                .gap_4()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .child("Connected Devices"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_SECONDARY))
+                                        .child("Computers holding encrypted backup copies of your drive."),
+                                ),
+                        )
+                        .child(light_pill(
+                            format!("{alive} Online"),
+                            APPLE_GREEN_TINT,
+                            APPLE_GREEN,
+                        )),
+                )
+                .child(dev_grid),
+        );
+
+        // 3. 16 Recovery Words Sheet (4×4 Apple/1Password-style numbered pills!)
+        let mut word_grid = div().w_full().flex().flex_col().gap_2();
+        for (row_idx, chunk) in words.chunks(4).enumerate() {
+            let mut wrow = div().w_full().flex().flex_row().gap_2();
+            for (col_idx, w) in chunk.iter().enumerate() {
+                let num = row_idx * 4 + col_idx + 1;
+                wrow = wrow.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .px_3()
+                        .py(px(8.0))
+                        .rounded(px(9.0))
+                        .bg(rgb(LIGHT_SIDEBAR))
+                        .border_1()
+                        .border_color(rgba(LIGHT_RIM_SUBTLE))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_shrink_0()
                                 .text_xs()
-                                .text_color(rgb(INK_PRIMARY))
-                                .child(self.vault_info.recovery_phrase.clone()),
+                                .text_color(rgb(LIGHT_INK_MUTED))
+                                .child(format!("{num}.")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(LIGHT_INK_PRIMARY))
+                                .child(w.clone()),
+                        ),
+                );
+            }
+            word_grid = word_grid.child(wrow);
+        }
+
+        page = page.child(
+            light_sheet()
+                .p_5()
+                .gap_4()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .child("Private Recovery Key"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_SECONDARY))
+                                        .child("Keep these 16 words in a safe place. You will need them to open your Private Lockbox on a new computer."),
+                                ),
                         )
                         .child(
                             div()
                                 .id("ev-copy-words")
                                 .cursor_pointer()
-                                .px_3()
-                                .py(px(5.0))
-                                .rounded(px(7.0))
-                                .bg(rgba(GLASS_BTN_BG))
-                                .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
+                                .flex_shrink_0()
+                                .px_4()
+                                .py(px(7.0))
+                                .rounded_full()
+                                .bg(rgb(LIGHT_WELL))
+                                .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
                                 .text_xs()
-                                .text_color(rgb(INK_PRIMARY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .whitespace_nowrap()
+                                .text_color(rgb(LIGHT_INK_PRIMARY))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.action_copy_text(
                                         phrase_copy.clone(),
@@ -1866,20 +2181,22 @@ impl S3FlyDesktopApp {
                                         cx,
                                     );
                                 }))
-                                .child("Copy Words"),
+                                .child("Copy All Words"),
                         ),
                 )
+                .child(word_grid)
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_3()
-                        .child(self.render_input_field(
+                        .child(self.render_light_input_field(
                             "ev-recover-input",
                             ActiveInput::VaultRecover,
                             &self.input_vault_phrase,
-                            "Moving to a new Mac? Paste your 16 recovery words…",
+                            "Setting up a new Mac? Paste your 16 recovery words here…",
                             false,
                             cx,
                         ))
@@ -1887,43 +2204,44 @@ impl S3FlyDesktopApp {
                             div()
                                 .id("ev-recover-submit")
                                 .cursor_pointer()
+                                .flex_shrink_0()
                                 .px_4()
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(GLASS_BTN_BG))
-                                .border_1()
-                                .border_color(rgba(RIM_MEDIUM))
+                                .py(px(9.0))
+                                .rounded_full()
+                                .bg(rgb(APPLE_BLUE))
+                                .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
+                                .whitespace_nowrap()
+                                .text_color(rgb(0xffffff))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_submit_vault_recover(cx);
                                 }))
-                                .child("Restore Private Files"),
+                                .child("Restore"),
                         ),
                 ),
         );
 
-        // 4. Clean 3-Card Interface View Switcher
-        let mut mode_row = div().flex().flex_row().gap_3();
+        // 4. Clean 3-Card View Selector
+        let mut mode_row = div().w_full().flex().flex_row().gap_3();
         for (mode, id, title, desc) in [
             (
                 UserMode::Everyday,
                 "ev-pick-everyday",
                 "Everyday",
-                "Clean, jargon-free drive for everyday files, photos & family sharing.",
+                "Light, distraction-free personal drive built for everyday files and family sharing.",
             ),
             (
                 UserMode::Simple,
                 "ev-pick-standard",
                 "Standard",
-                "Adds the live 3D Hive visualization, device weights & youth migration.",
+                "Dark studio interface with the live 3D Hive map and device reliability telemetry.",
             ),
             (
                 UserMode::Tech,
                 "ev-pick-pro",
                 "Pro Workbench",
-                "Full S3 engineering console with AI Cortex, Immune defense & API.",
+                "Full S3 engineering console with AI Cortex, Immune defense, and REST API tools.",
             ),
         ] {
             let active = self.mode == mode;
@@ -1934,18 +2252,18 @@ impl S3FlyDesktopApp {
                     .flex_1()
                     .min_w_0()
                     .p_4()
-                    .rounded(px(11.0))
+                    .rounded(px(12.0))
                     .bg(if active {
-                        rgba(TINT_BLUE_BG)
+                        rgba(APPLE_BLUE_TINT)
                     } else {
-                        rgb(SURFACE_WELL).into()
+                        rgb(LIGHT_SIDEBAR).into()
                     })
-                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                    .hover(|s| s.bg(rgb(LIGHT_HOVER)))
                     .border_1()
                     .border_color(if active {
-                        rgba(TINT_BLUE_BD)
+                        rgb(APPLE_BLUE).into()
                     } else {
-                        rgba(RIM_SUBTLE)
+                        rgba(LIGHT_RIM_SUBTLE)
                     })
                     .flex()
                     .flex_col()
@@ -1955,53 +2273,59 @@ impl S3FlyDesktopApp {
                     }))
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
+                            .gap_2()
                             .child(
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
                                     .child(title),
                             )
                             .child(if active {
-                                soft_chip("Active", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
+                                light_pill("Active", APPLE_BLUE_TINT, APPLE_BLUE)
                             } else {
-                                neutral_chip("Switch")
+                                light_pill("Switch", 0x0000000a, LIGHT_INK_SECONDARY)
                             }),
                     )
                     .child(
                         div()
+                            .w_full()
                             .text_xs()
-                            .text_color(rgb(INK_SECONDARY))
+                            .text_color(rgb(LIGHT_INK_SECONDARY))
                             .child(desc),
                     ),
             );
         }
 
         page.child(
-            glass_panel()
+            light_sheet()
                 .p_5()
                 .gap_3()
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_sm()
+                                .w_full()
+                                .text_base()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(INK_PRIMARY))
-                                .child("Interface View"),
+                                .text_color(rgb(LIGHT_INK_PRIMARY))
+                                .child("Appearance & Workspace"),
                         )
                         .child(
                             div()
+                                .w_full()
                                 .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
-                                .child("Switch anytime between Everyday, Standard, and Pro Workbench."),
+                                .text_color(rgb(LIGHT_INK_SECONDARY))
+                                .child("Switch anytime between Everyday Light, Standard Dark, and Pro Workbench."),
                         ),
                 )
                 .child(mode_row),

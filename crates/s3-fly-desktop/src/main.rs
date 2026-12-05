@@ -567,20 +567,17 @@ impl S3FlyDesktopApp {
         self.selected_preview_key = None;
         self.selected_preview = None;
         let label = match scope {
-            StorageVisibility::Common => "Common (Shared with Group & Pollinators)",
-            StorageVisibility::PrivateVault => "Private (Only Me · Zero-Knowledge)",
-            StorageVisibility::LocalOnly => "Local Only (This Mac)",
+            StorageVisibility::Common => "Shared Drive",
+            StorageVisibility::PrivateVault => "Private Lockbox",
+            StorageVisibility::LocalOnly => "This Mac",
         };
         if self.is_pollinator_preview() && scope != StorageVisibility::Common {
             self.set_toast(
-                "Pollinator Guest mode: Private & Local files are hidden from visitors!",
+                "Guest mode: Private and local files are hidden.",
                 true,
             );
         } else {
-            self.set_toast(
-                format!("Switched to {label} — uploads go strictly into this lane"),
-                false,
-            );
+            self.set_toast(format!("Opened {label}"), false);
         }
         self.refresh();
         cx.notify();
@@ -1219,7 +1216,531 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
-    // Apple Arcade–Style Floating Frosted Glass Top Bar + 3D Cube Brand Lockup
+    // Apple HIG Daylight Top Bar & macOS Finder Sidebar (Everyday Mode)
+    // =========================================================================
+
+    fn render_everyday_top_chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Quiet Apple-style 3-way view segmented control
+        let mut mode_seg = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(3.0))
+            .rounded_full()
+            .bg(rgb(LIGHT_WELL))
+            .flex_shrink_0();
+        for (m, lbl, id) in [
+            (UserMode::Everyday, "Everyday", "ev-seg-everyday"),
+            (UserMode::Simple, "Standard", "ev-seg-standard"),
+            (UserMode::Tech, "Pro", "ev-seg-pro"),
+        ] {
+            let act = self.mode == m;
+            mode_seg = mode_seg.child(
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .px(px(11.0))
+                    .py(px(5.0))
+                    .rounded_full()
+                    .bg(if act {
+                        rgb(LIGHT_CARD)
+                    } else {
+                        rgb(LIGHT_WELL)
+                    })
+                    .hover(|s| s.text_color(rgb(LIGHT_INK_PRIMARY)))
+                    .text_xs()
+                    .whitespace_nowrap()
+                    .font_weight(if act {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(rgb(if act {
+                        LIGHT_INK_PRIMARY
+                    } else {
+                        LIGHT_INK_MUTED
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_mode(m, cx);
+                    }))
+                    .child(lbl),
+            );
+        }
+
+        // Centered Apple/Google Spotlight Search Pill
+        let spotlight = div()
+            .id("ev-spotlight-search")
+            .cursor_pointer()
+            .w(px(360.0))
+            .px_4()
+            .py(px(8.0))
+            .rounded_full()
+            .bg(rgb(LIGHT_WELL))
+            .hover(|s| s.bg(rgb(LIGHT_HOVER)).border_color(rgba(LIGHT_RIM)))
+            .border_1()
+            .border_color(rgba(0x00000000))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.action_open_search(window, cx);
+            }))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(LIGHT_INK_MUTED))
+                    .child("Search files, photos, and folders…"),
+            )
+            .child(
+                div()
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(5.0))
+                    .bg(rgb(LIGHT_CARD))
+                    .border_1()
+                    .border_color(rgba(LIGHT_RIM_SUBTLE))
+                    .text_xs()
+                    .text_color(rgb(LIGHT_INK_MUTED))
+                    .child("⌘K"),
+            );
+
+        let right = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .flex_shrink_0()
+            .child(mode_seg)
+            .child(
+                div()
+                    .id("ev-top-upload")
+                    .cursor_pointer()
+                    .px(px(16.0))
+                    .py(px(7.0))
+                    .rounded_full()
+                    .bg(rgb(APPLE_BLUE))
+                    .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_nowrap()
+                    .text_color(rgb(0xffffff))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.action_pick_and_upload_files(cx);
+                    }))
+                    .child("+ Upload"),
+            );
+
+        div()
+            .w_full()
+            .h(px(58.0))
+            .flex_shrink_0()
+            .bg(rgb(LIGHT_SIDEBAR))
+            .border_b_1()
+            .border_color(rgba(LIGHT_RIM_SUBTLE))
+            .pl(px(82.0)) // Clearance for macOS traffic lights
+            .pr_5()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(render_3d_hive_cube(self.anim_time()))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(LIGHT_INK_PRIMARY))
+                            .child("S3-Hive"),
+                    ),
+            )
+            .child(spotlight)
+            .child(right)
+    }
+
+    fn render_everyday_left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewer = self.current_viewer();
+        let common_cnt = self.browse.as_ref().map(|b| b.common_count).unwrap_or(0);
+        let priv_cnt = self.browse.as_ref().map(|b| b.private_count).unwrap_or(0);
+        let local_cnt = self.browse.as_ref().map(|b| b.local_count).unwrap_or(0);
+
+        let nav_item = |id: &'static str,
+                        label: &'static str,
+                        count_str: Option<String>,
+                        active: bool,
+                        accent_rgb: u32| {
+            let mut row = div()
+                .id(id)
+                .cursor_pointer()
+                .w_full()
+                .px_3()
+                .py(px(8.0))
+                .rounded(px(10.0))
+                .bg(if active {
+                    rgba(APPLE_BLUE_TINT)
+                } else {
+                    rgba(0x00000000)
+                })
+                .hover(|s| {
+                    if active {
+                        s.bg(rgba(APPLE_BLUE_TINT))
+                    } else {
+                        s.bg(rgb(LIGHT_WELL))
+                    }
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .rounded_full()
+                                .flex_shrink_0()
+                                .bg(rgb(if active { APPLE_BLUE } else { accent_rgb })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(rgb(if active {
+                                    APPLE_BLUE
+                                } else {
+                                    LIGHT_INK_PRIMARY
+                                }))
+                                .child(label),
+                        ),
+                );
+            if let Some(c) = count_str {
+                row = row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(rgb(if active {
+                            APPLE_BLUE
+                        } else {
+                            LIGHT_INK_MUTED
+                        }))
+                        .child(c),
+                );
+            }
+            row
+        };
+
+        let mut primary_nav = div().w_full().flex().flex_col().gap(px(2.0));
+        if !self.is_pollinator_preview() {
+            primary_nav = primary_nav
+                .child(
+                    nav_item(
+                        "ev-nav-shared",
+                        "Shared Drive",
+                        Some(format!("{common_cnt}")),
+                        self.active_tab == NavTab::Buckets
+                            && self.active_scope == StorageVisibility::Common,
+                        APPLE_GREEN_DOT,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_tab = NavTab::Buckets;
+                        this.action_set_scope(StorageVisibility::Common, cx);
+                    })),
+                )
+                .child(
+                    nav_item(
+                        "ev-nav-private",
+                        "Private Lockbox",
+                        Some(format!("{priv_cnt}")),
+                        self.active_tab == NavTab::Buckets
+                            && self.active_scope == StorageVisibility::PrivateVault,
+                        APPLE_VIOLET,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_tab = NavTab::Buckets;
+                        this.action_set_scope(StorageVisibility::PrivateVault, cx);
+                    })),
+                )
+                .child(
+                    nav_item(
+                        "ev-nav-local",
+                        "This Mac",
+                        Some(format!("{local_cnt}")),
+                        self.active_tab == NavTab::Buckets
+                            && self.active_scope == StorageVisibility::LocalOnly,
+                        APPLE_CYAN,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_tab = NavTab::Buckets;
+                        this.action_set_scope(StorageVisibility::LocalOnly, cx);
+                    })),
+                )
+                .child(
+                    nav_item(
+                        "ev-nav-sharing",
+                        "Family & Sharing",
+                        None,
+                        self.active_tab == NavTab::Groups,
+                        APPLE_AMBER_DOT,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_tab = NavTab::Groups;
+                        this.refresh();
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    nav_item(
+                        "ev-nav-safety",
+                        "Backup & Safety",
+                        None,
+                        self.active_tab == NavTab::Settings,
+                        APPLE_GREEN_DOT,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_tab = NavTab::Settings;
+                        this.refresh();
+                        cx.notify();
+                    })),
+                );
+        }
+
+        // Clean Title-Case Spaces list
+        let mut spaces_list = div().w_full().flex().flex_col().gap(px(2.0));
+        for (idx, b) in self.buckets.iter().enumerate() {
+            let active = self.active_tab == NavTab::Buckets && self.selected_bucket == b.name;
+            let bname = b.name.clone();
+            let pretty = humanize_space_name(&b.name);
+            let count = self.core.object_count_for_viewer(&b.name, &viewer);
+            spaces_list = spaces_list.child(
+                div()
+                    .id(SharedString::from(format!("ev-space-{idx}")))
+                    .cursor_pointer()
+                    .w_full()
+                    .px_3()
+                    .py(px(7.0))
+                    .rounded(px(9.0))
+                    .bg(if active {
+                        rgb(LIGHT_WELL)
+                    } else {
+                        rgb(LIGHT_SIDEBAR)
+                    })
+                    .hover(|s| s.bg(rgb(LIGHT_WELL)))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.action_select_bucket(&bname, "", cx);
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(rgb(if active {
+                                LIGHT_INK_PRIMARY
+                            } else {
+                                LIGHT_INK_SECONDARY
+                            }))
+                            .child(pretty),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(rgb(LIGHT_INK_MUTED))
+                            .child(format!("{count}")),
+                    ),
+            );
+        }
+
+        // Bottom Apple Protection Pill
+        let offline = self.status.total_nodes.saturating_sub(self.status.alive_nodes);
+        let healthy = offline == 0 && self.status.alive_nodes > 0;
+        let bottom_pill = div()
+            .id("ev-rail-protection")
+            .cursor_pointer()
+            .m_3()
+            .p_3()
+            .rounded(px(14.0))
+            .bg(rgb(LIGHT_CARD))
+            .hover(|s| s.bg(rgb(LIGHT_HOVER)))
+            .border_1()
+            .border_color(rgba(LIGHT_RIM_SUBTLE))
+            .shadow(light_card_shadows())
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .flex_shrink_0()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_tab = NavTab::Settings;
+                this.refresh();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(30.0))
+                    .h(px(30.0))
+                    .rounded(px(9.0))
+                    .flex_shrink_0()
+                    .bg(rgba(if healthy {
+                        APPLE_GREEN_TINT
+                    } else {
+                        APPLE_AMBER_TINT
+                    }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(if healthy { APPLE_GREEN } else { APPLE_AMBER }))
+                    .child(if healthy { "✓" } else { "!" }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(LIGHT_INK_PRIMARY))
+                            .child(if healthy {
+                                "All Files Protected"
+                            } else {
+                                "Devices Offline"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(LIGHT_INK_MUTED))
+                            .child(format!(
+                                "{} device{} online",
+                                self.status.alive_nodes,
+                                if self.status.alive_nodes == 1 { "" } else { "s" }
+                            )),
+                    ),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .w(px(236.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(LIGHT_SIDEBAR))
+            .border_r_1()
+            .border_color(rgba(LIGHT_RIM_SUBTLE))
+            .child(
+                div()
+                    .id("ev-left-rail-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .gap_4()
+                    .child(primary_nav)
+                    .child(div().w_full().h(px(1.0)).bg(rgba(LIGHT_RIM_SUBTLE)))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .flex_shrink_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px_2()
+                                    .pb_1()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(LIGHT_INK_MUTED))
+                                            .child("SPACES"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ev-rail-new-space")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded(px(6.0))
+                                            .hover(|s| s.bg(rgb(LIGHT_WELL)))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(APPLE_BLUE))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.active_tab = NavTab::Buckets;
+                                                this.show_new_space = !this.show_new_space;
+                                                if this.show_new_space {
+                                                    this.focus_input(
+                                                        ActiveInput::NewSpace,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                } else {
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child("+ New"),
+                                    ),
+                            )
+                            .child(spaces_list),
+                    ),
+            )
+            .child(bottom_pill)
+    }
+
+    // =========================================================================
+    // Apple Dark / Linear Pro Top Bar (Standard & Pro Modes)
     // =========================================================================
 
     fn render_top_chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2578,6 +3099,7 @@ impl Render for S3FlyDesktopApp {
             cx.notify();
         });
 
+        let ev = self.is_everyday();
         let inner_content = div()
             .w_full()
             .max_w(px(1240.0))
@@ -2586,7 +3108,7 @@ impl Render for S3FlyDesktopApp {
             .flex_col()
             .flex_shrink_0()
             .pb_10();
-        let inner_content = if self.is_everyday() {
+        let inner_content = if ev {
             match self.active_tab {
                 NavTab::Groups => inner_content.child(self.render_everyday_sharing_view(cx)),
                 NavTab::Settings => inner_content.child(self.render_everyday_safety_view(cx)),
@@ -2606,8 +3128,8 @@ impl Render for S3FlyDesktopApp {
 
         let stage = div()
             .id(SharedString::from(format!(
-                "main-stage-scroll-{:?}",
-                self.active_tab
+                "main-stage-scroll-{:?}-{:?}",
+                self.mode, self.active_tab
             )))
             .flex()
             .flex_col()
@@ -2615,9 +3137,31 @@ impl Render for S3FlyDesktopApp {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .px_7()
-            .py_6()
+            .px_8()
+            .py_7()
             .child(inner_content);
+
+        let mut main_col = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(stage);
+        if !ev {
+            main_col = main_col.child(self.render_status_bar());
+        }
+
+        let top_el = if ev {
+            self.render_everyday_top_chrome(cx).into_any_element()
+        } else {
+            self.render_top_chrome(cx).into_any_element()
+        };
+        let rail_el = if ev {
+            self.render_everyday_left_rail(cx).into_any_element()
+        } else {
+            self.render_left_rail(cx).into_any_element()
+        };
 
         let mut root = div()
             .relative()
@@ -2626,14 +3170,12 @@ impl Render for S3FlyDesktopApp {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(SURFACE_CANVAS))
-            .text_color(rgb(INK_PRIMARY))
+            .bg(rgb(if ev { LIGHT_CANVAS } else { SURFACE_CANVAS }))
+            .text_color(rgb(if ev { LIGHT_INK_PRIMARY } else { INK_PRIMARY }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.action_upload_paths(paths.paths().to_vec(), cx);
             }))
-            // Top Unified Velvet Aurora Chrome + Floating Apple-Style Glass Navigation Pill
-            .child(self.render_top_chrome(cx))
-            // Main Body: Compass/Toolbox Left Rail + Spacious Stage
+            .child(top_el)
             .child(
                 div()
                     .flex()
@@ -2641,17 +3183,8 @@ impl Render for S3FlyDesktopApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .child(self.render_left_rail(cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .child(stage)
-                            .child(self.render_status_bar()),
-                    ),
+                    .child(rail_el)
+                    .child(main_col),
             );
 
         if self.search_open {

@@ -1,57 +1,81 @@
 use gpui::{div, point, prelude::*, px, rgb, rgba, BoxShadow, Div, FontWeight};
 
 // =============================================================================
-// S3-Hive Executive Slate-Obsidian Design System
-// Calm neutral dark surfaces, crisp 1px specular borders, disciplined accents
+// S3-Hive Dual Design System
+// 1. Everyday Mode: Apple HIG Daylight (macOS Sequoia Finder / iCloud Drive)
+// 2. Standard & Pro Modes: Apple Dark / Linear Pro Charcoal
 // =============================================================================
 
-// Surface elevation ladder (refined obsidian-slate — crisp, high contrast, calm)
-pub const VOID_BASE: u32 = 0x09090d;
-pub const SURFACE_RAIL: u32 = 0x0e0e14;
-pub const SURFACE_CANVAS: u32 = 0x111118;
-pub const SURFACE_CARD: u32 = 0x16161f;
-pub const SURFACE_ELEVATED: u32 = 0x1d1d28;
-pub const SURFACE_WELL: u32 = 0x0c0c12;
+// --- Apple HIG Daylight Palette (Everyday Non-Tech View) ---
+pub const LIGHT_CANVAS: u32 = 0xf5f5f7;
+pub const LIGHT_SIDEBAR: u32 = 0xfbfbfd;
+pub const LIGHT_CARD: u32 = 0xffffff;
+pub const LIGHT_WELL: u32 = 0xededf0;
+pub const LIGHT_HOVER: u32 = 0xf2f2f7;
+pub const LIGHT_DROP_BG: u32 = 0xf0f7ff;
+pub const LIGHT_DROP_BD: u32 = 0xb6d8ffff;
+pub const LIGHT_RIM: u32 = 0x00000012;
+pub const LIGHT_RIM_SUBTLE: u32 = 0x0000000c;
+pub const LIGHT_INK_PRIMARY: u32 = 0x1d1d1f;
+pub const LIGHT_INK_SECONDARY: u32 = 0x6e6e73;
+pub const LIGHT_INK_MUTED: u32 = 0x86868b;
+pub const APPLE_BLUE: u32 = 0x0071e3;
+pub const APPLE_BLUE_HOVER: u32 = 0x0077ed;
+pub const APPLE_BLUE_TINT: u32 = 0x0071e318;
+pub const APPLE_GREEN: u32 = 0x248a3d;
+pub const APPLE_GREEN_DOT: u32 = 0x30b050;
+pub const APPLE_GREEN_TINT: u32 = 0x34c7591f;
+pub const APPLE_AMBER: u32 = 0xb25000;
+pub const APPLE_AMBER_DOT: u32 = 0xff9500;
+pub const APPLE_AMBER_TINT: u32 = 0xff95001f;
+pub const APPLE_RED: u32 = 0xd70015;
+pub const APPLE_RED_TINT: u32 = 0xff3b301a;
+pub const APPLE_VIOLET: u32 = 0x7d4cdb;
+pub const APPLE_VIOLET_TINT: u32 = 0xaf52de1a;
+pub const APPLE_CYAN: u32 = 0x007aff;
 
-// Translucent interactive button surfaces (RRGGBBAA)
+// --- Apple Dark / Linear Pro Palette (Standard & Pro Views) ---
+pub const VOID_BASE: u32 = 0x0a0b0e;
+pub const SURFACE_RAIL: u32 = 0x111217;
+pub const SURFACE_CANVAS: u32 = 0x0d0e12;
+pub const SURFACE_CARD: u32 = 0x16181f;
+pub const SURFACE_ELEVATED: u32 = 0x1e212b;
+pub const SURFACE_WELL: u32 = 0x0e1015;
+
 pub const GLASS_BTN_BG: u32 = 0xffffff0b;
 pub const GLASS_BTN_HOVER: u32 = 0xffffff16;
 
-// Specular hairline rim borders (RRGGBBAA)
-pub const RIM_SUBTLE: u32 = 0xffffff12;
-pub const RIM_MEDIUM: u32 = 0xffffff20;
+pub const RIM_SUBTLE: u32 = 0xffffff10;
+pub const RIM_MEDIUM: u32 = 0xffffff1e;
 
-// High-contrast legible ink hierarchy
-pub const INK_PRIMARY: u32 = 0xf4f5f8;
-pub const INK_SECONDARY: u32 = 0xa9adbf;
-pub const INK_MUTED: u32 = 0x6f7389;
+pub const INK_PRIMARY: u32 = 0xf5f5f7;
+pub const INK_SECONDARY: u32 = 0xa1a5b4;
+pub const INK_MUTED: u32 = 0x6c7080;
 
-// Purposeful brand & semantic accents
-pub const ACCENT_BLUE: u32 = 0x5b7cfa;
-pub const ACCENT_BLUE_HOVER: u32 = 0x4a6be8;
-pub const ACCENT_HONEY: u32 = 0xf2b84b;
-pub const ACCENT_EMERALD: u32 = 0x3ccf91;
-pub const ACCENT_CYAN: u32 = 0x4cb8f0;
-pub const ACCENT_VIOLET: u32 = 0xa98bf5;
-pub const ACCENT_ROSE: u32 = 0xf2697f;
+pub const ACCENT_BLUE: u32 = 0x3b82f6;
+pub const ACCENT_BLUE_HOVER: u32 = 0x2563eb;
+pub const ACCENT_HONEY: u32 = 0xf5b841;
+pub const ACCENT_EMERALD: u32 = 0x34d399;
+pub const ACCENT_CYAN: u32 = 0x38bdf8;
+pub const ACCENT_VIOLET: u32 = 0xa78bfa;
+pub const ACCENT_ROSE: u32 = 0xfb7185;
 
-// Soft translucent semantic tints (RRGGBBAA)
-pub const TINT_GREEN_BG: u32 = 0x3ccf911e;
-pub const TINT_GREEN_BD: u32 = 0x3ccf914d;
-pub const TINT_BLUE_BG: u32 = 0x5b7cfa20;
-pub const TINT_BLUE_BD: u32 = 0x5b7cfa58;
-pub const TINT_GOLD_BG: u32 = 0xf2b84b1e;
-pub const TINT_GOLD_BD: u32 = 0xf2b84b4d;
-pub const TINT_RED_BG: u32 = 0xf2697f1e;
-pub const TINT_RED_BD: u32 = 0xf2697f4d;
-pub const TINT_CYAN_BG: u32 = 0x4cb8f01e;
-pub const TINT_CYAN_BD: u32 = 0x4cb8f04d;
-pub const TINT_VIOLET_BG: u32 = 0xa98bf520;
-pub const TINT_VIOLET_BD: u32 = 0xa98bf550;
+pub const TINT_GREEN_BG: u32 = 0x34d3991e;
+pub const TINT_GREEN_BD: u32 = 0x34d39948;
+pub const TINT_BLUE_BG: u32 = 0x3b82f620;
+pub const TINT_BLUE_BD: u32 = 0x3b82f654;
+pub const TINT_GOLD_BG: u32 = 0xf5b8411e;
+pub const TINT_GOLD_BD: u32 = 0xf5b84148;
+pub const TINT_RED_BG: u32 = 0xfb71851e;
+pub const TINT_RED_BD: u32 = 0xfb718548;
+pub const TINT_CYAN_BG: u32 = 0x38bdf81e;
+pub const TINT_CYAN_BD: u32 = 0x38bdf848;
+pub const TINT_VIOLET_BG: u32 = 0xa78bfa20;
+pub const TINT_VIOLET_BD: u32 = 0xa78bfa4c;
 
 pub fn card_shadows() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: rgba(0x00000038).into(),
+        color: rgba(0x00000032).into(),
         offset: point(px(0.0), px(4.0)),
         blur_radius: px(16.0),
         spread_radius: px(-2.0),
@@ -60,23 +84,69 @@ pub fn card_shadows() -> Vec<BoxShadow> {
 
 pub fn float_shadows() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: rgba(0x00000058).into(),
+        color: rgba(0x00000050).into(),
         offset: point(px(0.0), px(12.0)),
         blur_radius: px(32.0),
         spread_radius: px(0.0),
     }]
 }
 
-/// Clean minimal monochrome-tinted file monogram tile for the Everyday non-tech view.
-pub fn everyday_file_badge(label: &'static str, accent_bg: u32, accent_bd: u32, ink_rgb: u32) -> Div {
+/// Apple-style soft multi-layer diffuse elevation shadow for Daylight cards.
+pub fn light_card_shadows() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: rgba(0x0000000c).into(),
+            offset: point(px(0.0), px(1.0)),
+            blur_radius: px(3.0),
+            spread_radius: px(0.0),
+        },
+        BoxShadow {
+            color: rgba(0x0000000a).into(),
+            offset: point(px(0.0), px(8.0)),
+            blur_radius: px(24.0),
+            spread_radius: px(-4.0),
+        },
+    ]
+}
+
+/// Pure white Apple-style elevated sheet for Everyday view (zero heavy borders).
+pub fn light_sheet() -> Div {
     div()
-        .w(px(34.0))
-        .h(px(34.0))
-        .rounded(px(9.0))
+        .w_full()
+        .flex()
+        .flex_col()
         .flex_shrink_0()
-        .bg(rgba(accent_bg))
+        .min_w_0()
+        .rounded(px(16.0))
+        .bg(rgb(LIGHT_CARD))
         .border_1()
-        .border_color(rgba(accent_bd))
+        .border_color(rgba(LIGHT_RIM_SUBTLE))
+        .shadow(light_card_shadows())
+}
+
+/// Clean Apple pill badge for Everyday Daylight mode.
+pub fn light_pill(label: impl Into<String>, bg_rgba: u32, ink_rgb: u32) -> Div {
+    div()
+        .px(px(10.0))
+        .py(px(4.0))
+        .rounded_full()
+        .bg(rgba(bg_rgba))
+        .text_color(rgb(ink_rgb))
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .flex_shrink_0()
+        .child(label.into())
+}
+
+/// Crisp Apple rounded-square icon tile for Everyday Daylight mode.
+pub fn light_icon_tile(label: &'static str, bg_rgba: u32, ink_rgb: u32) -> Div {
+    div()
+        .w(px(36.0))
+        .h(px(36.0))
+        .rounded(px(10.0))
+        .flex_shrink_0()
+        .bg(rgba(bg_rgba))
         .flex()
         .items_center()
         .justify_center()
@@ -86,24 +156,40 @@ pub fn everyday_file_badge(label: &'static str, accent_bg: u32, accent_bd: u32, 
         .child(label)
 }
 
-/// Calm semantic colors for Everyday file tiles.
-pub fn everyday_file_style(key: &str) -> (&'static str, u32, u32, u32) {
+/// Clean semantic colors for Everyday Daylight file tiles.
+pub fn light_file_style(key: &str) -> (&'static str, u32, u32) {
     let ext = key.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" => {
-            ("IMG", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
+            ("IMG", APPLE_VIOLET_TINT, APPLE_VIOLET)
         }
-        "mp4" | "mov" | "mkv" | "webm" | "m4v" => ("VID", TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE),
-        "mp3" | "wav" | "flac" | "m4a" | "ogg" => ("AUD", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY),
-        "pdf" | "doc" | "docx" => ("DOC", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN),
-        "txt" | "md" | "json" | "csv" | "log" => ("TXT", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD),
-        _ => ("FILE", GLASS_BTN_BG, RIM_SUBTLE, INK_SECONDARY),
+        "mp4" | "mov" | "mkv" | "webm" | "m4v" => ("VID", APPLE_RED_TINT, APPLE_RED),
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" => ("AUD", APPLE_AMBER_TINT, APPLE_AMBER),
+        "pdf" | "doc" | "docx" => ("DOC", APPLE_BLUE_TINT, APPLE_BLUE),
+        "txt" | "md" | "json" | "csv" | "log" => ("TXT", APPLE_GREEN_TINT, APPLE_GREEN),
+        _ => ("FILE", 0x0000000a, LIGHT_INK_SECONDARY),
     }
 }
 
-/// Elevated velvet glass panel with subtle specular rim & soft depth shadow.
+/// Convert raw S3 bucket slug (`family-cloud`, `dna-backups`) into clean Title Case (`Family Cloud`).
+pub fn humanize_space_name(slug: &str) -> String {
+    slug.split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Elevated dark card panel with subtle specular rim & soft depth shadow (Standard & Pro).
 pub fn glass_panel() -> Div {
     div()
+        .w_full()
         .flex()
         .flex_col()
         .flex_shrink_0()
@@ -115,7 +201,7 @@ pub fn glass_panel() -> Div {
         .shadow(card_shadows())
 }
 
-/// Translucent semantic status pill.
+/// Translucent semantic status pill (Standard & Pro).
 pub fn soft_chip(label: impl Into<String>, bg_rgba: u32, bd_rgba: u32, ink_rgb: u32) -> Div {
     div()
         .px(px(9.0))
@@ -132,7 +218,7 @@ pub fn soft_chip(label: impl Into<String>, bg_rgba: u32, bd_rgba: u32, ink_rgb: 
         .child(label.into())
 }
 
-/// Quiet frosted neutral chip.
+/// Quiet frosted neutral chip (Standard & Pro).
 pub fn neutral_chip(label: impl Into<String>) -> Div {
     div()
         .px(px(9.0))
@@ -197,7 +283,7 @@ pub fn stat_tile(label: &str, value: String, detail: String, accent_rgb: u32) ->
         )
 }
 
-/// Smooth luminous progress track.
+/// Smooth progress track.
 pub fn progress_meter(ratio: f64, fill_rgb: u32) -> Div {
     let clamped = ratio.clamp(0.0, 1.0) as f32;
     div()
@@ -207,6 +293,24 @@ pub fn progress_meter(ratio: f64, fill_rgb: u32) -> Div {
         .bg(rgb(SURFACE_WELL))
         .border_1()
         .border_color(rgba(RIM_SUBTLE))
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(clamped))
+                .rounded_full()
+                .bg(rgb(fill_rgb)),
+        )
+}
+
+/// Apple-style daylight progress bar.
+pub fn light_progress_meter(ratio: f64, fill_rgb: u32) -> Div {
+    let clamped = ratio.clamp(0.0, 1.0) as f32;
+    div()
+        .w_full()
+        .h(px(6.0))
+        .rounded_full()
+        .bg(rgb(LIGHT_WELL))
         .overflow_hidden()
         .child(
             div()
@@ -272,17 +376,17 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// JetBrains Toolbox–inspired vibrant two-tone color pairs for 3D stacked file badges.
+/// Two-tone color pairs for 3D stacked file badges (Standard / Pro).
 pub fn file_badge_style(key: &str) -> (&'static str, u32, u32) {
     let ext = key.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" => ("IMG", 0xe879f9, 0x8b5cf6),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" => ("IMG", 0xa78bfa, 0x7c3aed),
         "mp4" | "mov" | "mkv" | "webm" => ("VID", 0xfb7185, 0xf97316),
-        "mp3" | "wav" | "flac" | "m4a" => ("AUD", 0xfbbf24, 0xf43f5e),
+        "mp3" | "wav" | "flac" | "m4a" => ("AUD", 0xf5b841, 0xf43f5e),
         "pdf" => ("PDF", 0xf43f5e, 0xd946ef),
-        "json" | "yaml" | "yml" | "toml" | "xml" | "csv" => ("DAT", 0x38bdf8, 0x6366f1),
+        "json" | "yaml" | "yml" | "toml" | "xml" | "csv" => ("DAT", 0x38bdf8, 0x3b82f6),
         "rs" | "ts" | "js" | "py" | "go" | "md" | "txt" | "log" => ("TXT", 0x34d399, 0x06b6d4),
-        "zip" | "tar" | "gz" | "zst" => ("ARC", 0xfbbf24, 0xf97316),
-        _ => ("BIN", 0x818cf8, 0x4f46e5),
+        "zip" | "tar" | "gz" | "zst" => ("ARC", 0xf5b841, 0xf97316),
+        _ => ("BIN", 0x6366f1, 0x3b82f6),
     }
 }
