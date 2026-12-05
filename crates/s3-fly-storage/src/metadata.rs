@@ -1,23 +1,40 @@
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::RwLock;
+use redb::{Database, ReadableTable, TableDefinition};
+use s3_fly_core::crypto::blake3_hex;
 use s3_fly_core::{
-    validate_bucket_name, BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, LifecycleRule,
-    MultipartPart, MultipartUpload, ObjectMetadata, Result, S3FlyError, StorageVisibility,
-    VersioningState,
+    validate_bucket_name, BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, HlcTimestamp,
+    LifecycleRule, MultipartPart, MultipartUpload, ObjectMetadata, Result, S3FlyError,
+    StorageVisibility, VersioningState,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+const BUCKETS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("buckets");
+const OBJECTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("objects");
+const MULTIPART_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("multipart");
+
+fn obj_row_key(bucket: &str, key: &str) -> String {
+    format!("{bucket}\0{key}")
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CatalogSnapshot {
     pub buckets: BTreeMap<String, BucketConfig>,
-    /// bucket -> key -> versions (chronological; last entry is latest)
+    /// bucket -> key -> versions (HLC-ordered; last entry is latest)
     pub objects: BTreeMap<String, BTreeMap<String, Vec<ObjectMetadata>>>,
     pub multipart_uploads: BTreeMap<String, MultipartUpload>,
+}
+
+/// Deterministic Merkle-style catalog digest for O(1) zero-waste gossip delta synchronization.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CatalogDigest {
+    pub root_hash: String,
+    pub bucket_digests: BTreeMap<String, String>,
 }
 
 /// Paginated result of S3 `ListObjectsV2`.
@@ -33,12 +50,18 @@ pub struct ListObjectsResult {
     pub common_prefixes: Vec<String>,
 }
 
-/// Crash-safe persistent S3 catalog supporting buckets, versioning, delete markers,
-/// multipart uploads, lifecycle rules, tagging, bucket policy, CORS, and gossip CRDT merge.
+/// Crash-safe embedded ACID `redb` S3 catalog supporting buckets, versioning, delete markers,
+/// 4 MiB striped objects, Hybrid Logical Clocks (HLC), Merkle delta gossip, streaming multipart,
+/// lifecycle rules, and reference-counted shard GC.
 pub struct MetadataStore {
     root: PathBuf,
-    catalog_path: PathBuf,
+    db: Database,
     state: RwLock<CatalogSnapshot>,
+    hlc: RwLock<HlcTimestamp>,
+}
+
+fn db_err(e: impl std::fmt::Display) -> S3FlyError {
+    S3FlyError::Internal(format!("redb catalog error: {e}"))
 }
 
 impl MetadataStore {
@@ -46,33 +69,205 @@ impl MetadataStore {
         let root = root.as_ref().to_path_buf();
         fs::create_dir_all(&root)?;
         fs::create_dir_all(root.join("multipart"))?;
-        let catalog_path = root.join("catalog.json");
 
-        let state = if catalog_path.exists() {
-            let raw = fs::read_to_string(&catalog_path)?;
-            serde_json::from_str(&raw).map_err(|e| S3FlyError::Serialization(e.to_string()))?
-        } else {
-            CatalogSnapshot::default()
-        };
+        let db_path = root.join("catalog.redb");
+        let legacy_json_path = root.join("catalog.json");
+        let db = Database::create(&db_path).map_err(db_err)?;
+
+        // Ensure all tables exist on initial boot
+        {
+            let wtx = db.begin_write().map_err(db_err)?;
+            {
+                let _ = wtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
+                let _ = wtx.open_table(OBJECTS_TABLE).map_err(db_err)?;
+                let _ = wtx.open_table(MULTIPART_TABLE).map_err(db_err)?;
+            }
+            wtx.commit().map_err(db_err)?;
+        }
+
+        let mut snap = Self::load_from_db(&db)?;
+
+        // Transparently migrate legacy `catalog.json` into `catalog.redb` on first boot!
+        if snap.buckets.is_empty() && legacy_json_path.exists() {
+            if let Ok(raw) = fs::read_to_string(&legacy_json_path) {
+                if let Ok(legacy) = serde_json::from_str::<CatalogSnapshot>(&raw) {
+                    snap = legacy;
+                    Self::write_full_snapshot(&db, &snap)?;
+                    let _ = fs::rename(&legacy_json_path, root.join("catalog.json.migrated"));
+                }
+            }
+        }
+
+        // Seed HLC from latest object timestamp on disk
+        let mut init_hlc = HlcTimestamp::default();
+        for objs in snap.objects.values() {
+            for vs in objs.values() {
+                for v in vs {
+                    if v.hlc > init_hlc {
+                        init_hlc = v.hlc.clone();
+                    }
+                }
+            }
+        }
 
         Ok(Self {
             root,
-            catalog_path,
-            state: RwLock::new(state),
+            db,
+            state: RwLock::new(snap),
+            hlc: RwLock::new(init_hlc),
         })
     }
 
-    fn persist_locked(&self, snap: &CatalogSnapshot) -> Result<()> {
-        let json =
-            serde_json::to_vec_pretty(snap).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
-        let tmp = self.root.join(format!("catalog.{}.tmp", Uuid::new_v4()));
-        {
-            let mut f = File::create(&tmp)?;
-            f.write_all(&json)?;
-            f.sync_all()?;
+    fn load_from_db(db: &Database) -> Result<CatalogSnapshot> {
+        let mut snap = CatalogSnapshot::default();
+        let rtx = db.begin_read().map_err(db_err)?;
+
+        let btbl = rtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
+        for entry in btbl.iter().map_err(db_err)? {
+            let (k, v) = entry.map_err(db_err)?;
+            let cfg: BucketConfig = serde_json::from_slice(v.value())
+                .map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+            snap.buckets.insert(k.value().to_string(), cfg);
+            snap.objects.entry(k.value().to_string()).or_default();
         }
-        fs::rename(&tmp, &self.catalog_path)?;
+
+        let otbl = rtx.open_table(OBJECTS_TABLE).map_err(db_err)?;
+        for entry in otbl.iter().map_err(db_err)? {
+            let (k, v) = entry.map_err(db_err)?;
+            let composite = k.value();
+            if let Some((bucket, obj_key)) = composite.split_once('\0') {
+                let versions: Vec<ObjectMetadata> = serde_json::from_slice(v.value())
+                    .map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+                snap.objects
+                    .entry(bucket.to_string())
+                    .or_default()
+                    .insert(obj_key.to_string(), versions);
+            }
+        }
+
+        let mtbl = rtx.open_table(MULTIPART_TABLE).map_err(db_err)?;
+        for entry in mtbl.iter().map_err(db_err)? {
+            let (k, v) = entry.map_err(db_err)?;
+            let up: MultipartUpload = serde_json::from_slice(v.value())
+                .map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+            snap.multipart_uploads.insert(k.value().to_string(), up);
+        }
+
+        Ok(snap)
+    }
+
+    fn write_full_snapshot(db: &Database, snap: &CatalogSnapshot) -> Result<()> {
+        let wtx = db.begin_write().map_err(db_err)?;
+        {
+            let mut btbl = wtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
+            for (name, cfg) in &snap.buckets {
+                let bytes =
+                    serde_json::to_vec(cfg).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+                btbl.insert(name.as_str(), bytes.as_slice()).map_err(db_err)?;
+            }
+            let mut otbl = wtx.open_table(OBJECTS_TABLE).map_err(db_err)?;
+            for (bucket, objs) in &snap.objects {
+                for (key, versions) in objs {
+                    let rk = obj_row_key(bucket, key);
+                    let bytes = serde_json::to_vec(versions)
+                        .map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+                    otbl.insert(rk.as_str(), bytes.as_slice()).map_err(db_err)?;
+                }
+            }
+            let mut mtbl = wtx.open_table(MULTIPART_TABLE).map_err(db_err)?;
+            for (uid, up) in &snap.multipart_uploads {
+                let bytes =
+                    serde_json::to_vec(up).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+                mtbl.insert(uid.as_str(), bytes.as_slice()).map_err(db_err)?;
+            }
+        }
+        wtx.commit().map_err(db_err)?;
         Ok(())
+    }
+
+    fn persist_bucket(&self, cfg: &BucketConfig) -> Result<()> {
+        let bytes = serde_json::to_vec(cfg).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+        let wtx = self.db.begin_write().map_err(db_err)?;
+        {
+            let mut btbl = wtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
+            btbl.insert(cfg.name.as_str(), bytes.as_slice())
+                .map_err(db_err)?;
+        }
+        wtx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    fn delete_bucket_row(&self, name: &str) -> Result<()> {
+        let wtx = self.db.begin_write().map_err(db_err)?;
+        {
+            let mut btbl = wtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
+            btbl.remove(name).map_err(db_err)?;
+        }
+        wtx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    fn persist_object_versions(
+        &self,
+        bucket: &str,
+        key: &str,
+        versions: &[ObjectMetadata],
+    ) -> Result<()> {
+        let rk = obj_row_key(bucket, key);
+        let wtx = self.db.begin_write().map_err(db_err)?;
+        {
+            let mut otbl = wtx.open_table(OBJECTS_TABLE).map_err(db_err)?;
+            if versions.is_empty() {
+                otbl.remove(rk.as_str()).map_err(db_err)?;
+            } else {
+                let bytes = serde_json::to_vec(versions)
+                    .map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+                otbl.insert(rk.as_str(), bytes.as_slice()).map_err(db_err)?;
+            }
+        }
+        wtx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    fn persist_multipart(&self, upload: &MultipartUpload) -> Result<()> {
+        let bytes =
+            serde_json::to_vec(upload).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+        let wtx = self.db.begin_write().map_err(db_err)?;
+        {
+            let mut mtbl = wtx.open_table(MULTIPART_TABLE).map_err(db_err)?;
+            mtbl.insert(upload.upload_id.as_str(), bytes.as_slice())
+                .map_err(db_err)?;
+        }
+        wtx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    fn delete_multipart_row(&self, upload_id: &str) -> Result<()> {
+        let wtx = self.db.begin_write().map_err(db_err)?;
+        {
+            let mut mtbl = wtx.open_table(MULTIPART_TABLE).map_err(db_err)?;
+            mtbl.remove(upload_id).map_err(db_err)?;
+        }
+        wtx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Advance the local Hybrid Logical Clock (HLC) for a write event.
+    pub fn tick_hlc(&self, node_id: &str) -> HlcTimestamp {
+        let now_ms = Utc::now().timestamp_millis().max(0) as u64;
+        let mut hlc = self.hlc.write();
+        let next = HlcTimestamp::tick(Some(&*hlc), now_ms, node_id);
+        *hlc = next.clone();
+        next
+    }
+
+    /// Merge a remote peer's HLC timestamp into our local clock.
+    pub fn observe_hlc(&self, remote: &HlcTimestamp, node_id: &str) -> HlcTimestamp {
+        let now_ms = Utc::now().timestamp_millis().max(0) as u64;
+        let mut hlc = self.hlc.write();
+        let next = HlcTimestamp::observe(&hlc, remote, now_ms, node_id);
+        *hlc = next.clone();
+        next
     }
 
     // -------------------------------------------------------------------------
@@ -102,7 +297,7 @@ impl MetadataStore {
         cfg.vault_owner_id = vault_owner_id;
         guard.buckets.insert(name.to_string(), cfg.clone());
         guard.objects.entry(name.to_string()).or_default();
-        self.persist_locked(&guard)?;
+        self.persist_bucket(&cfg)?;
         Ok(cfg)
     }
 
@@ -128,7 +323,7 @@ impl MetadataStore {
             b.vault_owner_id = None;
         }
         let out = b.clone();
-        self.persist_locked(&guard)?;
+        self.persist_bucket(&out)?;
         Ok(out)
     }
 
@@ -147,7 +342,7 @@ impl MetadataStore {
         }
         guard.buckets.remove(name);
         guard.objects.remove(name);
-        self.persist_locked(&guard)?;
+        self.delete_bucket_row(name)?;
         Ok(())
     }
 
@@ -171,7 +366,8 @@ impl MetadataStore {
             .get_mut(name)
             .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
         b.versioning = versioning;
-        self.persist_locked(&guard)
+        let cloned = b.clone();
+        self.persist_bucket(&cloned)
     }
 
     pub fn set_bucket_encryption(&self, name: &str, encryption: EncryptionConfig) -> Result<()> {
@@ -181,7 +377,8 @@ impl MetadataStore {
             .get_mut(name)
             .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
         b.encryption = encryption;
-        self.persist_locked(&guard)
+        let cloned = b.clone();
+        self.persist_bucket(&cloned)
     }
 
     pub fn set_bucket_lifecycle(&self, name: &str, rules: Vec<LifecycleRule>) -> Result<()> {
@@ -191,7 +388,8 @@ impl MetadataStore {
             .get_mut(name)
             .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
         b.lifecycle_rules = rules;
-        self.persist_locked(&guard)
+        let cloned = b.clone();
+        self.persist_bucket(&cloned)
     }
 
     pub fn set_bucket_tags(&self, name: &str, tags: BTreeMap<String, String>) -> Result<()> {
@@ -201,7 +399,8 @@ impl MetadataStore {
             .get_mut(name)
             .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
         b.tags = tags;
-        self.persist_locked(&guard)
+        let cloned = b.clone();
+        self.persist_bucket(&cloned)
     }
 
     pub fn set_bucket_policy(&self, name: &str, policy: Option<String>) -> Result<()> {
@@ -211,7 +410,8 @@ impl MetadataStore {
             .get_mut(name)
             .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
         b.policy_json = policy;
-        self.persist_locked(&guard)
+        let cloned = b.clone();
+        self.persist_bucket(&cloned)
     }
 
     pub fn set_bucket_cors(&self, name: &str, rules: Vec<CorsRule>) -> Result<()> {
@@ -221,7 +421,8 @@ impl MetadataStore {
             .get_mut(name)
             .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
         b.cors_rules = rules;
-        self.persist_locked(&guard)
+        let cloned = b.clone();
+        self.persist_bucket(&cloned)
     }
 
     // -------------------------------------------------------------------------
@@ -229,6 +430,9 @@ impl MetadataStore {
     // -------------------------------------------------------------------------
 
     pub fn put_object_meta(&self, mut meta: ObjectMetadata) -> Result<ObjectMetadata> {
+        if meta.hlc.physical_ms == 0 {
+            meta.hlc = self.tick_hlc("local");
+        }
         let mut guard = self.state.write();
         let versioning = guard
             .buckets
@@ -236,11 +440,13 @@ impl MetadataStore {
             .ok_or_else(|| S3FlyError::NoSuchBucket(meta.bucket.clone()))?
             .versioning;
 
+        let bucket_name = meta.bucket.clone();
+        let obj_key = meta.key.clone();
         let versions = guard
             .objects
-            .entry(meta.bucket.clone())
+            .entry(bucket_name.clone())
             .or_default()
-            .entry(meta.key.clone())
+            .entry(obj_key.clone())
             .or_default();
 
         match versioning {
@@ -268,7 +474,8 @@ impl MetadataStore {
             }
         }
 
-        self.persist_locked(&guard)?;
+        let versions_cloned = versions.clone();
+        self.persist_object_versions(&bucket_name, &obj_key, &versions_cloned)?;
         Ok(meta)
     }
 
@@ -329,11 +536,58 @@ impl MetadataStore {
     ) -> Result<()> {
         let mut guard = self.state.write();
         if let Some(versions) = guard.objects.get_mut(bucket).and_then(|m| m.get_mut(key)) {
+            let mut changed = false;
             if let Some(v) = versions.iter_mut().find(|v| v.version_id == version_id) {
                 if let Some(s) = v.shards.get_mut(shard_index) {
-                    s.assigned_nodes = assigned_nodes;
-                    self.persist_locked(&guard)?;
+                    s.assigned_nodes = assigned_nodes.clone();
+                    changed = true;
                 }
+                // Keep stripe 0 in sync for single-stripe objects
+                if v.stripes.len() == 1 {
+                    if let Some(s) = v.stripes[0].shards.get_mut(shard_index) {
+                        s.assigned_nodes = assigned_nodes;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                let cloned = versions.clone();
+                self.persist_object_versions(bucket, key, &cloned)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Update shard host assignments for a specific stripe of a chunked streaming object.
+    pub fn update_stripe_shards(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: &str,
+        stripe_index: usize,
+        shard_index: usize,
+        assigned_nodes: Vec<String>,
+    ) -> Result<()> {
+        let mut guard = self.state.write();
+        if let Some(versions) = guard.objects.get_mut(bucket).and_then(|m| m.get_mut(key)) {
+            let mut changed = false;
+            if let Some(v) = versions.iter_mut().find(|v| v.version_id == version_id) {
+                if let Some(st) = v.stripes.get_mut(stripe_index) {
+                    if let Some(s) = st.shards.get_mut(shard_index) {
+                        s.assigned_nodes = assigned_nodes.clone();
+                        changed = true;
+                    }
+                }
+                if stripe_index == 0 {
+                    if let Some(s) = v.shards.get_mut(shard_index) {
+                        s.assigned_nodes = assigned_nodes;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                let cloned = versions.clone();
+                self.persist_object_versions(bucket, key, &cloned)?;
             }
         }
         Ok(())
@@ -368,7 +622,8 @@ impl MetadataStore {
                 .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?,
         };
         target.tags = tags;
-        self.persist_locked(&guard)
+        let cloned = versions.clone();
+        self.persist_object_versions(bucket, key, &cloned)
     }
 
     /// Delete an object or a specific version.
@@ -381,17 +636,25 @@ impl MetadataStore {
         version_id: Option<&str>,
         force_ransomware_protection: bool,
     ) -> Result<(bool, Option<String>)> {
+        let dm_hlc = self.tick_hlc("local");
         let mut guard = self.state.write();
         let bucket_cfg = guard
             .buckets
             .get_mut(bucket)
             .ok_or_else(|| S3FlyError::NoSuchBucket(bucket.to_string()))?;
 
+        let mut bucket_mutated = false;
         if force_ransomware_protection && bucket_cfg.ransomware_shield {
             bucket_cfg.versioning = VersioningState::Enabled;
+            bucket_mutated = true;
         }
         let versioning = bucket_cfg.versioning;
         let erasure_profile = bucket_cfg.erasure_profile;
+        let bucket_cfg_cloned = bucket_cfg.clone();
+
+        if bucket_mutated {
+            self.persist_bucket(&bucket_cfg_cloned)?;
+        }
 
         let bucket_map = guard.objects.entry(bucket.to_string()).or_default();
 
@@ -403,10 +666,11 @@ impl MetadataStore {
                     if let Some(last) = versions.last_mut() {
                         last.is_latest = true;
                     }
+                    let cloned = versions.clone();
                     if versions.is_empty() {
                         bucket_map.remove(key);
                     }
-                    self.persist_locked(&guard)?;
+                    self.persist_object_versions(bucket, key, &cloned)?;
                     return Ok((false, Some(vid.to_string())));
                 }
             }
@@ -444,6 +708,9 @@ impl MetadataStore {
                     erasure_profile,
                     encoded_payload_len: 0,
                     shards: Vec::new(),
+                    stripes: Vec::new(),
+                    hlc: dm_hlc,
+                    key_epoch: 0,
                     access_count: 0,
                     last_accessed: now,
                     storage_scope: StorageVisibility::Common,
@@ -453,12 +720,13 @@ impl MetadataStore {
                     encrypted_key_b64: None,
                     encrypted_key_nonce: None,
                 });
-                self.persist_locked(&guard)?;
+                let cloned = versions.clone();
+                self.persist_object_versions(bucket, key, &cloned)?;
                 Ok((true, Some(dm_id)))
             }
             VersioningState::Disabled => {
                 bucket_map.remove(key);
-                self.persist_locked(&guard)?;
+                self.persist_object_versions(bucket, key, &[])?;
                 Ok((false, None))
             }
         }
@@ -556,13 +824,33 @@ impl MetadataStore {
         for objs in guard.objects.values() {
             for versions in objs.values() {
                 for v in versions {
-                    if !v.is_delete_marker && !v.shards.is_empty() {
+                    if !v.is_delete_marker && (!v.shards.is_empty() || !v.stripes.is_empty()) {
                         out.push(v.clone());
                     }
                 }
             }
         }
         out
+    }
+
+    /// Return the set of every content-addressed BLAKE3 shard hash currently referenced by any
+    /// live or retained version in the catalog (used by safe orphan shard garbage collection).
+    pub fn all_referenced_shard_hashes(&self) -> HashSet<String> {
+        let guard = self.state.read();
+        let mut live = HashSet::new();
+        for objs in guard.objects.values() {
+            for versions in objs.values() {
+                for v in versions {
+                    if v.is_delete_marker {
+                        continue;
+                    }
+                    for h in v.all_shard_hashes() {
+                        live.insert(h);
+                    }
+                }
+            }
+        }
+        live
     }
 
     // -------------------------------------------------------------------------
@@ -592,7 +880,7 @@ impl MetadataStore {
         };
         fs::create_dir_all(self.root.join("multipart").join(&upload_id))?;
         guard.multipart_uploads.insert(upload_id, upload.clone());
-        self.persist_locked(&guard)?;
+        self.persist_multipart(&upload)?;
         Ok(upload)
     }
 
@@ -635,15 +923,18 @@ impl MetadataStore {
             uploaded_at: Utc::now(),
         };
         upload.parts.insert(part_number, part.clone());
-        self.persist_locked(&guard)?;
+        let upload_cloned = upload.clone();
+        self.persist_multipart(&upload_cloned)?;
         Ok(part)
     }
 
-    pub fn assemble_multipart_upload(
+    /// Prepare ordered on-disk part file paths + final multipart ETag for zero-OOM streaming
+    /// stripe-by-stripe completion (never concatenates a multi-GB upload into RAM!).
+    pub fn prepare_multipart_stream(
         &self,
         upload_id: &str,
         requested_parts: &[(u32, String)],
-    ) -> Result<(MultipartUpload, Vec<u8>, String)> {
+    ) -> Result<(MultipartUpload, Vec<PathBuf>, String)> {
         let guard = self.state.read();
         let upload = guard
             .multipart_uploads
@@ -653,7 +944,7 @@ impl MetadataStore {
         drop(guard);
 
         let part_dir = self.root.join("multipart").join(upload_id);
-        let mut combined = Vec::new();
+        let mut paths = Vec::new();
         let mut etags = Vec::new();
 
         let part_nums: Vec<u32> = if requested_parts.is_empty() {
@@ -667,12 +958,31 @@ impl MetadataStore {
                 S3FlyError::InvalidPart(format!("missing part {part_num} in upload {upload_id}"))
             })?;
             let path = part_dir.join(format!("{part_num:05}.part"));
-            let bytes = fs::read(path)?;
-            combined.extend_from_slice(&bytes);
+            if !path.exists() {
+                return Err(S3FlyError::InvalidPart(format!(
+                    "part file {part_num} missing on disk for upload {upload_id}"
+                )));
+            }
+            paths.push(path);
             etags.push(meta.etag.clone());
         }
 
         let final_etag = s3_fly_core::crypto::multipart_etag(&etags);
+        Ok((upload, paths, final_etag))
+    }
+
+    pub fn assemble_multipart_upload(
+        &self,
+        upload_id: &str,
+        requested_parts: &[(u32, String)],
+    ) -> Result<(MultipartUpload, Vec<u8>, String)> {
+        let (upload, paths, final_etag) =
+            self.prepare_multipart_stream(upload_id, requested_parts)?;
+        let mut combined = Vec::new();
+        for path in paths {
+            let bytes = fs::read(path)?;
+            combined.extend_from_slice(&bytes);
+        }
         self.abort_multipart_upload(upload_id)?;
         Ok((upload, combined, final_etag))
     }
@@ -684,7 +994,7 @@ impl MetadataStore {
         if part_dir.exists() {
             let _ = fs::remove_dir_all(part_dir);
         }
-        self.persist_locked(&guard)
+        self.delete_multipart_row(upload_id)
     }
 
     pub fn list_multipart_uploads(&self, bucket: &str) -> Result<Vec<MultipartUpload>> {
@@ -719,6 +1029,8 @@ impl MetadataStore {
         let mut expired = 0usize;
         let bucket_configs: Vec<BucketConfig> = guard.buckets.values().cloned().collect();
 
+        let mut dirty_rows: Vec<(String, String, Vec<ObjectMetadata>)> = Vec::new();
+
         for bcfg in bucket_configs {
             if bcfg.lifecycle_rules.is_empty() {
                 continue;
@@ -728,6 +1040,7 @@ impl MetadataStore {
             };
             let mut empty_keys = Vec::new();
             for (key, versions) in objs.iter_mut() {
+                let mut key_changed = false;
                 for rule in &bcfg.lifecycle_rules {
                     if !rule.enabled || !key.starts_with(&rule.prefix) {
                         continue;
@@ -748,13 +1061,23 @@ impl MetadataStore {
                         }
                         true
                     });
-                    expired += before.saturating_sub(versions.len());
+                    let diff = before.saturating_sub(versions.len());
+                    if diff > 0 {
+                        expired += diff;
+                        key_changed = true;
+                    }
                 }
                 if versions.is_empty() {
                     empty_keys.push(key.clone());
-                } else if !versions.iter().any(|v| v.is_latest) {
-                    if let Some(last) = versions.last_mut() {
-                        last.is_latest = true;
+                    dirty_rows.push((bcfg.name.clone(), key.clone(), Vec::new()));
+                } else {
+                    if !versions.iter().any(|v| v.is_latest) {
+                        if let Some(last) = versions.last_mut() {
+                            last.is_latest = true;
+                        }
+                    }
+                    if key_changed {
+                        dirty_rows.push((bcfg.name.clone(), key.clone(), versions.clone()));
                     }
                 }
             }
@@ -763,8 +1086,8 @@ impl MetadataStore {
             }
         }
 
-        if expired > 0 {
-            self.persist_locked(&guard)?;
+        for (bname, key, versions) in dirty_rows {
+            self.persist_object_versions(&bname, &key, &versions)?;
         }
         Ok(expired)
     }
@@ -773,38 +1096,184 @@ impl MetadataStore {
         self.state.read().clone()
     }
 
-    /// Monotonic CRDT merge of catalog state gossiped from another host in the hive.
+    /// Compute a deterministic Merkle-style digest over every bucket and the full catalog so
+    /// gossip peers can skip transmitting unchanged catalogs (`0` catalog bytes when in sync!).
+    pub fn catalog_digest(&self) -> CatalogDigest {
+        let guard = self.state.read();
+        let mut bucket_digests = BTreeMap::new();
+        let mut root_hasher = blake3::Hasher::new();
+        for bname in guard.buckets.keys() {
+            let mut bh = blake3::Hasher::new();
+            bh.update(bname.as_bytes());
+            if let Some(objs) = guard.objects.get(bname) {
+                for (key, versions) in objs {
+                    bh.update(b"\0k:");
+                    bh.update(key.as_bytes());
+                    for v in versions {
+                        bh.update(b"\0v:");
+                        bh.update(v.version_id.as_bytes());
+                        bh.update(b":");
+                        bh.update(v.blake3_root.as_bytes());
+                        bh.update(&v.hlc.physical_ms.to_be_bytes());
+                        bh.update(&v.hlc.logical.to_be_bytes());
+                        for s in &v.shards {
+                            for n in &s.assigned_nodes {
+                                bh.update(n.as_bytes());
+                            }
+                        }
+                        for st in &v.stripes {
+                            for s in &st.shards {
+                                for n in &s.assigned_nodes {
+                                    bh.update(n.as_bytes());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let digest_hex = bh.finalize().to_hex()[..32].to_string();
+            root_hasher.update(bname.as_bytes());
+            root_hasher.update(digest_hex.as_bytes());
+            bucket_digests.insert(bname.clone(), digest_hex);
+        }
+        let root_hash = if bucket_digests.is_empty() {
+            blake3_hex(b"empty-catalog")[..32].to_string()
+        } else {
+            root_hasher.finalize().to_hex()[..32].to_string()
+        };
+        CatalogDigest {
+            root_hash,
+            bucket_digests,
+        }
+    }
+
+    /// Export ONLY the buckets whose Merkle digest differs from `remote_digests` (delta gossip!).
+    pub fn export_delta_for_digests(
+        &self,
+        remote_digests: &BTreeMap<String, String>,
+    ) -> CatalogSnapshot {
+        let local_digest = self.catalog_digest();
+        let guard = self.state.read();
+        let mut delta = CatalogSnapshot::default();
+        for (bname, bdigest) in &local_digest.bucket_digests {
+            if remote_digests.get(bname) == Some(bdigest) {
+                continue;
+            }
+            if let Some(bcfg) = guard.buckets.get(bname) {
+                delta.buckets.insert(bname.clone(), bcfg.clone());
+            }
+            if let Some(objs) = guard.objects.get(bname) {
+                delta.objects.insert(bname.clone(), objs.clone());
+            }
+        }
+        delta
+    }
+
+    /// Monotonic HLC-ordered CRDT merge of catalog state gossiped from another host in the hive.
+    /// Merges new buckets, new object versions (ordered by HLC, resilient to skewed clocks!),
+    /// AND updated shard/stripe placements produced by Macrophage healing or Youth Migration!
     pub fn merge_snapshot(&self, remote: CatalogSnapshot) -> Result<usize> {
         let mut guard = self.state.write();
         let mut merged = 0usize;
+        let mut dirty_buckets: Vec<BucketConfig> = Vec::new();
+        let mut dirty_objects: Vec<(String, String, Vec<ObjectMetadata>)> = Vec::new();
+
         for (bname, bcfg) in remote.buckets {
-            guard.buckets.entry(bname.clone()).or_insert_with(|| {
+            if !guard.buckets.contains_key(&bname) {
+                dirty_buckets.push(bcfg.clone());
+                guard.buckets.insert(bname.clone(), bcfg);
+                guard.objects.entry(bname).or_default();
                 merged += 1;
-                bcfg
-            });
-            guard.objects.entry(bname).or_default();
+            } else {
+                guard.objects.entry(bname).or_default();
+            }
         }
+
         for (bname, robjs) in remote.objects {
-            let local_bucket = guard.objects.entry(bname).or_default();
+            let local_bucket = guard.objects.entry(bname.clone()).or_default();
             for (key, rversions) in robjs {
-                let lversions = local_bucket.entry(key).or_default();
+                let lversions = local_bucket.entry(key.clone()).or_default();
+                let mut key_dirty = false;
                 for rv in rversions {
-                    if !lversions.iter().any(|lv| lv.version_id == rv.version_id) {
+                    if rv.hlc.physical_ms > 0 {
+                        self.observe_hlc(&rv.hlc, "local");
+                    }
+                    if let Some(existing) =
+                        lversions.iter_mut().find(|lv| lv.version_id == rv.version_id)
+                    {
+                        // Merge any newly healed/migrated shard or stripe host assignments!
+                        if existing.shards.len() == rv.shards.len() {
+                            for (ls, rs) in existing.shards.iter_mut().zip(rv.shards.iter()) {
+                                if ls.blake3_hash == rs.blake3_hash
+                                    && ls.assigned_nodes != rs.assigned_nodes
+                                    && !rs.assigned_nodes.is_empty()
+                                {
+                                    // Prefer whichever placement record is newer by HLC/timestamp or has more distinct hosts
+                                    if rv.hlc > existing.hlc || ls.assigned_nodes.is_empty() {
+                                        ls.assigned_nodes = rs.assigned_nodes.clone();
+                                        key_dirty = true;
+                                        merged += 1;
+                                    }
+                                }
+                            }
+                        }
+                        if existing.stripes.len() == rv.stripes.len() && !rv.stripes.is_empty() {
+                            for (lst, rst) in existing.stripes.iter_mut().zip(rv.stripes.iter()) {
+                                if lst.shards.len() == rst.shards.len() {
+                                    for (ls, rs) in lst.shards.iter_mut().zip(rst.shards.iter()) {
+                                        if ls.blake3_hash == rs.blake3_hash
+                                            && ls.assigned_nodes != rs.assigned_nodes
+                                            && !rs.assigned_nodes.is_empty()
+                                            && (rv.hlc > existing.hlc || ls.assigned_nodes.is_empty())
+                                        {
+                                            ls.assigned_nodes = rs.assigned_nodes.clone();
+                                            key_dirty = true;
+                                            merged += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                         lversions.push(rv);
+                        key_dirty = true;
                         merged += 1;
                     }
                 }
-                lversions.sort_by_key(|v| v.created_at);
-                for v in lversions.iter_mut() {
-                    v.is_latest = false;
-                }
-                if let Some(last) = lversions.last_mut() {
-                    last.is_latest = true;
+                if key_dirty {
+                    // Causal HLC ordering (falls back cleanly to created_at for legacy entries)
+                    lversions.sort_by(|a, b| {
+                        let a_key = (
+                            a.hlc.physical_ms,
+                            a.hlc.logical,
+                            a.created_at.timestamp_millis(),
+                            &a.hlc.node_id,
+                        );
+                        let b_key = (
+                            b.hlc.physical_ms,
+                            b.hlc.logical,
+                            b.created_at.timestamp_millis(),
+                            &b.hlc.node_id,
+                        );
+                        a_key.cmp(&b_key)
+                    });
+                    for v in lversions.iter_mut() {
+                        v.is_latest = false;
+                    }
+                    if let Some(last) = lversions.last_mut() {
+                        last.is_latest = true;
+                    }
+                    dirty_objects.push((bname.clone(), key, lversions.clone()));
                 }
             }
         }
-        if merged > 0 {
-            self.persist_locked(&guard)?;
+
+        drop(guard);
+        for bcfg in dirty_buckets {
+            self.persist_bucket(&bcfg)?;
+        }
+        for (bname, key, versions) in dirty_objects {
+            self.persist_object_versions(&bname, &key, &versions)?;
         }
         Ok(merged)
     }
@@ -868,6 +1337,9 @@ mod tests {
             erasure_profile: ErasureProfile::eleven_nines(),
             encoded_payload_len: 42,
             shards: Vec::new(),
+            stripes: Vec::new(),
+            hlc: HlcTimestamp::default(),
+            key_epoch: 0,
             access_count: 0,
             last_accessed: created,
             storage_scope: StorageVisibility::Common,
@@ -911,6 +1383,25 @@ mod tests {
             .unwrap();
         assert_eq!(bytes, b"hello swarm!");
         assert!(etag.ends_with("-2"));
+
+        // Verify redb ACID persistence survives close & reopen!
+        drop(meta);
+        let reopened = MetadataStore::open(&dir).unwrap();
+        assert_eq!(reopened.list_buckets().len(), 1);
+        assert_eq!(reopened.list_object_versions("alpha-hive", "logs/").unwrap().len(), 1);
+
+        // Verify Merkle digest delta export sends 0 buckets when identical, and only dirty bucket when changed!
+        let d_before = reopened.catalog_digest();
+        let empty_delta = reopened.export_delta_for_digests(&d_before.bucket_digests);
+        assert!(empty_delta.buckets.is_empty());
+        assert!(empty_delta.objects.is_empty());
+
+        reopened
+            .create_bucket("beta-hive", ErasureProfile::compact())
+            .unwrap();
+        let partial_delta = reopened.export_delta_for_digests(&d_before.bucket_digests);
+        assert_eq!(partial_delta.buckets.len(), 1);
+        assert!(partial_delta.buckets.contains_key("beta-hive"));
 
         let _ = fs::remove_dir_all(&dir);
     }

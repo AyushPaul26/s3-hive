@@ -1,15 +1,23 @@
 use s3_fly_core::crypto::blake3_hex;
 use s3_fly_core::{Result, S3FlyError};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
-/// Content-addressed, crash-safe atomic shard store for a single node/disk.
+/// Content-addressed, crash-safe atomic shard store for a single node/disk with
+/// hard per-node storage quota enforcement and reference-counted orphan shard garbage collection.
 /// Writes always go through `temp -> fsync -> atomic rename` so torn writes cannot corrupt shards.
 #[derive(Debug, Clone)]
 pub struct DiskShardStore {
     root: PathBuf,
+    quota_bytes: Arc<AtomicU64>,
+    cached_bytes: Arc<AtomicU64>,
+    cached_shards: Arc<AtomicUsize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -23,11 +31,30 @@ impl DiskShardStore {
         let root = root.as_ref().to_path_buf();
         fs::create_dir_all(root.join("shards"))?;
         fs::create_dir_all(root.join("tmp"))?;
-        Ok(Self { root })
+        let store = Self {
+            root,
+            quota_bytes: Arc::new(AtomicU64::new(0)),
+            cached_bytes: Arc::new(AtomicU64::new(0)),
+            cached_shards: Arc::new(AtomicUsize::new(0)),
+        };
+        if let Ok(stats) = store.scan_disk_stats() {
+            store.cached_bytes.store(stats.total_bytes, Ordering::Relaxed);
+            store.cached_shards.store(stats.shard_count, Ordering::Relaxed);
+        }
+        Ok(store)
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Set hard disk quota in bytes (`0` = unlimited). Writes exceeding this quota return HTTP 507.
+    pub fn set_quota_bytes(&self, quota_bytes: u64) {
+        self.quota_bytes.store(quota_bytes, Ordering::Relaxed);
+    }
+
+    pub fn quota_bytes(&self) -> u64 {
+        self.quota_bytes.load(Ordering::Relaxed)
     }
 
     fn shard_path(&self, hash: &str) -> Result<PathBuf> {
@@ -44,7 +71,7 @@ impl DiskShardStore {
             .join(format!("{hash}.shard")))
     }
 
-    /// Atomically persist a shard and verify its BLAKE3 content hash matches `expected_hash`.
+    /// Atomically persist a shard, enforce disk quota, and verify its BLAKE3 hash matches `expected_hash`.
     pub fn put_shard(&self, expected_hash: &str, data: &[u8]) -> Result<()> {
         let actual = blake3_hex(data);
         if actual != expected_hash {
@@ -57,6 +84,18 @@ impl DiskShardStore {
         if target.exists() {
             return Ok(());
         }
+
+        let quota = self.quota_bytes.load(Ordering::Relaxed);
+        let cur_bytes = self.cached_bytes.load(Ordering::Relaxed);
+        if quota > 0 && cur_bytes.saturating_add(data.len() as u64) > quota {
+            return Err(S3FlyError::InsufficientStorage(format!(
+                "disk quota exceeded ({} + {} > {} bytes)",
+                cur_bytes,
+                data.len(),
+                quota
+            )));
+        }
+
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -68,6 +107,9 @@ impl DiskShardStore {
             file.sync_all()?;
         }
         fs::rename(&tmp_path, &target)?;
+        self.cached_bytes
+            .fetch_add(data.len() as u64, Ordering::Relaxed);
+        self.cached_shards.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -100,9 +142,84 @@ impl DiskShardStore {
     pub fn delete_shard(&self, hash: &str) -> Result<()> {
         let path = self.shard_path(hash)?;
         if path.exists() {
+            let sz = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             fs::remove_file(path)?;
+            self.cached_bytes.fetch_sub(
+                sz.min(self.cached_bytes.load(Ordering::Relaxed)),
+                Ordering::Relaxed,
+            );
+            let cur = self.cached_shards.load(Ordering::Relaxed);
+            if cur > 0 {
+                self.cached_shards.fetch_sub(1, Ordering::Relaxed);
+            }
         }
         Ok(())
+    }
+
+    /// Safe reference-counted orphan shard garbage collector: removes `.shard` files not present
+    /// in `live_hashes` whose mtime is older than `min_age_secs` (protecting in-flight writes).
+    /// Returns `(shards_scanned, shards_deleted, bytes_reclaimed)`.
+    pub fn gc_orphans(
+        &self,
+        live_hashes: &HashSet<String>,
+        min_age_secs: u64,
+    ) -> Result<(usize, usize, u64)> {
+        let shards_dir = self.root.join("shards");
+        if !shards_dir.exists() {
+            return Ok((0, 0, 0));
+        }
+        let now = SystemTime::now();
+        let grace = Duration::from_secs(min_age_secs);
+        let mut scanned = 0usize;
+        let mut deleted = 0usize;
+        let mut reclaimed = 0u64;
+
+        for l1 in fs::read_dir(&shards_dir)? {
+            let l1 = l1?;
+            if !l1.file_type()?.is_dir() {
+                continue;
+            }
+            for l2 in fs::read_dir(l1.path())? {
+                let l2 = l2?;
+                if !l2.file_type()?.is_dir() {
+                    continue;
+                }
+                for entry in fs::read_dir(l2.path())? {
+                    let entry = entry?;
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    let Some(hash) = name.strip_suffix(".shard") else {
+                        continue;
+                    };
+                    scanned += 1;
+                    if live_hashes.contains(hash) {
+                        continue;
+                    }
+                    let meta = match entry.metadata() {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    if min_age_secs > 0 {
+                        if let Ok(modified) = meta.modified() {
+                            if now.duration_since(modified).unwrap_or_default() < grace {
+                                continue;
+                            }
+                        }
+                    }
+                    let sz = meta.len();
+                    if fs::remove_file(entry.path()).is_ok() {
+                        deleted += 1;
+                        reclaimed = reclaimed.saturating_add(sz);
+                    }
+                }
+            }
+        }
+        if deleted > 0 {
+            if let Ok(stats) = self.scan_disk_stats() {
+                self.cached_bytes.store(stats.total_bytes, Ordering::Relaxed);
+                self.cached_shards.store(stats.shard_count, Ordering::Relaxed);
+            }
+        }
+        Ok((scanned, deleted, reclaimed))
     }
 
     /// Overwrite a shard cleanly (used by Macrophage self-healing after bit-rot detection).
@@ -175,7 +292,7 @@ impl DiskShardStore {
         Ok(hashes)
     }
 
-    pub fn stats(&self) -> Result<ShardStoreStats> {
+    fn scan_disk_stats(&self) -> Result<ShardStoreStats> {
         let mut stats = ShardStoreStats::default();
         let shards_dir = self.root.join("shards");
         if !shards_dir.exists() {
@@ -202,6 +319,13 @@ impl DiskShardStore {
         }
         Ok(stats)
     }
+
+    pub fn stats(&self) -> Result<ShardStoreStats> {
+        Ok(ShardStoreStats {
+            shard_count: self.cached_shards.load(Ordering::Relaxed),
+            total_bytes: self.cached_bytes.load(Ordering::Relaxed),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -225,6 +349,40 @@ mod tests {
         // Macrophage overwrites with reconstructed healthy shard
         store.overwrite_healed_shard(&hash, data).unwrap();
         assert_eq!(store.get_shard_verified(&hash).unwrap().unwrap(), data);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quota_enforcement_and_orphan_shard_gc() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-quota-gc-{}", Uuid::new_v4()));
+        let store = DiskShardStore::open(&dir).unwrap();
+        store.set_quota_bytes(100);
+
+        let d1 = vec![0x11u8; 60];
+        let h1 = blake3_hex(&d1);
+        store.put_shard(&h1, &d1).unwrap();
+
+        // Exceeding 100-byte quota must fail with InsufficientStorage (HTTP 507)!
+        let d2 = vec![0x22u8; 60];
+        let h2 = blake3_hex(&d2);
+        let err = store.put_shard(&h2, &d2).unwrap_err();
+        assert_eq!(err.status_code(), 507);
+
+        // Raise quota, write orphan shard, then GC keeping only h1
+        store.set_quota_bytes(500);
+        store.put_shard(&h2, &d2).unwrap();
+        assert_eq!(store.stats().unwrap().shard_count, 2);
+
+        let mut live = HashSet::new();
+        live.insert(h1.clone());
+        let (scanned, deleted, reclaimed) = store.gc_orphans(&live, 0).unwrap();
+        assert_eq!(scanned, 2);
+        assert_eq!(deleted, 1);
+        assert_eq!(reclaimed, 60);
+        assert!(store.has_shard(&h1));
+        assert!(!store.has_shard(&h2));
+        assert_eq!(store.stats().unwrap().shard_count, 1);
 
         let _ = fs::remove_dir_all(&dir);
     }
