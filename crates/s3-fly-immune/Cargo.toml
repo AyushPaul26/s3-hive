@@ -1,0 +1,13 @@
+[package]
+name = "s3-fly-immune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+dashmap.workspace = true
+parking_lot.workspace = true
+s3-fly-core.workspace = true
+serde.workspace = true
+uuid.workspace = true
