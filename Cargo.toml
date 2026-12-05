@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/s3-fly-core",
+    "crates/s3-fly-storage",
 ]
 
 [workspace.package]
