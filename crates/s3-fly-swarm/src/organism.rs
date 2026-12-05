@@ -425,21 +425,29 @@ impl HiveOrganism {
             _ => "null".to_string(),
         };
 
-        let etag = override_etag.unwrap_or_else(|| md5_etag(&data));
         let original_size = data.len() as u64;
-
-        // 1. Optional SSE-S3 AES-256-GCM authenticated encryption
-        let (payload_to_encode, encrypted, sse_nonce) = if bucket_cfg.encryption.enabled {
-            let aad = format!("{bucket}/{key}/{version_id}");
-            let (ct, nonce) = self.sse_key.encrypt(aad.as_bytes(), &data)?;
-            (ct, true, Some(nonce))
-        } else {
-            (data.to_vec(), false, None)
-        };
-
-        // 2. Reed-Solomon RS(k, m) erasure encoding
         let profile = bucket_cfg.erasure_profile;
-        let encoded = erasure::encode(profile, &payload_to_encode)?;
+
+        // 1 & 2. Offload CPU-intensive MD5, AES-256-GCM encryption & Reed-Solomon RS(k,m)
+        // encoding to Tokio's blocking thread pool so async workers & UI stay 100% responsive!
+        let enc_enabled = bucket_cfg.encryption.enabled;
+        let sse_key = self.sse_key.clone();
+        let aad = format!("{bucket}/{key}/{version_id}");
+        let data_for_cpu = data.clone();
+
+        let (etag, encrypted, sse_nonce, encoded) = tokio::task::spawn_blocking(move || {
+            let etag = override_etag.unwrap_or_else(|| md5_etag(&data_for_cpu));
+            let (payload_to_encode, encrypted, sse_nonce) = if enc_enabled {
+                let (ct, nonce) = sse_key.encrypt(aad.as_bytes(), &data_for_cpu)?;
+                (ct, true, Some(nonce))
+            } else {
+                (data_for_cpu.to_vec(), false, None)
+            };
+            let encoded = erasure::encode(profile, &payload_to_encode)?;
+            Ok::<_, S3FlyError>((etag, encrypted, sse_nonce, encoded))
+        })
+        .await
+        .map_err(|e| S3FlyError::Internal(format!("encoding task failed: {e}")))??;
 
         // 3. HRW failure-domain placement across alive peers
         let all_nodes = self.list_nodes();
@@ -534,9 +542,11 @@ impl HiveOrganism {
         };
 
         let saved = self.metadata.put_object_meta(meta)?;
-        // Warm L1 cache immediately for read-after-write sub-millisecond latency!
-        let ckey = HotCache::make_key(bucket, key, &saved.version_id);
-        self.cache.insert(ckey, data);
+        // Warm L1 cache for objects <= 16 MiB so large uploads never thrash memory
+        if data.len() <= 16 * 1024 * 1024 {
+            let ckey = HotCache::make_key(bucket, key, &saved.version_id);
+            self.cache.insert(ckey, data);
+        }
         self.latency.record_write(started.elapsed().as_secs_f64() * 1000.0);
         Ok(saved)
     }
@@ -662,27 +672,36 @@ impl HiveOrganism {
         }
 
         let expected_hashes: Vec<String> = meta.shards.iter().map(|s| s.blake3_hash.clone()).collect();
-        let outcome = erasure::decode(
-            profile,
-            meta.encoded_payload_len,
-            collected,
-            Some(&expected_hashes),
-        )?;
+        let encoded_len = meta.encoded_payload_len;
+        let is_encrypted = meta.encrypted;
+        let sse_nonce = meta.sse_nonce.clone();
+        let aad = format!("{}/{}/{}", meta.bucket, meta.key, meta.version_id);
+        let sse_key = self.sse_key.clone();
 
-        // Decrypt SSE-S3 AES-256-GCM if enabled
-        let plaintext = if meta.encrypted {
-            let nonce = meta
-                .sse_nonce
-                .as_deref()
-                .ok_or_else(|| S3FlyError::Crypto("missing SSE nonce".into()))?;
-            let aad = format!("{}/{}/{}", meta.bucket, meta.key, meta.version_id);
-            self.sse_key.decrypt(aad.as_bytes(), &outcome.data, nonce)?
-        } else {
-            outcome.data
-        };
+        // Offload CPU-heavy RS reconstruction & AES-256-GCM decryption to blocking pool
+        let plaintext = tokio::task::spawn_blocking(move || {
+            let outcome = erasure::decode(
+                profile,
+                encoded_len,
+                collected,
+                Some(&expected_hashes),
+            )?;
+            if is_encrypted {
+                let nonce = sse_nonce
+                    .as_deref()
+                    .ok_or_else(|| S3FlyError::Crypto("missing SSE nonce".into()))?;
+                sse_key.decrypt(aad.as_bytes(), &outcome.data, nonce)
+            } else {
+                Ok(outcome.data)
+            }
+        })
+        .await
+        .map_err(|e| S3FlyError::Internal(format!("decode task failed: {e}")))??;
 
         let bytes = Bytes::from(plaintext);
-        self.cache.insert(cache_key, bytes.clone());
+        if bytes.len() <= 16 * 1024 * 1024 {
+            self.cache.insert(cache_key, bytes.clone());
+        }
         self.latency.record_read(started.elapsed().as_secs_f64() * 1000.0);
 
         // If corruption was caught mid-read, trigger background Macrophage tissue repair immediately!

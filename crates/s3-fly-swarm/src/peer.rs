@@ -23,13 +23,18 @@ impl PeerHandle {
         let started = Instant::now();
         match &self.backend {
             PeerBackend::Local(store) => {
-                store.put_shard(hash, data)?;
+                let store = store.clone();
+                let hash = hash.to_string();
+                let data = data.to_vec();
+                tokio::task::spawn_blocking(move || store.put_shard(&hash, &data))
+                    .await
+                    .map_err(|e| S3FlyError::Internal(format!("blocking shard put failed: {e}")))??;
             }
             PeerBackend::Remote { base_url, client } => {
                 let url = format!("{}/_peer/shard/{hash}", base_url.trim_end_matches('/'));
                 let resp = client
                     .put(&url)
-                    .timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(30))
                     .body(data.to_vec())
                     .send()
                     .await
@@ -50,13 +55,18 @@ impl PeerHandle {
         let started = Instant::now();
         match &self.backend {
             PeerBackend::Local(store) => {
-                store.overwrite_healed_shard(hash, data)?;
+                let store = store.clone();
+                let hash = hash.to_string();
+                let data = data.to_vec();
+                tokio::task::spawn_blocking(move || store.overwrite_healed_shard(&hash, &data))
+                    .await
+                    .map_err(|e| S3FlyError::Internal(format!("blocking shard heal failed: {e}")))??;
             }
             PeerBackend::Remote { base_url, client } => {
                 let url = format!("{}/_peer/shard/{hash}?heal=1", base_url.trim_end_matches('/'));
                 let resp = client
                     .put(&url)
-                    .timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(30))
                     .body(data.to_vec())
                     .send()
                     .await
@@ -78,7 +88,13 @@ impl PeerHandle {
     pub async fn get_shard_raw(&self, hash: &str) -> Result<(Option<Vec<u8>>, f64)> {
         let started = Instant::now();
         let data = match &self.backend {
-            PeerBackend::Local(store) => store.get_shard_raw(hash)?,
+            PeerBackend::Local(store) => {
+                let store = store.clone();
+                let hash = hash.to_string();
+                tokio::task::spawn_blocking(move || store.get_shard_raw(&hash))
+                    .await
+                    .map_err(|e| S3FlyError::Internal(format!("blocking shard get failed: {e}")))??
+            }
             PeerBackend::Remote { base_url, client } => {
                 let url = format!("{}/_peer/shard/{hash}", base_url.trim_end_matches('/'));
                 let resp = client
