@@ -328,12 +328,14 @@ async fn web_ui_search_folder_browser_passcode_and_zero_knowledge_private_vault_
     let (mac_b, dir_b) = spawn_test_server(0, "macbook-bob").await;
     let client = Client::new();
 
-    // 1. Aero Hive 3D Web UI served cleanly at /ui
+    // 1. S3-Hive 3D Web UI served cleanly at /ui (without legacy Retina canvas blowup!)
     let ui_resp = client.get(format!("{mac_a}/ui")).send().await.unwrap();
     assert_eq!(ui_resp.status(), 200);
     let html = ui_resp.text().await.unwrap();
-    assert!(html.contains("S3-Fly — Aero Hive 3D"));
+    assert!(html.contains("S3-Hive — Bio-Distributed Cloud"));
     assert!(html.contains("openSearch()"));
+    assert!(html.contains("c.dataset.h"));
+    assert!(!html.contains("getAttribute('height')"));
 
     // 2. Mac A creates a Passphrase Swarm Group + Common bucket + Zero-Knowledge Private Vault + Local Only
     let grp: serde_json::Value = client
@@ -592,4 +594,236 @@ async fn web_ui_search_folder_browser_passcode_and_zero_knowledge_private_vault_
 
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[tokio::test]
+async fn per_file_lane_isolation_pollinator_guest_passes_pwa_and_youth_migration_api() {
+    let (base, dir) = spawn_test_server(9, "bee-queen-mac").await;
+    let client = Client::new();
+
+    // 1. Installable Mobile PWA manifest served at /ui/manifest.json
+    let man_resp = client
+        .get(format!("{base}/ui/manifest.json"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(man_resp.status(), 200);
+    let manifest: serde_json::Value = man_resp.json().await.unwrap();
+    assert_eq!(manifest["short_name"], "S3-Hive");
+    assert_eq!(manifest["display"], "standalone");
+
+    // 2. Create a single space & upload 3 files into Common, Private, and Local lanes
+    assert_eq!(
+        client
+            .put(format!("{base}/family-space"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    for (key, scope, body) in [
+        ("beach.txt", "common", "Shared family beach itinerary"),
+        ("ssn-private.txt", "private_vault", "Strictly private uploader-only file"),
+        ("mac-local.txt", "local_only", "Local Mac-only notes"),
+    ] {
+        let put = client
+            .put(format!("{base}/family-space/{key}"))
+            .header("x-s3fly-scope", scope)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put.status(), 200);
+    }
+
+    // 3. Verify strict per-lane separation: uploading to one lane NEVER shows in the other two!
+    let b_common: serde_json::Value = client
+        .get(format!("{base}/_fly/browse/family-space?scope=common"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(b_common["files"].as_array().unwrap().len(), 1);
+    assert_eq!(b_common["files"][0]["name"], "beach.txt");
+    assert_eq!(b_common["common_count"], 1);
+    assert_eq!(b_common["private_count"], 1);
+    assert_eq!(b_common["local_count"], 1);
+
+    let b_priv: serde_json::Value = client
+        .get(format!("{base}/_fly/browse/family-space?scope=private_vault"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(b_priv["files"].as_array().unwrap().len(), 1);
+    assert_eq!(b_priv["files"][0]["name"], "ssn-private.txt");
+
+    let b_local: serde_json::Value = client
+        .get(format!("{base}/_fly/browse/family-space?scope=local_only"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(b_local["files"].as_array().unwrap().len(), 1);
+    assert_eq!(b_local["files"][0]["name"], "mac-local.txt");
+
+    // 4. Issue a Pollinator Guest Pass for friend "Alex"
+    let pass: serde_json::Value = client
+        .post(format!("{base}/_fly/pollinators"))
+        .json(&serde_json::json!({
+            "guest_name": "Alex",
+            "can_upload_common": true,
+            "expires_hours": 24
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pass_id = pass["pass_id"].as_str().unwrap().to_string();
+    assert!(pass_id.starts_with("pol-"));
+
+    // Pollinator sees ONLY Common files (private_count == 0, local_count == 0!)
+    let guest_common: serde_json::Value = client
+        .get(format!("{base}/_fly/browse/family-space?scope=common"))
+        .header("x-s3fly-pass", &pass_id)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(guest_common["files"].as_array().unwrap().len(), 1);
+    assert_eq!(guest_common["files"][0]["name"], "beach.txt");
+    assert_eq!(guest_common["private_count"], 0);
+    assert_eq!(guest_common["local_count"], 0);
+
+    // Pollinator CANNOT GET Private or Local files directly (403 Forbidden!)
+    assert_eq!(
+        client
+            .get(format!("{base}/family-space/ssn-private.txt"))
+            .header("x-s3fly-pass", &pass_id)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .get(format!("{base}/family-space/mac-local.txt"))
+            .header("x-s3fly-pass", &pass_id)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // Pollinator CAN upload into Common (attributed as "Alex (Pollinator)"), CANNOT upload to Private or DELETE!
+    assert_eq!(
+        client
+            .put(format!("{base}/family-space/alex-pic.txt"))
+            .header("x-s3fly-pass", &pass_id)
+            .header("x-s3fly-scope", "common")
+            .body("Shared by Alex!")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .put(format!("{base}/family-space/nope.txt"))
+            .header("x-s3fly-pass", &pass_id)
+            .header("x-s3fly-scope", "private_vault")
+            .body("nope")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .delete(format!("{base}/family-space/beach.txt"))
+            .header("x-s3fly-pass", &pass_id)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // Revoking Pollinator Pass immediately blocks further access (403)
+    assert_eq!(
+        client
+            .post(format!("{base}/_fly/pollinators/{pass_id}/revoke"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .get(format!("{base}/_fly/viewer"))
+            .header("x-s3fly-pass", &pass_id)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // 5. Device-Aware Add Device & Autonomous Youth Migration API
+    let added: serde_json::Value = client
+        .post(format!("{base}/_fly/nodes/add-device"))
+        .json(&serde_json::json!({
+            "device_class": "mac_desktop",
+            "model_name": "Mac Studio M4 Ultra",
+            "age_years": 0.1
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(added["device_profile"]["model_name"], "Mac Studio M4 Ultra");
+
+    let mig: serde_json::Value = client
+        .post(format!("{base}/_fly/nodes/migrate-youth"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(mig["aging_nodes_scanned"].as_u64().unwrap() >= 2);
+    assert!(mig["shards_migrated"].as_u64().unwrap() >= 1);
+
+    // Verify Private file still decrypts 100% intact for Owner after Youth Migration!
+    let owner_priv = client
+        .get(format!("{base}/family-space/ssn-private.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(owner_priv.status(), 200);
+    assert_eq!(
+        owner_priv.text().await.unwrap(),
+        "Strictly private uploader-only file"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
