@@ -240,3 +240,84 @@ async fn full_s3_api_multipart_presign_and_chaos_healing_over_http() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
 }
+
+#[tokio::test]
+async fn bittorrent_style_group_magnet_join_metadata_torrent_and_cross_device_sync() {
+    // Device A (MacBook) creates a private group and uploads an encrypted RS(6,4) file
+    let (dev_a, dir_a) = spawn_test_server(9, "device-macbook-a").await;
+    // Device B (completely independent server with its own disk & node secret!)
+    let (dev_b, dir_b) = spawn_test_server(0, "device-linux-b").await;
+    let client = Client::new();
+
+    // 1. Device A creates Swarm Group "Studio Assets" -> receives s3fly://join?... magnet URI
+    let created: serde_json::Value = client
+        .post(format!("{dev_a}/_fly/groups"))
+        .json(&serde_json::json!({ "name": "Studio Assets" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let group_id = created["group"]["id"].as_str().unwrap().to_string();
+    let magnet_uri = created["magnet_uri"].as_str().unwrap().to_string();
+    assert!(magnet_uri.starts_with("s3fly://join?xt=urn:s3fly:"));
+
+    // 2. Device A uploads a secret file into the group's S3 bucket ("studio-assets")
+    let secret_payload = "BitTorrent-style S3-Fly Group Payload — encrypted with group AES-256-GCM key & RS(6,4)!";
+    let put = client
+        .put(format!("{dev_a}/studio-assets/master-track.txt"))
+        .body(secret_payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 200);
+
+    // 3. Device B joins the group using ONLY the s3fly:// magnet link!
+    let joined_resp = client
+        .post(format!("{dev_b}/_fly/groups/join"))
+        .json(&serde_json::json!({ "magnet_uri": magnet_uri }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(joined_resp.status(), 200);
+    let joined: serde_json::Value = joined_resp.json().await.unwrap();
+    assert_eq!(joined["group"]["name"], "Studio Assets");
+    assert!(joined["local_seed_percent"].as_f64().unwrap() >= 99.0);
+
+    // 4. Device B can now serve the EXACT decrypted file directly via standard S3 GET!
+    let fetched = client
+        .get(format!("{dev_b}/studio-assets/master-track.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fetched.status(), 200);
+    assert_eq!(fetched.text().await.unwrap(), secret_payload);
+
+    // 5. Inspect BitTorrent MetadataTorrent & peer bitfields on Device A
+    let insp: serde_json::Value = client
+        .get(format!("{dev_a}/_fly/groups/{group_id}/torrent"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let devices = insp["device_bitfields"].as_array().unwrap();
+    assert!(devices.len() >= 2);
+    assert!(devices.iter().any(|d| d["device_id"] == "device-linux-b"));
+
+    // 6. Unauthorized device with tampered secret in magnet link MUST be rejected (403)!
+    let bad_magnet = magnet_uri.replace("sk=", "sk=AAAA");
+    let bad_resp = client
+        .post(format!("{dev_b}/_fly/groups/join"))
+        .json(&serde_json::json!({ "magnet_uri": bad_magnet }))
+        .send()
+        .await
+        .unwrap();
+    assert!(!bad_resp.status().is_success());
+
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}
