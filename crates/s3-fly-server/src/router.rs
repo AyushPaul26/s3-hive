@@ -12,7 +12,10 @@ use percent_encoding::percent_decode_str;
 use s3_fly_core::crypto::{
     generate_presigned_url, generate_presigned_url_with_params, verify_presigned_query,
 };
-use s3_fly_core::{EncryptionConfig, S3FlyError, StorageVisibility, VersioningState};
+use s3_fly_core::{
+    DeviceClass, DeviceProfile, EncryptionConfig, S3FlyError, StorageVisibility, VersioningState,
+    ViewerContext,
+};
 use s3_fly_swarm::{GossipMessage, HiveOrganism, TorrentHandshakeReq, TorrentSyncMsg};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,13 +52,25 @@ pub fn build_router_with_auth(
         .allow_headers(Any);
 
     Router::new()
-        // Built-in Aero Hive 3D Web UI (matching desktop dark cosmic-plum theme!)
+        // Built-in Aero Hive 3D Web UI + Mobile PWA Manifest (installable on iPhone / Android!)
         .route("/ui", get(serve_web_ui))
         .route("/ui/", get(serve_web_ui))
+        .route("/ui/manifest.json", get(serve_pwa_manifest))
         // Optional LAN / iPhone Web UI Passcode Authentication
         .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
         .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
         .route("/_fly/ui/auth/passcode", post(fly_ui_set_passcode))
+        // Colony Bee Identity & Pollinator Guest Pass Management
+        .route("/_fly/viewer", get(fly_viewer))
+        .route("/_fly/viewer/name", post(fly_set_viewer_name))
+        .route(
+            "/_fly/pollinators",
+            get(fly_list_pollinators).post(fly_issue_pollinator),
+        )
+        .route(
+            "/_fly/pollinators/{id}/revoke",
+            post(fly_revoke_pollinator),
+        )
         // Global Search, Folder Browser, Preview, Spaces & Personal Vault APIs
         .route("/_fly/search", get(fly_search))
         .route("/_fly/buckets", get(fly_list_buckets).post(fly_create_bucket))
@@ -73,10 +88,12 @@ pub fn build_router_with_auth(
         .route("/_fly/p2p", get(fly_p2p_status))
         .route("/_fly/vault", get(fly_vault_info))
         .route("/_fly/vault/recover", post(fly_vault_recover))
-        // Organism Control & Telemetry API (JSON)
+        // Organism Control, Device-Aware Weightage & Youth Migration API (JSON)
         .route("/_fly/status", get(fly_status))
         .route("/_fly/nodes", get(fly_nodes))
         .route("/_fly/nodes/join", post(fly_join_node))
+        .route("/_fly/nodes/add-device", post(fly_add_typed_device))
+        .route("/_fly/nodes/migrate-youth", post(fly_migrate_youth))
         .route("/_fly/nodes/{id}/kill", post(fly_kill_node))
         .route("/_fly/nodes/{id}/revive", post(fly_revive_node))
         .route("/_fly/chaos/corrupt", post(fly_corrupt_shard))
@@ -602,9 +619,27 @@ async fn s3_object_dispatch(
                 .unwrap_or("application/octet-stream")
                 .to_string();
             let user_meta = extract_user_metadata(&headers);
+            let scope_override = headers
+                .get("x-s3fly-scope")
+                .and_then(|v| v.to_str().ok())
+                .or_else(|| query.get("scope").map(String::as_str))
+                .and_then(StorageVisibility::from_str_loose);
+            let viewer = match resolve_s3_viewer(&state, &headers, &query) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
             match state
                 .hive
-                .put_object(&bucket, &key, body, ct, user_meta, None)
+                .put_object_scoped(
+                    &bucket,
+                    &key,
+                    body,
+                    ct,
+                    user_meta,
+                    None,
+                    scope_override,
+                    Some(&viewer),
+                )
                 .await
             {
                 Ok(meta) => {
@@ -617,6 +652,11 @@ async fn s3_object_dispatch(
                         &meta.erasure_profile.label(),
                     );
                     insert_header(&mut resp_headers, "x-fly-blake3-root", &meta.blake3_root);
+                    insert_header(
+                        &mut resp_headers,
+                        "x-fly-storage-scope",
+                        meta.storage_scope.short_label(),
+                    );
                     if meta.encrypted {
                         insert_header(&mut resp_headers, "x-amz-server-side-encryption", "AES256");
                     }
@@ -626,84 +666,119 @@ async fn s3_object_dispatch(
             }
         }
 
-        Method::GET => match state.hive.get_object(&bucket, &key, version_id).await {
-            Ok((meta, bytes)) => {
-                // Conditional headers: If-None-Match / If-Match
-                let quoted_etag = format!("\"{}\"", meta.etag);
-                if let Some(inm) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
-                    if inm.trim_matches('"') == meta.etag {
-                        return (StatusCode::NOT_MODIFIED, [("etag", quoted_etag)]).into_response();
+        Method::GET => {
+            let viewer = match resolve_s3_viewer(&state, &headers, &query) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            match state
+                .hive
+                .get_object_for_viewer(&bucket, &key, version_id, &viewer)
+                .await
+            {
+                Ok((meta, bytes)) => {
+                    // Conditional headers: If-None-Match / If-Match
+                    let quoted_etag = format!("\"{}\"", meta.etag);
+                    if let Some(inm) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
+                        if inm.trim_matches('"') == meta.etag {
+                            return (StatusCode::NOT_MODIFIED, [("etag", quoted_etag)])
+                                .into_response();
+                        }
                     }
+                    if let Some(im) = headers.get("if-match").and_then(|v| v.to_str().ok()) {
+                        if im.trim_matches('"') != meta.etag {
+                            return s3_err_response(
+                                S3FlyError::PreconditionFailed("ETag mismatch".into()),
+                                &resource,
+                            );
+                        }
+                    }
+
+                    let mut resp_headers = build_object_headers(&meta);
+                    if let Some(disp) = query.get("response-content-disposition") {
+                        insert_header(&mut resp_headers, "content-disposition", disp);
+                    } else if query.contains_key("download") {
+                        let fname = key.rsplit('/').next().unwrap_or(&key);
+                        insert_header(
+                            &mut resp_headers,
+                            "content-disposition",
+                            &format!("attachment; filename=\"{fname}\""),
+                        );
+                    }
+
+                    // HTTP Range Request support (206 Partial Content)
+                    if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
+                        match parse_byte_range(range_hdr, bytes.len()) {
+                            Ok((start, end)) => {
+                                let slice = bytes.slice(start..=end);
+                                insert_header(
+                                    &mut resp_headers,
+                                    "content-range",
+                                    &format!("bytes {start}-{end}/{}", bytes.len()),
+                                );
+                                insert_header(
+                                    &mut resp_headers,
+                                    "content-length",
+                                    &slice.len().to_string(),
+                                );
+                                return (StatusCode::PARTIAL_CONTENT, resp_headers, slice)
+                                    .into_response();
+                            }
+                            Err(e) => return s3_err_response(e, &resource),
+                        }
+                    }
+
+                    insert_header(&mut resp_headers, "content-length", &bytes.len().to_string());
+                    (StatusCode::OK, resp_headers, bytes).into_response()
                 }
-                if let Some(im) = headers.get("if-match").and_then(|v| v.to_str().ok()) {
-                    if im.trim_matches('"') != meta.etag {
+                Err(e) => s3_err_response(e, &resource),
+            }
+        }
+
+        Method::HEAD => {
+            let viewer = match resolve_s3_viewer(&state, &headers, &query) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            match state.hive.head_object(&bucket, &key, version_id) {
+                Ok(meta) => {
+                    if !viewer.can_view_object(&meta) {
                         return s3_err_response(
-                            S3FlyError::PreconditionFailed("ETag mismatch".into()),
+                            S3FlyError::AccessDenied("access denied for current viewer".into()),
                             &resource,
                         );
                     }
-                }
-
-                let mut resp_headers = build_object_headers(&meta);
-                if let Some(disp) = query.get("response-content-disposition") {
-                    insert_header(&mut resp_headers, "content-disposition", disp);
-                } else if query.contains_key("download") {
-                    let fname = key.rsplit('/').next().unwrap_or(&key);
-                    insert_header(
-                        &mut resp_headers,
-                        "content-disposition",
-                        &format!("attachment; filename=\"{fname}\""),
-                    );
-                }
-
-                // HTTP Range Request support (206 Partial Content)
-                if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
-                    match parse_byte_range(range_hdr, bytes.len()) {
-                        Ok((start, end)) => {
-                            let slice = bytes.slice(start..=end);
-                            insert_header(
-                                &mut resp_headers,
-                                "content-range",
-                                &format!("bytes {start}-{end}/{}", bytes.len()),
-                            );
-                            insert_header(
-                                &mut resp_headers,
-                                "content-length",
-                                &slice.len().to_string(),
-                            );
-                            return (StatusCode::PARTIAL_CONTENT, resp_headers, slice)
-                                .into_response();
-                        }
-                        Err(e) => return s3_err_response(e, &resource),
+                    let mut resp_headers = build_object_headers(&meta);
+                    if let Some(disp) = query.get("response-content-disposition") {
+                        insert_header(&mut resp_headers, "content-disposition", disp);
+                    } else if query.contains_key("download") {
+                        let fname = key.rsplit('/').next().unwrap_or(&key);
+                        insert_header(
+                            &mut resp_headers,
+                            "content-disposition",
+                            &format!("attachment; filename=\"{fname}\""),
+                        );
                     }
+                    insert_header(&mut resp_headers, "content-length", &meta.size.to_string());
+                    (StatusCode::OK, resp_headers).into_response()
                 }
-
-                insert_header(&mut resp_headers, "content-length", &bytes.len().to_string());
-                (StatusCode::OK, resp_headers, bytes).into_response()
+                Err(e) => s3_err_response(e, &resource),
             }
-            Err(e) => s3_err_response(e, &resource),
-        },
-
-        Method::HEAD => match state.hive.head_object(&bucket, &key, version_id) {
-            Ok(meta) => {
-                let mut resp_headers = build_object_headers(&meta);
-                if let Some(disp) = query.get("response-content-disposition") {
-                    insert_header(&mut resp_headers, "content-disposition", disp);
-                } else if query.contains_key("download") {
-                    let fname = key.rsplit('/').next().unwrap_or(&key);
-                    insert_header(
-                        &mut resp_headers,
-                        "content-disposition",
-                        &format!("attachment; filename=\"{fname}\""),
-                    );
-                }
-                insert_header(&mut resp_headers, "content-length", &meta.size.to_string());
-                (StatusCode::OK, resp_headers).into_response()
-            }
-            Err(e) => s3_err_response(e, &resource),
-        },
+        }
 
         Method::DELETE => {
+            let viewer = match resolve_s3_viewer(&state, &headers, &query) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            if viewer.role.is_pollinator() {
+                return s3_err_response(
+                    S3FlyError::AccessDenied(
+                        "Pollinator visitors cannot delete files from the hive".into(),
+                    ),
+                    &resource,
+                );
+            }
             let client = client_key_from_headers(&headers);
             match state.hive.delete_object(&bucket, &key, version_id, &client) {
                 Ok((is_dm, vid)) => {
@@ -845,6 +920,55 @@ async fn fly_join_node(
             .hive
             .join_remote_peer(&req.id, req.addr.as_deref().unwrap_or(""), &zone);
         (StatusCode::OK, Json(info)).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+struct AddTypedDeviceReq {
+    name: Option<String>,
+    device_class: Option<String>,
+    model_name: Option<String>,
+    age_years: Option<f64>,
+    zone: Option<String>,
+}
+
+async fn fly_add_typed_device(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AddTypedDeviceReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let cls = req
+        .device_class
+        .as_deref()
+        .and_then(DeviceClass::from_str_loose)
+        .unwrap_or(DeviceClass::MacLaptop);
+    let model = req
+        .model_name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| cls.label().to_string());
+    let age = req.age_years.unwrap_or(0.3).clamp(0.0, 15.0);
+    let id = req.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        let idx = state.hive.list_nodes().len() + 1;
+        format!("bee-{}-{idx:02}", s3_fly_core::slugify_bucket(&model))
+    });
+    let zone = req.zone.unwrap_or_else(|| "az-fresh".to_string());
+    let profile = DeviceProfile::preset(cls, model, age);
+    match state.hive.add_typed_host(&id, &zone, profile) {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/nodes/add-device"),
+    }
+}
+
+async fn fly_migrate_youth(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.migrate_from_aging_devices().await {
+        Ok(rep) => (StatusCode::OK, Json(rep)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/nodes/migrate-youth"),
     }
 }
 
@@ -1149,6 +1273,189 @@ async fn serve_web_ui() -> impl IntoResponse {
     Html(web_ui::INDEX_HTML)
 }
 
+async fn serve_pwa_manifest() -> impl IntoResponse {
+    let icon_svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%2309080f'/%3E%3Cpolygon points='64,16 106,40 106,88 64,112 22,88 22,40' fill='%233b2d5a' stroke='%23eab308' stroke-width='6'/%3E%3Cpolygon points='64,34 90,49 90,79 64,94 38,79 38,49' fill='%23eab308'/%3E%3C/svg%3E";
+    let manifest = serde_json::json!({
+        "name": "S3-Hive · Bio-Distributed Cloud",
+        "short_name": "S3-Hive",
+        "description": "End-to-end encrypted family & friend cloud drive with 11-nines Reed-Solomon durability and device-aware replication.",
+        "start_url": "/ui",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#09080f",
+        "theme_color": "#09080f",
+        "icons": [
+            { "src": icon_svg, "sizes": "192x192", "type": "image/svg+xml", "purpose": "any maskable" },
+            { "src": icon_svg, "sizes": "512x512", "type": "image/svg+xml", "purpose": "any maskable" }
+        ]
+    });
+    (
+        StatusCode::OK,
+        [("content-type", "application/manifest+json")],
+        manifest.to_string(),
+    )
+}
+
+fn extract_pass_token<'a>(headers: &'a HeaderMap, query_pass: Option<&'a str>) -> Option<&'a str> {
+    headers
+        .get("x-s3fly-pass")
+        .and_then(|v| v.to_str().ok())
+        .or(query_pass)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// Resolve viewer identity for S3 object endpoints (`PUT`/`GET`/`HEAD`/`DELETE`).
+/// Standard S3 clients without a Pollinator pass operate as the local owner; requests carrying
+/// `X-S3Fly-Pass` or `?pass=pol-...` are strictly constrained to that Pollinator Guest Pass.
+fn resolve_s3_viewer(
+    state: &AppState,
+    headers: &HeaderMap,
+    query: &BTreeMap<String, String>,
+) -> std::result::Result<ViewerContext, Response> {
+    if let Some(pass) = extract_pass_token(headers, query.get("pass").map(String::as_str)) {
+        state.hive.resolve_viewer_by_pass(pass).ok_or_else(|| {
+            s3_err_response(
+                S3FlyError::AccessDenied("invalid, expired, or revoked Pollinator Pass".into()),
+                "/",
+            )
+        })
+    } else {
+        Ok(state.hive.local_viewer())
+    }
+}
+
+/// Resolve viewer identity for Web UI `/_fly/*` API endpoints:
+/// - Valid `X-S3Fly-Pass` / `?pass=pol-...` -> authenticates directly as that **Pollinator** guest!
+/// - Invalid/revoked pass -> `403 Forbidden`.
+/// - No pass -> checks LAN passcode (`web_auth`) and returns Owner Bee `ViewerContext`.
+fn resolve_ui_viewer(
+    state: &AppState,
+    headers: &HeaderMap,
+    query_pass: Option<&str>,
+) -> std::result::Result<ViewerContext, Response> {
+    if let Some(pass) = extract_pass_token(headers, query_pass) {
+        return state.hive.resolve_viewer_by_pass(pass).ok_or_else(|| {
+            (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "Invalid, expired, or revoked Pollinator Pass"
+                })),
+            )
+                .into_response()
+        });
+    }
+    if !state.web_auth.is_authorized(headers) {
+        return Err(StatusCode::UNAUTHORIZED.into_response());
+    }
+    Ok(state.hive.local_viewer())
+}
+
+#[derive(Deserialize)]
+struct PassQuery {
+    pass: Option<String>,
+}
+
+async fn fly_viewer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<PassQuery>,
+) -> Response {
+    match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => Json(v).into_response(),
+        Err(resp) => resp,
+    }
+}
+
+#[derive(Deserialize)]
+struct SetViewerNameReq {
+    display_name: String,
+}
+
+async fn fly_set_viewer_name(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetViewerNameReq>,
+) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, None) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if viewer.role.is_pollinator() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match state.hive.set_local_bee_name(&req.display_name) {
+        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/viewer/name"),
+    }
+}
+
+async fn fly_list_pollinators(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, None) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if viewer.role.is_pollinator() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    Json(state.hive.list_pollinator_passes()).into_response()
+}
+
+#[derive(Deserialize)]
+struct IssuePollinatorReq {
+    guest_name: String,
+    #[serde(default)]
+    allowed_buckets: Vec<String>,
+    #[serde(default = "default_can_upload")]
+    can_upload_common: bool,
+    expires_hours: Option<u64>,
+}
+
+fn default_can_upload() -> bool {
+    true
+}
+
+async fn fly_issue_pollinator(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IssuePollinatorReq>,
+) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, None) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if viewer.role.is_pollinator() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match state.hive.issue_pollinator_pass(
+        &req.guest_name,
+        req.allowed_buckets,
+        req.can_upload_common,
+        req.expires_hours,
+    ) {
+        Ok(pass) => (StatusCode::OK, Json(pass)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/pollinators"),
+    }
+}
+
+async fn fly_revoke_pollinator(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, None) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if viewer.role.is_pollinator() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match state.hive.revoke_pollinator_pass(&id) {
+        Ok(pass) => (StatusCode::OK, Json(pass)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/pollinators/revoke"),
+    }
+}
+
 #[derive(Serialize)]
 struct UiAuthStatusResp {
     passcode_enabled: bool,
@@ -1220,6 +1527,7 @@ async fn fly_ui_set_passcode(
 #[derive(Deserialize)]
 struct SearchQuery {
     q: Option<String>,
+    pass: Option<String>,
 }
 
 async fn fly_search(
@@ -1227,10 +1535,16 @@ async fn fly_search(
     headers: HeaderMap,
     Query(q): Query<SearchQuery>,
 ) -> Response {
-    if !state.web_auth.is_authorized(&headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    Json(state.hive.search_all(q.q.as_deref().unwrap_or(""))).into_response()
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    Json(
+        state
+            .hive
+            .search_all_for_viewer(q.q.as_deref().unwrap_or(""), &viewer),
+    )
+    .into_response()
 }
 
 #[derive(Serialize)]
@@ -1241,31 +1555,52 @@ struct BucketSummary {
     owner_group_id: Option<String>,
     vault_locked: bool,
     object_count: usize,
+    common_count: usize,
+    private_count: usize,
+    local_count: usize,
     versioning: VersioningState,
     encryption_enabled: bool,
     erasure_label: String,
 }
 
-async fn fly_list_buckets(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !state.web_auth.is_authorized(&headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let my_vault = state.hive.vault_owner_id();
+async fn fly_list_buckets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<PassQuery>,
+) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
     let list: Vec<BucketSummary> = state
         .hive
         .list_buckets()
         .into_iter()
+        .filter(|b| {
+            if viewer.role.is_pollinator() {
+                b.visibility.replicates_to_group()
+                    && (viewer.allowed_buckets.is_empty()
+                        || viewer.allowed_buckets.iter().any(|ab| ab == &b.name))
+            } else {
+                true
+            }
+        })
         .map(|b| {
-            let vault_locked = b.visibility.is_private_vault()
-                && b.vault_owner_id
-                    .as_deref()
-                    .map(|o| o != my_vault)
-                    .unwrap_or(false);
-            let object_count = state
+            let br = state
                 .hive
-                .browse_bucket(&b.name, "")
-                .map(|br| br.total_files)
-                .unwrap_or(0);
+                .browse_bucket_for_viewer(&b.name, "", None, &viewer)
+                .ok();
+            let (object_count, common_count, private_count, local_count, vault_locked) = br
+                .map(|r| {
+                    (
+                        r.total_files,
+                        r.common_count,
+                        r.private_count,
+                        r.local_count,
+                        r.vault_locked,
+                    )
+                })
+                .unwrap_or((0, 0, 0, 0, false));
             BucketSummary {
                 visibility_label: b.visibility.short_label(),
                 name: b.name,
@@ -1273,6 +1608,9 @@ async fn fly_list_buckets(State(state): State<AppState>, headers: HeaderMap) -> 
                 owner_group_id: b.owner_group_id,
                 vault_locked,
                 object_count,
+                common_count,
+                private_count,
+                local_count,
                 versioning: b.versioning,
                 encryption_enabled: b.encryption.enabled,
                 erasure_label: b.erasure_profile.label(),
@@ -1385,6 +1723,8 @@ async fn fly_update_bucket_settings(
 #[derive(Deserialize)]
 struct BrowseQuery {
     prefix: Option<String>,
+    scope: Option<String>,
+    pass: Option<String>,
 }
 
 async fn fly_browse_bucket(
@@ -1393,13 +1733,20 @@ async fn fly_browse_bucket(
     Path(bucket): Path<String>,
     Query(q): Query<BrowseQuery>,
 ) -> Response {
-    if !state.web_auth.is_authorized(&headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    match state
-        .hive
-        .browse_bucket(&bucket, q.prefix.as_deref().unwrap_or(""))
-    {
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let scope = q
+        .scope
+        .as_deref()
+        .and_then(StorageVisibility::from_str_loose);
+    match state.hive.browse_bucket_for_viewer(
+        &bucket,
+        q.prefix.as_deref().unwrap_or(""),
+        scope,
+        &viewer,
+    ) {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/browse"),
     }
@@ -1408,6 +1755,7 @@ async fn fly_browse_bucket(
 #[derive(Deserialize)]
 struct CreateFolderReq {
     path: String,
+    scope: Option<String>,
 }
 
 async fn fly_create_folder(
@@ -1416,11 +1764,22 @@ async fn fly_create_folder(
     Path(bucket): Path<String>,
     Json(req): Json<CreateFolderReq>,
 ) -> Response {
-    if !state.web_auth.is_authorized(&headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    match state.hive.create_folder(&bucket, &req.path).await {
-        Ok(prefix) => (StatusCode::OK, Json(serde_json::json!({ "prefix": prefix }))).into_response(),
+    let viewer = match resolve_ui_viewer(&state, &headers, None) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let scope = req
+        .scope
+        .as_deref()
+        .and_then(StorageVisibility::from_str_loose);
+    match state
+        .hive
+        .create_folder_scoped(&bucket, &req.path, scope, &viewer)
+        .await
+    {
+        Ok(prefix) => {
+            (StatusCode::OK, Json(serde_json::json!({ "prefix": prefix }))).into_response()
+        }
         Err(e) => s3_err_response(e, "/_fly/folders"),
     }
 }
@@ -1429,12 +1788,18 @@ async fn fly_preview_object(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((bucket, key)): Path<(String, String)>,
+    Query(q): Query<PassQuery>,
 ) -> Response {
-    if !state.web_auth.is_authorized(&headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
     let clean_key = key.trim_start_matches('/');
-    match state.hive.preview_object(&bucket, clean_key).await {
+    match state
+        .hive
+        .preview_object_for_viewer(&bucket, clean_key, &viewer)
+        .await
+    {
         Ok(prev) => (StatusCode::OK, Json(prev)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/preview"),
     }
