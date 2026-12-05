@@ -1,10 +1,14 @@
 use crate::theme::*;
 use crate::S3FlyDesktopApp;
-use gpui::{div, prelude::*, px, rgb, Context, FontWeight, IntoElement, SharedString};
-use s3_fly_core::{NodeState, VersioningState};
+use gpui::{
+    div, prelude::*, px, rgb, rgba, Context, ExternalPaths, FontWeight, IntoElement, SharedString,
+};
+use s3_fly_core::{NodeState, OrganismEventKind, VersioningState};
 
 impl S3FlyDesktopApp {
-    /// View 1: S3 Buckets & Objects Explorer
+    // =========================================================================
+    // VIEW 1: Files & Buckets (Clean Finder/Linear aesthetic + real Upload & DnD)
+    // =========================================================================
     pub(crate) fn render_buckets_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let bucket_name = self.selected_bucket.clone();
         let bucket_cfg = self
@@ -13,10 +17,6 @@ impl S3FlyDesktopApp {
             .find(|b| b.name == bucket_name)
             .cloned();
 
-        let versioning_label = bucket_cfg
-            .as_ref()
-            .map(|b| format!("{:?}", b.versioning))
-            .unwrap_or_else(|| "Disabled".into());
         let versioning_on = bucket_cfg
             .as_ref()
             .map(|b| b.versioning == VersioningState::Enabled)
@@ -30,507 +30,656 @@ impl S3FlyDesktopApp {
             .map(|b| b.erasure_profile.label())
             .unwrap_or_else(|| "RS(6,4)".into());
 
-        let mut container = div()
+        let mut page = div()
             .flex()
             .flex_col()
-            .gap_4()
-            .w_full();
+            .gap_5()
+            .w_full()
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.action_upload_paths(paths.paths().to_vec(), cx);
+            }));
 
-        // Top Metric Cards Row
-        container = container.child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_3()
-                .w_full()
-                .child(metric_card(
-                    "ANNUAL DURABILITY",
-                    format!("{:.2} Nines", self.status.durability.durability_nines),
-                    if self.status.durability.meets_eleven_nines {
-                        format!(
-                            "99.999999999%+ • {} survives {} host losses",
-                            self.status.durability.profile.label(),
-                            self.status.durability.max_simultaneous_losses
-                        )
-                    } else {
-                        "Healing in progress to restore >=11 nines".into()
-                    },
-                    if self.status.durability.meets_eleven_nines {
-                        GREEN
-                    } else {
-                        AMBER
-                    },
-                ))
-                .child(metric_card(
-                    "AVAILABILITY SLA",
-                    format!("{:.2} Nines", self.status.durability.availability_nines),
-                    format!(
-                        "{:.5}% • {}/{} hosts online",
-                        self.status.durability.availability_percent,
-                        self.status.alive_nodes,
-                        self.status.total_nodes
-                    ),
-                    CYAN,
-                ))
-                .child(metric_card(
-                    "TAIL LATENCY (P99)",
-                    format!("{:.2} ms", self.status.latency.p99_ms),
-                    format!(
-                        "p50 {:.2}ms • L1 cache hit {:.0}% • hedge +{}",
-                        self.status.latency.p50_ms,
-                        self.status.cache.hit_rate * 100.0,
-                        self.status.cortex.active_genome.hedged_read_fanout
-                    ),
-                    BLURPLE,
-                ))
-                .child(metric_card(
-                    "OBJECTS & SHARDS",
-                    format!("{} objs", self.status.object_count),
-                    format!(
-                        "{} logical • {} shards ({} degraded)",
-                        format_bytes(self.status.total_logical_bytes),
-                        self.status.total_shards_stored,
-                        self.status.degraded_shards
-                    ),
-                    PURPLE,
-                )),
-        );
-
-        // Bucket Control & Features Strip
-        let b_upload = bucket_name.clone();
-        let b_burst = bucket_name.clone();
-        let b_ver = bucket_name.clone();
-        let b_sse = bucket_name.clone();
-
-        container = container.child(
-            card_container()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_base()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child(format!("# {}", bucket_name)),
-                                )
-                                .child(pill(rs_label, BG_ELEVATED, CYAN))
-                                .child(pill(
-                                    format!("Versioning: {versioning_label}"),
-                                    if versioning_on { GREEN } else { BG_ELEVATED },
-                                    TEXT_PRIMARY,
-                                ))
-                                .child(pill(
-                                    if sse_on { "SSE-S3 AES-256-GCM" } else { "SSE: OFF" },
-                                    if sse_on { BLURPLE } else { BG_ELEVATED },
-                                    TEXT_PRIMARY,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("btn-upload-obj")
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BLURPLE))
-                                        .hover(|s| s.bg(rgb(BLURPLE_HOVER)))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_upload_object(&b_upload, cx);
-                                        }))
-                                        .child("+ Put Erasure Object"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-burst-read")
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_ELEVATED))
-                                        .hover(|s| s.bg(rgb(BG_HOVER)))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_hedged_burst(&b_burst, cx);
-                                        }))
-                                        .child("8x Hedged Read Burst"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-toggle-ver")
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_ELEVATED))
-                                        .hover(|s| s.bg(rgb(BG_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_toggle_versioning(&b_ver, cx);
-                                        }))
-                                        .child("Toggle Versioning"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-toggle-sse")
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_ELEVATED))
-                                        .hover(|s| s.bg(rgb(BG_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_toggle_encryption(&b_sse, cx);
-                                        }))
-                                        .child("Toggle SSE-S3"),
-                                ),
-                        ),
-                ),
-        );
-
-        // Optional Presigned URL Display Banner
-        if let Some(url) = &self.last_presigned_url {
-            container = container.child(
-                div()
-                    .p_3()
-                    .rounded_md()
-                    .bg(rgb(BG_RAIL))
-                    .border_1()
-                    .border_color(rgb(CYAN))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(CYAN))
-                            .child("AWS SigV4 Presigned URL (valid 300s — works directly with curl / browser):"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(url.clone()),
-                    ),
-            );
-        }
-
-        // Objects List Table
-        let mut table = card_container().child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .pb_2()
-                .border_b_1()
-                .border_color(rgb(BG_ELEVATED))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(TEXT_MUTED))
-                        .child(format!(
-                            "OBJECTS IN '{}' ({} items)",
-                            bucket_name,
-                            self.objects.len()
-                        )),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(TEXT_MUTED))
-                        .child("SHARDS • BLAKE3 MERKLE • ACTIONS"),
-                ),
-        );
-
-        if self.objects.is_empty() {
-            table = table.child(
-                div()
-                    .py_6()
-                    .text_sm()
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("Bucket is empty. Click '+ Put Erasure Object' or use AWS S3 API / curl to upload."),
-            );
-        } else {
-            for (idx, obj) in self.objects.iter().enumerate() {
-                let b1 = obj.bucket.clone();
-                let k1 = obj.key.clone();
-                let b2 = obj.bucket.clone();
-                let k2 = obj.key.clone();
-                let b3 = obj.bucket.clone();
-                let k3 = obj.key.clone();
-
-                let short_root = &obj.blake3_root[..10.min(obj.blake3_root.len())];
-                let short_ver = &obj.version_id[..8.min(obj.version_id.len())];
-
-                table = table.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .p_2()
-                        .rounded_md()
-                        .bg(rgb(BG_CANVAS))
-                        .hover(|s| s.bg(rgb(BG_ELEVATED)))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .child(obj.key.clone()),
-                                        )
-                                        .child(pill(
-                                            format_bytes(obj.size),
-                                            BG_CARD,
-                                            TEXT_SECONDARY,
-                                        ))
-                                        .child(pill(
-                                            format!("{} shards", obj.shards.len()),
-                                            BG_RAIL,
-                                            GREEN,
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child(format!(
-                                            "ver:{short_ver} • blake3:{short_root}.. • reads:{} • {}",
-                                            obj.access_count,
-                                            if obj.encrypted { "AES-256-GCM" } else { "Plain" }
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("read-obj-{idx}")))
-                                        .cursor_pointer()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(GREEN))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_read_object(&b1, &k1, cx);
-                                        }))
-                                        .child("Read & Verify"),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("presign-obj-{idx}")))
-                                        .cursor_pointer()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .hover(|s| s.bg(rgb(BG_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(CYAN))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_presign(&b2, &k2, cx);
-                                        }))
-                                        .child("Presign"),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("del-obj-{idx}")))
-                                        .cursor_pointer()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .hover(|s| s.bg(rgb(RED)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_delete_object(&b3, &k3, cx);
-                                        }))
-                                        .child("Delete"),
-                                ),
-                        ),
-                );
-            }
-        }
-
-        container.child(table)
-    }
-
-    /// View 2: Distributed Hive Organism Topology & Chaos Lab
-    pub(crate) fn render_hive_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut container = div().flex().flex_col().gap_4().w_full();
-
-        // Chaos & Organism Controls Bar
-        container = container.child(
-            card_container().child(
-                div()
-                    .flex()
+        // Optional collapsible Bucket Settings bar (keeps main canvas uncluttered by default)
+        if self.show_bucket_settings {
+            let b_ver = bucket_name.clone();
+            let b_sse = bucket_name.clone();
+            let b_demo = bucket_name.clone();
+            page = page.child(
+                panel()
+                    .px_4()
+                    .py_3()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Swarm Organism Colony & Chaos Lab"),
-                            )
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .child(format!(
-                                        "{} hosts across 5 failure domains • {} total Macrophage heals • {} viral mitosis clones",
-                                        self.nodes.len(),
-                                        self.status.total_heals,
-                                        self.status.viral_mitosis_clones
-                                    )),
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child("Bucket Protection:"),
+                            )
+                            .child(neutral_chip(format!("Erasure {rs_label}")))
+                            .child(if versioning_on {
+                                soft_chip("Versioning On", TINT_GREEN_BG, TINT_GREEN_BD, SEM_GREEN)
+                            } else {
+                                neutral_chip("Versioning Off")
+                            })
+                            .child(if sse_on {
+                                soft_chip("AES-256-GCM", TINT_INDIGO_BG, TINT_INDIGO_BD, 0x818cf8)
+                            } else {
+                                neutral_chip("Unencrypted")
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("btn-toggle-ver")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgb(SURFACE_RAISED))
+                                    .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_xs()
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_toggle_versioning(&b_ver, cx);
+                                    }))
+                                    .child(if versioning_on {
+                                        "Suspend Versioning"
+                                    } else {
+                                        "Enable Versioning"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-toggle-sse")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgb(SURFACE_RAISED))
+                                    .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_xs()
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_toggle_encryption(&b_sse, cx);
+                                    }))
+                                    .child(if sse_on { "Disable SSE" } else { "Enable SSE" }),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-demo-file")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgb(SURFACE_RAISED))
+                                    .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_upload_demo(&b_demo, cx);
+                                    }))
+                                    .child("+ Generate Sample"),
+                            ),
+                    ),
+            );
+        }
+
+        // First-Class Drag-and-Drop + Click-to-Upload Dropzone
+        page = page.child(
+            div()
+                .id("upload-dropzone")
+                .cursor_pointer()
+                .w_full()
+                .px_5()
+                .py_5()
+                .rounded(px(12.0))
+                .bg(rgb(SURFACE_WELL))
+                .hover(|s| s.bg(rgb(SURFACE_CARD)).border_color(rgb(ACCENT_PRIMARY)))
+                .border_1()
+                .border_color(rgb(BORDER_STRONG))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.action_pick_and_upload_files(cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_4()
+                        .child(
+                            div()
+                                .w(px(40.0))
+                                .h(px(40.0))
+                                .rounded(px(10.0))
+                                .bg(rgba(TINT_INDIGO_BG))
+                                .border_1()
+                                .border_color(rgba(TINT_INDIGO_BD))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(0x818cf8))
+                                .child("↑"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!(
+                                            "Drop files or folders into '{}' — or click to browse Finder",
+                                            bucket_name
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(format!(
+                                            "Automatically encrypted ({}) and Reed-Solomon encoded ({}) across {} hosts ({:.1} nines durability)",
+                                            if sse_on { "AES-256-GCM" } else { "Plain" },
+                                            rs_label,
+                                            self.status.alive_nodes,
+                                            self.status.durability.durability_nines
+                                        )),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_RAISED))
+                        .border_1()
+                        .border_color(rgb(BORDER_STRONG))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(INK_PRIMARY))
+                        .child("Choose Files..."),
+                ),
+        );
+
+        // Clean File Table
+        let mut table = panel().overflow_hidden().child(
+            div()
+                .px_4()
+                .py(px(10.0))
+                .bg(rgb(SURFACE_WELL))
+                .border_b_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_MUTED))
+                        .child(format!("NAME  ({} objects)", self.objects.len())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_6()
+                        .child(
+                            div()
+                                .w(px(72.0))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_MUTED))
+                                .child("SIZE"),
+                        )
+                        .child(
+                            div()
+                                .w(px(110.0))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_MUTED))
+                                .child("PROTECTION"),
+                        )
+                        .child(
+                            div()
+                                .w(px(236.0))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_MUTED))
+                                .child("ACTIONS"),
+                        ),
+                ),
+        );
+
+        if self.objects.is_empty() {
+            table = table.child(
+                div()
+                    .py_10()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(INK_SECONDARY))
+                            .child("No files in this bucket yet"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(INK_MUTED))
+                            .child("Click 'Upload Files' above or drag files from Finder onto this window."),
+                    ),
+            );
+        } else {
+            for (idx, obj) in self.objects.iter().enumerate() {
+                let (kind, kind_color) = file_kind_label(&obj.key);
+                let short_hash = &obj.blake3_root[..8.min(obj.blake3_root.len())];
+                let modified = obj.created_at.format("%b %d, %H:%M").to_string();
+
+                let b_dl = obj.bucket.clone();
+                let k_dl = obj.key.clone();
+                let b_ver = obj.bucket.clone();
+                let k_ver = obj.key.clone();
+                let b_share = obj.bucket.clone();
+                let k_share = obj.key.clone();
+                let b_del = obj.bucket.clone();
+                let k_del = obj.key.clone();
+
+                let mut row = div()
+                    .px_4()
+                    .py(px(11.0))
+                    .hover(|s| s.bg(rgb(SURFACE_RAISED)))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between();
+
+                if idx > 0 {
+                    row = row.border_t_1().border_color(rgb(BORDER_SUBTLE));
+                }
+
+                row = row
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .w(px(34.0))
+                                    .h(px(34.0))
+                                    .rounded(px(8.0))
+                                    .bg(rgb(SURFACE_WELL))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(kind_color))
+                                    .child(kind),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .child(obj.key.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(INK_MUTED))
+                                            .child(format!(
+                                                "{modified}  ·  blake3:{short_hash}  ·  {} reads",
+                                                obj.access_count
+                                            )),
+                                    ),
                             ),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_row()
-                            .gap_2()
+                            .items_center()
+                            .gap_6()
                             .child(
                                 div()
-                                    .id("btn-add-host")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgb(BLURPLE))
-                                    .hover(|s| s.bg(rgb(BLURPLE_HOVER)))
+                                    .w(px(72.0))
                                     .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.action_hot_add_host(cx);
-                                    }))
-                                    .child("+ Hot-Add Host"),
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child(format_bytes(obj.size)),
                             )
                             .child(
                                 div()
-                                    .id("btn-inject-rot")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgb(RED))
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.action_inject_bit_rot(cx);
-                                    }))
-                                    .child("Inject Bit-Rot"),
+                                    .w(px(110.0))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(soft_chip(
+                                        format!("{} shards", obj.shards.len()),
+                                        TINT_GREEN_BG,
+                                        TINT_GREEN_BD,
+                                        SEM_GREEN,
+                                    )),
                             )
                             .child(
                                 div()
-                                    .id("btn-heal-swarm")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgb(GREEN))
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.action_heal_swarm(cx);
-                                    }))
-                                    .child("Heal Swarm (Macrophages)"),
+                                    .w(px(236.0))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("dl-{idx}")))
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .bg(rgb(SURFACE_WELL))
+                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .text_xs()
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_download_object(&b_dl, &k_dl, cx);
+                                            }))
+                                            .child("Download"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("ver-{idx}")))
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .bg(rgb(SURFACE_WELL))
+                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .text_xs()
+                                            .text_color(rgb(SEM_GREEN))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_verify_object(&b_ver, &k_ver, cx);
+                                            }))
+                                            .child("Verify"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("share-{idx}")))
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .bg(rgb(SURFACE_WELL))
+                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .text_xs()
+                                            .text_color(rgb(INK_SECONDARY))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_copy_presign(&b_share, &k_share, cx);
+                                            }))
+                                            .child("Link"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("del-{idx}")))
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .hover(|s| s.bg(rgba(TINT_RED_BG)).text_color(rgb(SEM_RED)))
+                                            .text_xs()
+                                            .text_color(rgb(INK_MUTED))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_delete_object(&b_del, &k_del, cx);
+                                            }))
+                                            .child("×"),
+                                    ),
                             ),
+                    );
+
+                table = table.child(row);
+            }
+        }
+
+        page = page.child(table);
+
+        // Quiet SLA Summary Row below the files (non-intrusive, high clarity)
+        page.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_3()
+                .w_full()
+                .child(stat_tile(
+                    "Durability",
+                    format!("{:.1} Nines", self.status.durability.durability_nines),
+                    format!(
+                        "{} · tolerates {} node failures",
+                        self.status.durability.profile.label(),
+                        self.status.durability.max_simultaneous_losses
                     ),
-            ),
+                    if self.status.durability.meets_eleven_nines {
+                        SEM_GREEN
+                    } else {
+                        SEM_AMBER
+                    },
+                ))
+                .child(stat_tile(
+                    "Availability",
+                    format!("{:.4}%", self.status.durability.availability_percent),
+                    format!(
+                        "{}/{} hosts online · {:.1} nines",
+                        self.status.alive_nodes,
+                        self.status.total_nodes,
+                        self.status.durability.availability_nines
+                    ),
+                    SEM_CYAN,
+                ))
+                .child(stat_tile(
+                    "Read Latency (p99)",
+                    format!("{:.2} ms", self.status.latency.p99_ms),
+                    format!(
+                        "p50 {:.2}ms · L1 cache {:.0}%",
+                        self.status.latency.p50_ms,
+                        self.status.cache.hit_rate * 100.0
+                    ),
+                    ACCENT_PRIMARY,
+                )),
+        )
+    }
+
+    // =========================================================================
+    // VIEW 2: Swarm Colony Topology & Live Chaos Lab
+    // =========================================================================
+    pub(crate) fn render_hive_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut page = div().flex().flex_col().gap_5().w_full();
+
+        // Clean KPI strip
+        page = page.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_3()
+                .child(stat_tile(
+                    "Active Hosts",
+                    format!("{}/{}", self.status.alive_nodes, self.status.total_nodes),
+                    format!(
+                        "{} dead · {} quarantined",
+                        self.status.dead_nodes, self.status.quarantined_nodes
+                    ),
+                    SEM_GREEN,
+                ))
+                .child(stat_tile(
+                    "Shards Stored",
+                    format!("{}", self.status.total_shards_stored),
+                    format!("{} degraded awaiting heal", self.status.degraded_shards),
+                    SEM_CYAN,
+                ))
+                .child(stat_tile(
+                    "Self-Repairs",
+                    format!("{}", self.status.total_heals),
+                    format!("{} viral mitosis clones", self.status.viral_mitosis_clones),
+                    SEM_PURPLE,
+                )),
         );
 
-        // Host Colony Grid (2 columns of living peer cards)
-        let mut rows = div().flex().flex_col().gap_3().w_full();
-        for pair in self.nodes.chunks(2) {
-            let mut row = div().flex().flex_row().gap_3().w_full();
-            for node in pair {
-                let (state_text, state_color) = match node.state {
-                    NodeState::Alive => ("ALIVE", GREEN),
-                    NodeState::Suspect => ("SUSPECT", AMBER),
-                    NodeState::Dead => ("DEAD", RED),
-                    NodeState::Quarantined => ("QUARANTINED", PURPLE),
-                };
-                let btn_label = if node.state == NodeState::Alive {
-                    "Kill Host"
-                } else {
-                    "Revive"
-                };
-                let btn_bg = if node.state == NodeState::Alive {
-                    BG_ELEVATED
-                } else {
-                    GREEN
-                };
-                let nid = node.id.clone();
-                let cur_state = node.state;
-
-                row = row.child(
+        // Chaos Lab Action Strip
+        page = page.child(
+            panel()
+                .px_4()
+                .py_3()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
                     div()
                         .flex()
                         .flex_col()
-                        .flex_1()
-                        .p_3()
-                        .rounded_lg()
-                        .bg(rgb(BG_CARD))
-                        .border_1()
-                        .border_color(rgb(if node.state == NodeState::Alive {
-                            BORDER
-                        } else {
-                            state_color
-                        }))
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child("Fault Injection & Self-Repair Lab"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .child("Kill up to 4 hosts or corrupt shards on disk — reads stay online and Macrophages heal autonomously."),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
                         .gap_2()
+                        .child(
+                            div()
+                                .id("btn-inject-rot")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(rgba(TINT_RED_BG))
+                                .hover(|s| s.bg(rgba(TINT_RED_BD)))
+                                .border_1()
+                                .border_color(rgba(TINT_RED_BD))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(SEM_RED))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_inject_bit_rot(cx);
+                                }))
+                                .child("Inject Bit-Rot"),
+                        )
+                        .child(
+                            div()
+                                .id("btn-heal-swarm")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(rgba(TINT_GREEN_BG))
+                                .hover(|s| s.bg(rgba(TINT_GREEN_BD)))
+                                .border_1()
+                                .border_color(rgba(TINT_GREEN_BD))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(SEM_GREEN))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_heal_swarm(cx);
+                                }))
+                                .child("Heal Swarm"),
+                        ),
+                ),
+        );
+
+        // Clean 2-Column Host Cards
+        let mut grid = div().flex().flex_col().gap_3().w_full();
+        for pair in self.nodes.chunks(2) {
+            let mut row = div().flex().flex_row().gap_3().w_full();
+            for node in pair {
+                let (chip, dot_color) = match node.state {
+                    NodeState::Alive => (
+                        soft_chip("Online", TINT_GREEN_BG, TINT_GREEN_BD, SEM_GREEN),
+                        SEM_GREEN,
+                    ),
+                    NodeState::Suspect => (
+                        soft_chip("Suspect", TINT_AMBER_BG, TINT_AMBER_BD, SEM_AMBER),
+                        SEM_AMBER,
+                    ),
+                    NodeState::Dead => (
+                        soft_chip("Offline", TINT_RED_BG, TINT_RED_BD, SEM_RED),
+                        SEM_RED,
+                    ),
+                    NodeState::Quarantined => (
+                        soft_chip("Quarantined", TINT_PURPLE_BG, TINT_PURPLE_BD, SEM_PURPLE),
+                        SEM_PURPLE,
+                    ),
+                };
+
+                let nid = node.id.clone();
+                let cur_state = node.state;
+                let is_up = node.state == NodeState::Alive;
+
+                row = row.child(
+                    panel()
+                        .flex_1()
+                        .p_4()
+                        .gap_3()
                         .child(
                             div()
                                 .flex()
@@ -545,37 +694,44 @@ impl S3FlyDesktopApp {
                                         .gap_2()
                                         .child(
                                             div()
-                                                .w(px(10.0))
-                                                .h(px(10.0))
-                                                .rounded(px(99.0))
-                                                .bg(rgb(state_color)),
+                                                .w(px(7.0))
+                                                .h(px(7.0))
+                                                .rounded_full()
+                                                .bg(rgb(dot_color)),
                                         )
                                         .child(
                                             div()
                                                 .text_sm()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(INK_PRIMARY))
                                                 .child(node.id.clone()),
                                         )
-                                        .child(pill(node.zone.clone(), BG_RAIL, CYAN))
-                                        .child(pill(state_text, state_color, TEXT_PRIMARY)),
+                                        .child(neutral_chip(node.zone.clone()))
+                                        .child(chip),
                                 )
                                 .child(
                                     div()
-                                        .id(SharedString::from(format!("toggle-node-{}", node.id)))
+                                        .id(SharedString::from(format!("node-act-{}", node.id)))
                                         .cursor_pointer()
                                         .px_2()
-                                        .py(px(3.0))
-                                        .rounded_sm()
-                                        .bg(rgb(btn_bg))
-                                        .hover(|s| s.bg(rgb(RED)))
+                                        .py(px(4.0))
+                                        .rounded(px(6.0))
+                                        .bg(rgb(SURFACE_RAISED))
+                                        .hover(|s| {
+                                            if is_up {
+                                                s.bg(rgba(TINT_RED_BG)).text_color(rgb(SEM_RED))
+                                            } else {
+                                                s.bg(rgba(TINT_GREEN_BG)).text_color(rgb(SEM_GREEN))
+                                            }
+                                        })
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
                                         .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .text_color(rgb(INK_SECONDARY))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.action_toggle_node(&nid, cur_state, cx);
                                         }))
-                                        .child(btn_label),
+                                        .child(if is_up { "Take Offline" } else { "Bring Online" }),
                                 ),
                         )
                         .child(
@@ -584,108 +740,126 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .justify_between()
                                 .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
+                                .text_color(rgb(INK_MUTED))
                                 .child(format!(
-                                    "RTT: {:.2}ms • Shards: {} ({})",
+                                    "{:.2} ms RTT  ·  {} shards ({})",
                                     node.ewma_rtt_ms,
                                     node.shard_count,
                                     format_bytes(node.bytes_stored)
                                 ))
                                 .child(format!(
-                                    "Pheromone {:.0}% • Trust {:.0}%",
-                                    node.pheromone_score * 100.0,
-                                    node.trust_score * 100.0
+                                    "Trust {:.0}%  ·  Pheromone {:.0}%",
+                                    node.trust_score * 100.0,
+                                    node.pheromone_score * 100.0
                                 )),
                         )
-                        .child(progress_bar(node.pheromone_score, CYAN))
-                        .child(progress_bar(node.trust_score, state_color)),
+                        .child(progress_meter(node.trust_score, dot_color)),
                 );
             }
-            rows = rows.child(row);
+            grid = grid.child(row);
+        }
+        page = page.child(grid);
+
+        // Live Biological Event Stream (scoped cleanly to Colony view)
+        let mut ev_panel = panel().p_4().gap_2().child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(INK_MUTED))
+                .child("RECENT COLONY EVENTS"),
+        );
+
+        for ev in self.events.iter().take(8) {
+            let (bg, bd, ink) = match ev.kind {
+                OrganismEventKind::NodeJoined | OrganismEventKind::NodeRevived => {
+                    (TINT_GREEN_BG, TINT_GREEN_BD, SEM_GREEN)
+                }
+                OrganismEventKind::ShardHealed | OrganismEventKind::ViralMitosis => {
+                    (TINT_CYAN_BG, TINT_CYAN_BD, SEM_CYAN)
+                }
+                OrganismEventKind::CortexMutation => (TINT_PURPLE_BG, TINT_PURPLE_BD, SEM_PURPLE),
+                OrganismEventKind::CortexRollback | OrganismEventKind::NodeSuspected => {
+                    (TINT_AMBER_BG, TINT_AMBER_BD, SEM_AMBER)
+                }
+                _ => (TINT_RED_BG, TINT_RED_BD, SEM_RED),
+            };
+            ev_panel = ev_panel.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .py(px(3.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(INK_MUTED))
+                            .child(ev.timestamp.format("%H:%M:%S").to_string()),
+                    )
+                    .child(soft_chip(format!("{:?}", ev.kind), bg, bd, ink))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(INK_SECONDARY))
+                            .child(ev.message.clone()),
+                    ),
+            );
         }
 
-        container.child(rows)
+        page.child(ev_panel)
     }
 
-    /// View 3: AI Cortex Self-Improvement Loop
-    pub(crate) fn render_cortex_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    // =========================================================================
+    // VIEW 3: AI Cortex Self-Improvement Loop
+    // =========================================================================
+    pub(crate) fn render_cortex_view(&self, _cx: &mut Context<Self>) -> impl IntoElement {
         let cortex = &self.status.cortex;
         let g = &cortex.active_genome;
 
-        let mut container = div().flex().flex_col().gap_4().w_full();
+        let mut page = div().flex().flex_col().gap_5().w_full();
 
-        container = container.child(
+        page = page.child(
             div()
                 .flex()
                 .flex_row()
                 .gap_3()
-                .child(metric_card(
-                    "EVOLUTION GENERATION",
+                .child(stat_tile(
+                    "Generation",
                     format!("Gen #{}", cortex.generation),
-                    format!("{} rollbacks protected SLA", cortex.rollbacks),
-                    PURPLE,
+                    format!("{} rollbacks preserved SLA", cortex.rollbacks),
+                    SEM_PURPLE,
                 ))
-                .child(metric_card(
-                    "ACTIVE FITNESS",
+                .child(stat_tile(
+                    "Fitness Score",
                     format!("{:.1}%", cortex.current_fitness * 100.0),
-                    format!("Champion best: {:.1}%", cortex.best_fitness * 100.0),
-                    GREEN,
+                    format!("Champion best {:.1}%", cortex.best_fitness * 100.0),
+                    SEM_GREEN,
                 ))
-                .child(metric_card(
-                    "ERASURE DNA",
+                .child(stat_tile(
+                    "Active Genome",
                     g.recommended_profile.label(),
-                    format!("Overhead {:.2}x • >=11 nines target", g.recommended_profile.overhead_ratio()),
-                    CYAN,
-                ))
-                .child(metric_card(
-                    "HEDGED READS / CACHE",
-                    format!("+{} peers • {} MiB", g.hedged_read_fanout, g.hot_cache_mb),
                     format!(
-                        "Mitosis @ {} reads • Scrub {}s",
-                        g.mitosis_access_threshold, g.scrub_interval_secs
+                        "Hedge +{} · {} MB L1 · Scrub {}s",
+                        g.hedged_read_fanout, g.hot_cache_mb, g.scrub_interval_secs
                     ),
-                    BLURPLE,
+                    SEM_CYAN,
                 )),
         );
 
-        // Action + Bandit Arms Card
-        let mut bandit_card = card_container().child(
+        let mut arms_panel = panel().p_4().gap_3().child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child("UCB1 Contextual Multi-Armed Bandit & Genome Mutator"),
-                )
-                .child(
-                    div()
-                        .id("btn-evolve-now")
-                        .cursor_pointer()
-                        .px_3()
-                        .py_1()
-                        .rounded_md()
-                        .bg(rgb(PURPLE))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.action_evolve_cortex(cx);
-                        }))
-                        .child("Evolve Generation Now"),
-                ),
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(INK_MUTED))
+                .child("UCB1 MULTI-ARMED BANDIT REWARD ESTIMATES"),
         );
 
         for arm in &cortex.bandit_arms {
-            bandit_card = bandit_card.child(
+            arms_panel = arms_panel.child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(5.0))
                     .child(
                         div()
                             .flex()
@@ -694,49 +868,53 @@ impl S3FlyDesktopApp {
                             .text_xs()
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(INK_PRIMARY))
                                     .child(arm.arm.name()),
                             )
                             .child(
                                 div()
-                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .text_color(rgb(INK_MUTED))
                                     .child(format!(
-                                        "pulls: {} • reward: {:.3}",
+                                        "{} pulls  ·  reward {:.2}",
                                         arm.pulls, arm.mean_reward
                                     )),
                             ),
                     )
-                    .child(progress_bar(arm.mean_reward, PURPLE)),
+                    .child(progress_meter(arm.mean_reward, SEM_PURPLE)),
             );
         }
-        container = container.child(bandit_card);
+        page = page.child(arms_panel);
 
-        // Evolution Decision History
-        let mut hist_card = card_container().child(
+        let mut log = panel().p_4().gap_2().child(
             div()
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(TEXT_MUTED))
-                .child("EVOLUTIONARY MUTATION & ROLLBACK LOG"),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(INK_MUTED))
+                .child("EVOLUTION HISTORY"),
         );
+
         if cortex.history.is_empty() {
-            hist_card = hist_card.child(
+            log = log.child(
                 div()
+                    .py_4()
                     .text_xs()
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("Autonomous evolution fires every 12s — or click 'Evolve Generation Now' above."),
+                    .text_color(rgb(INK_MUTED))
+                    .child("Autonomous evolution runs every 12 seconds, or click 'Evolve DNA' in the top right."),
             );
         } else {
-            for dec in cortex.history.iter().rev().take(12) {
-                hist_card = hist_card.child(
+            for dec in cortex.history.iter().rev().take(10) {
+                log = log.child(
                     div()
-                        .p_2()
-                        .rounded_md()
-                        .bg(rgb(BG_CANVAS))
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgb(BORDER_SUBTLE))
                         .flex()
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(px(4.0))
                         .child(
                             div()
                                 .flex()
@@ -749,224 +927,246 @@ impl S3FlyDesktopApp {
                                         .flex_row()
                                         .items_center()
                                         .gap_2()
-                                        .child(pill(
-                                            format!("GEN #{}", dec.generation),
-                                            if dec.rolled_back { RED } else { PURPLE },
-                                            TEXT_PRIMARY,
-                                        ))
+                                        .child(if dec.rolled_back {
+                                            soft_chip(
+                                                format!("Gen #{} Rollback", dec.generation),
+                                                TINT_RED_BG,
+                                                TINT_RED_BD,
+                                                SEM_RED,
+                                            )
+                                        } else {
+                                            soft_chip(
+                                                format!("Gen #{}", dec.generation),
+                                                TINT_PURPLE_BG,
+                                                TINT_PURPLE_BD,
+                                                SEM_PURPLE,
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(INK_PRIMARY))
                                                 .child(dec.arm.name()),
                                         ),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(GREEN))
+                                        .text_color(rgb(SEM_GREEN))
                                         .child(format!(
-                                            "fitness {:.3} -> {:.3}",
-                                            dec.fitness_before, dec.fitness_after
+                                            "{:.1}% -> {:.1}%",
+                                            dec.fitness_before * 100.0,
+                                            dec.fitness_after * 100.0
                                         )),
                                 ),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
+                                .text_color(rgb(INK_SECONDARY))
                                 .child(dec.rationale.clone()),
                         ),
                 );
             }
         }
-        container.child(hist_card)
+
+        page.child(log)
     }
 
-    /// View 4: Adaptive Immune System
+    // =========================================================================
+    // VIEW 4: Adaptive Immune Defense
+    // =========================================================================
     pub(crate) fn render_immune_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let imm = &self.status.immune;
         let bucket = self.selected_bucket.clone();
 
-        let mut container = div().flex().flex_col().gap_4().w_full();
+        let mut page = div().flex().flex_col().gap_5().w_full();
 
-        container = container.child(
+        page = page.child(
             div()
                 .flex()
                 .flex_row()
                 .gap_3()
-                .child(metric_card(
-                    "BIT-ROT NEUTRALIZED",
+                .child(stat_tile(
+                    "Bit-Rot Neutralized",
                     format!("{}", imm.bit_rot_neutralized),
-                    "Caught via BLAKE3 + healed via RS".to_string(),
-                    GREEN,
+                    "Detected by BLAKE3 · repaired by RS".into(),
+                    SEM_GREEN,
                 ))
-                .child(metric_card(
-                    "QUARANTINED PEERS",
+                .child(stat_tile(
+                    "Quarantined Peers",
                     format!("{}", imm.quarantined_nodes.len()),
                     format!("{} Byzantine strikes total", imm.byzantine_strikes_total),
                     if imm.quarantined_nodes.is_empty() {
-                        CYAN
+                        SEM_CYAN
                     } else {
-                        RED
+                        SEM_RED
                     },
                 ))
-                .child(metric_card(
-                    "RANSOMWARE SHIELDS",
+                .child(stat_tile(
+                    "Ransomware Shields",
                     format!("{}", imm.ransomware_shields_triggered),
-                    format!("Auto-version @ {} deletes/10s", imm.ransomware_delete_threshold),
-                    AMBER,
+                    format!("Triggers at {} deletes / 10s", imm.ransomware_delete_threshold),
+                    SEM_AMBER,
                 ))
-                .child(metric_card(
-                    "T-CELL RATE SHIELD",
+                .child(stat_tile(
+                    "T-Cell Rate Shield",
                     format!("{} req/s", imm.rate_limit_rps),
-                    format!("{} floods throttled (429)", imm.throttled_requests),
-                    BLURPLE,
+                    format!("{} requests throttled", imm.throttled_requests),
+                    ACCENT_PRIMARY,
                 )),
         );
 
-        // Defense Drill Toolbar
-        container = container.child(
-            card_container().child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child("Active Self-Defense & Antigen Drills"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("btn-sim-ransomware")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgb(AMBER))
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(BG_RAIL))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_simulate_ransomware(&bucket, cx);
-                                    }))
-                                    .child("Simulate Ransomware Delete Storm"),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-imm-bitrot")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgb(RED))
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.action_inject_bit_rot(cx);
-                                    }))
-                                    .child("Inject Bit-Rot Attack"),
-                            ),
-                    ),
-            ),
+        page = page.child(
+            panel()
+                .px_4()
+                .py_3()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child("Self-Defense Drills"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .child("Simulate a destructive mass-delete storm or disk bit-rot to watch the immune system react."),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("btn-sim-ransomware")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(rgba(TINT_AMBER_BG))
+                                .hover(|s| s.bg(rgba(TINT_AMBER_BD)))
+                                .border_1()
+                                .border_color(rgba(TINT_AMBER_BD))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(SEM_AMBER))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_simulate_ransomware(&bucket, cx);
+                                }))
+                                .child("Simulate Delete Storm"),
+                        )
+                        .child(
+                            div()
+                                .id("btn-imm-bitrot")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(rgba(TINT_RED_BG))
+                                .hover(|s| s.bg(rgba(TINT_RED_BD)))
+                                .border_1()
+                                .border_color(rgba(TINT_RED_BD))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(SEM_RED))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_inject_bit_rot(cx);
+                                }))
+                                .child("Inject Bit-Rot"),
+                        ),
+                ),
         );
 
-        let mut alerts = card_container().child(
+        let mut alerts = panel().p_4().gap_2().child(
             div()
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(TEXT_MUTED))
-                .child("ADAPTIVE IMMUNE ALERTS"),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(INK_MUTED))
+                .child("IMMUNE ALERTS"),
         );
 
         if imm.recent_alerts.is_empty() {
             alerts = alerts.child(
                 div()
+                    .py_4()
                     .text_xs()
-                    .text_color(rgb(GREEN))
-                    .child("All antibodies green — zero active threats. Run a drill above to test self-defense live."),
+                    .text_color(rgb(SEM_GREEN))
+                    .child("All healthy — zero active threats detected."),
             );
         } else {
-            for alert in imm.recent_alerts.iter().rev().take(15) {
+            for alert in imm.recent_alerts.iter().rev().take(12) {
                 alerts = alerts.child(
                     div()
-                        .p_2()
-                        .rounded_md()
-                        .bg(rgb(BG_CANVAS))
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgb(BORDER_SUBTLE))
                         .flex()
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(px(3.0))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(pill(alert.kind.clone(), RED, TEXT_PRIMARY))
+                                .child(soft_chip(
+                                    alert.kind.clone(),
+                                    TINT_RED_BG,
+                                    TINT_RED_BD,
+                                    SEM_RED,
+                                ))
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(INK_PRIMARY))
                                         .child(alert.target.clone()),
                                 ),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
+                                .text_color(rgb(INK_SECONDARY))
                                 .child(alert.action_taken.clone()),
                         ),
                 );
             }
         }
-        container.child(alerts)
+
+        page.child(alerts)
     }
 
-    /// View 5: S3 & Swarm REST API Console
-    pub(crate) fn render_api_view(&self) -> impl IntoElement {
+    // =========================================================================
+    // VIEW 5: S3 & Swarm REST API Console (1-Click Copy Snippets)
+    // =========================================================================
+    pub(crate) fn render_api_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ep = &self.core.endpoint_url;
         let snippets = [
             ("List Buckets (S3 XML)", format!("curl {ep}/")),
-            ("Create Bucket", format!("curl -X PUT {ep}/my-hive-bucket")),
-            (
-                "Put Object (SSE-S3 + RS(6,4))",
-                format!("curl -X PUT {ep}/hive-media/hello.txt -d '11 nines in Rust!'"),
-            ),
-            (
-                "Get Object with HTTP Range (206)",
-                format!("curl -H 'Range: bytes=0-15' {ep}/hive-media/architecture/colony-blueprint.txt"),
-            ),
-            (
-                "AWS CLI v2 Compatible",
-                format!("AWS_ACCESS_KEY_ID=s3flyadmin AWS_SECRET_ACCESS_KEY=s3flysecretkey aws --endpoint-url {ep} s3 ls"),
-            ),
-            (
-                "Organism Health & 11-Nines Math (JSON)",
-                format!("curl {ep}/_fly/status | jq"),
-            ),
-            (
-                "Hot-Add New Host to Hive",
-                format!("curl -X POST {ep}/_fly/nodes/join -H 'Content-Type: application/json' -d '{{\"id\":\"bee-edge-99\",\"zone\":\"az-edge\",\"virtual_host\":true}}'"),
-            ),
-            (
-                "Trigger AI Cortex Evolution",
-                format!("curl -X POST {ep}/_fly/cortex/evolve | jq"),
-            ),
+            ("Upload a Local File via S3 PUT", format!("curl -X PUT {ep}/hive-media/photo.png --data-binary @/path/to/file.png")),
+            ("Download with HTTP Range (206)", format!("curl -H 'Range: bytes=0-31' {ep}/hive-media/welcome-to-s3-fly.txt")),
+            ("AWS CLI v2", format!("AWS_ACCESS_KEY_ID=s3flyadmin AWS_SECRET_ACCESS_KEY=s3flysecretkey aws --endpoint-url {ep} s3 ls")),
+            ("Live 11-Nines Organism Status (JSON)", format!("curl {ep}/_fly/status | jq")),
+            ("Join a Remote Host into the Hive", format!("cargo run -p s3-fly-server -- --node-id bee-02 --bind 127.0.0.1:9001 --zone az-beta --virtual-peers 0 --join {ep}")),
         ];
 
-        let mut card = card_container().child(
+        let mut list = panel().p_4().gap_3().child(
             div()
                 .flex()
                 .flex_row()
@@ -974,54 +1174,76 @@ impl S3FlyDesktopApp {
                 .justify_between()
                 .child(
                     div()
-                        .text_base()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child("Live S3-Compatible REST XML API & Organism Control Endpoints"),
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_PRIMARY))
+                        .child("S3-Compatible REST XML API & Organism Endpoints"),
                 )
-                .child(pill(format!("LISTENING: {ep}"), GREEN, TEXT_PRIMARY)),
+                .child(soft_chip(
+                    format!("Listening · {ep}"),
+                    TINT_GREEN_BG,
+                    TINT_GREEN_BD,
+                    SEM_GREEN,
+                )),
         );
 
-        for (title, cmd) in snippets {
-            card = card.child(
+        for (idx, (title, cmd)) in snippets.into_iter().enumerate() {
+            let copy_val = cmd.clone();
+            list = list.child(
                 div()
-                    .p_2()
-                    .rounded_md()
-                    .bg(rgb(BG_RAIL))
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.0))
+                    .bg(rgb(SURFACE_WELL))
+                    .border_1()
+                    .border_color(rgb(BORDER_SUBTLE))
                     .flex()
-                    .flex_col()
-                    .gap(px(2.0))
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(CYAN))
-                            .child(title),
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(INK_MUTED))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child(cmd),
+                            ),
                     )
                     .child(
                         div()
+                            .id(SharedString::from(format!("copy-snip-{idx}")))
+                            .cursor_pointer()
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(SURFACE_RAISED))
+                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
                             .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(cmd),
+                            .text_color(rgb(INK_SECONDARY))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_copy_text(copy_val.clone(), "Copied command to clipboard", cx);
+                            }))
+                            .child("Copy"),
                     ),
             );
         }
 
-        let features = card_container()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("SUPPORTED S3 BUCKET & OBJECT CAPABILITIES"),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child("• CreateBucket / DeleteBucket / HeadBucket / ListBuckets  • PutObject / GetObject / HeadObject / DeleteObject / CopyObject\n• ListObjectsV2 (prefix, delimiter, pagination)  • Bucket Versioning & DeleteMarkers  • Multipart Uploads (Initiate, UploadPart, ListParts, Complete, Abort)\n• HTTP Range Requests (206 Partial Content)  • Conditional ETag (If-None-Match / If-Match)  • SSE-S3 AES-256-GCM Encryption\n• Bucket & Object Tagging  • Bucket Policy (JSON)  • Lifecycle Expiration Reaper  • CORS  • AWS SigV4 Presigned URLs  • Batch DeleteObjects"),
-            );
-
-        div().flex().flex_col().gap_4().w_full().child(card).child(features)
+        div().flex().flex_col().gap_5().w_full().child(list)
     }
 }

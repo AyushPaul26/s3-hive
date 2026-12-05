@@ -5,11 +5,13 @@ mod views;
 use crate::state::DesktopCore;
 use crate::theme::*;
 use gpui::{
-    div, prelude::*, px, rgb, size, App, Application, Bounds, Context, FontWeight, SharedString,
-    Window, WindowBounds, WindowOptions,
+    div, point, prelude::*, px, rgb, rgba, size, App, Application, Bounds, ClipboardItem, Context,
+    ExternalPaths, FontWeight, PathPromptOptions, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
 };
-use s3_fly_core::{BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, OrganismEventKind};
+use s3_fly_core::{BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent};
 use s3_fly_swarm::OrganismStatus;
+use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,13 +27,14 @@ pub struct S3FlyDesktopApp {
     pub core: DesktopCore,
     pub active_tab: NavTab,
     pub selected_bucket: String,
+    pub show_bucket_settings: bool,
     pub status: OrganismStatus,
     pub nodes: Vec<NodeInfo>,
     pub buckets: Vec<BucketConfig>,
     pub objects: Vec<ObjectMetadata>,
     pub events: Vec<OrganismEvent>,
-    pub banner_message: String,
-    pub last_presigned_url: Option<String>,
+    pub toast_message: String,
+    pub toast_is_error: bool,
 }
 
 impl S3FlyDesktopApp {
@@ -49,21 +52,20 @@ impl S3FlyDesktopApp {
             core,
             active_tab: NavTab::Buckets,
             selected_bucket,
+            show_bucket_settings: false,
             status,
             nodes,
             buckets,
             objects,
             events,
-            banner_message: format!(
-                "Organism online on {endpoint} — 100% pure Rust + GPUI Metal GPU rendering (Discord Project Phoenix architecture)"
-            ),
-            last_presigned_url: None,
+            toast_message: format!("Ready · S3 endpoint listening on {endpoint}"),
+            toast_is_error: false,
         };
 
-        // Live 1.5s background telemetry refresh timer on GPUI UI thread
+        // Background telemetry refresh every 2 seconds on the GPUI UI thread
         let entity = cx.entity().downgrade();
         cx.spawn(async move |_, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor().timer(Duration::from_secs(2)).await;
             let res = entity.update(cx, |this, cx| {
                 this.refresh();
                 cx.notify();
@@ -91,40 +93,133 @@ impl S3FlyDesktopApp {
         self.events = events;
     }
 
+    fn set_toast(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.toast_message = msg.into();
+        self.toast_is_error = is_error;
+    }
+
+    // =========================================================================
+    // Native macOS File Dialogs (Upload / Download) & Clipboard Actions
+    // =========================================================================
+
+    pub(crate) fn action_pick_and_upload_files(&mut self, cx: &mut Context<Self>) {
+        let bucket = self.selected_bucket.clone();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: true,
+            prompt: Some(SharedString::from(format!("Upload to {bucket}"))),
+        });
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    this.action_upload_paths(paths, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn action_upload_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let bucket = self.selected_bucket.clone();
+        match self.core.upload_local_paths(&bucket, &paths) {
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub(crate) fn action_download_object(
+        &mut self,
+        bucket: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let suggested = key.rsplit('/').next().unwrap_or(key).to_string();
+        let default_dir = std::env::var("HOME")
+            .map(|h| PathBuf::from(h).join("Downloads"))
+            .unwrap_or_else(|_| PathBuf::from("."));
+
+        let rx = cx.prompt_for_new_path(&default_dir, Some(&suggested));
+        let b = bucket.to_string();
+        let k = key.to_string();
+        let entity = cx.entity().downgrade();
+
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(dest))) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match this.core.download_object_to_path(&b, &k, &dest) {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn action_copy_presign(
+        &mut self,
+        bucket: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let url = self.core.presign_object(bucket, key);
+        cx.write_to_clipboard(ClipboardItem::new_string(url));
+        self.set_toast(
+            format!("Copied 5-minute AWS SigV4 presigned URL for '{key}' to clipboard"),
+            false,
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn action_copy_text(
+        &mut self,
+        text: String,
+        feedback: &str,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.set_toast(feedback, false);
+        cx.notify();
+    }
+
+    // =========================================================================
+    // Bucket, Object & Organism Actions
+    // =========================================================================
+
     pub(crate) fn action_create_bucket(&mut self, cx: &mut Context<Self>) {
         match self.core.create_next_bucket() {
             Ok(name) => {
                 self.selected_bucket = name.clone();
-                self.banner_message = format!("Created bucket '{name}' with active Cortex RS profile");
+                self.active_tab = NavTab::Buckets;
+                self.set_toast(format!("Created bucket '{name}'"), false);
             }
-            Err(e) => self.banner_message = format!("Error: {e}"),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
     }
 
-    pub(crate) fn action_upload_object(&mut self, bucket: &str, cx: &mut Context<Self>) {
+    pub(crate) fn action_upload_demo(&mut self, bucket: &str, cx: &mut Context<Self>) {
         match self.core.upload_demo_object(bucket) {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Upload failed: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
     }
 
-    pub(crate) fn action_read_object(&mut self, bucket: &str, key: &str, cx: &mut Context<Self>) {
+    pub(crate) fn action_verify_object(&mut self, bucket: &str, key: &str, cx: &mut Context<Self>) {
         match self.core.read_and_verify_object(bucket, key) {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Read error: {e}"),
-        }
-        self.refresh();
-        cx.notify();
-    }
-
-    pub(crate) fn action_hedged_burst(&mut self, bucket: &str, cx: &mut Context<Self>) {
-        match self.core.run_hedged_read_burst(bucket) {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Burst error: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
@@ -132,8 +227,8 @@ impl S3FlyDesktopApp {
 
     pub(crate) fn action_delete_object(&mut self, bucket: &str, key: &str, cx: &mut Context<Self>) {
         match self.core.delete_object(bucket, key) {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Delete error: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
@@ -141,8 +236,8 @@ impl S3FlyDesktopApp {
 
     pub(crate) fn action_toggle_versioning(&mut self, bucket: &str, cx: &mut Context<Self>) {
         match self.core.toggle_versioning(bucket) {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Error: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
@@ -150,24 +245,17 @@ impl S3FlyDesktopApp {
 
     pub(crate) fn action_toggle_encryption(&mut self, bucket: &str, cx: &mut Context<Self>) {
         match self.core.toggle_encryption(bucket) {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Error: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
     }
 
-    pub(crate) fn action_presign(&mut self, bucket: &str, key: &str, cx: &mut Context<Self>) {
-        let url = self.core.presign_object(bucket, key);
-        self.last_presigned_url = Some(url);
-        self.banner_message = format!("Generated AWS SigV4 presigned URL for {bucket}/{key}");
-        cx.notify();
-    }
-
     pub(crate) fn action_hot_add_host(&mut self, cx: &mut Context<Self>) {
         match self.core.hot_add_host() {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Join failed: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
@@ -180,8 +268,8 @@ impl S3FlyDesktopApp {
         cx: &mut Context<Self>,
     ) {
         match self.core.toggle_node_state(node_id, current) {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Chaos error: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
@@ -189,8 +277,8 @@ impl S3FlyDesktopApp {
 
     pub(crate) fn action_inject_bit_rot(&mut self, cx: &mut Context<Self>) {
         match self.core.inject_bit_rot() {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Bit-rot error: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
@@ -198,115 +286,115 @@ impl S3FlyDesktopApp {
 
     pub(crate) fn action_heal_swarm(&mut self, cx: &mut Context<Self>) {
         match self.core.heal_swarm() {
-            Ok(msg) => self.banner_message = msg,
-            Err(e) => self.banner_message = format!("Heal error: {e}"),
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
         }
         self.refresh();
         cx.notify();
     }
 
     pub(crate) fn action_evolve_cortex(&mut self, cx: &mut Context<Self>) {
-        self.banner_message = self.core.evolve_cortex();
+        let msg = self.core.evolve_cortex();
+        self.set_toast(msg, false);
         self.refresh();
         cx.notify();
     }
 
     pub(crate) fn action_simulate_ransomware(&mut self, bucket: &str, cx: &mut Context<Self>) {
-        self.banner_message = self.core.simulate_ransomware_burst(bucket);
+        let msg = self.core.simulate_ransomware_burst(bucket);
+        self.set_toast(msg, false);
         self.refresh();
         cx.notify();
     }
 
-    /// Far-Left Discord-Style Server/Organism Rail (72px)
-    fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let items = [
-            (NavTab::Buckets, "S3", "Buckets", BLURPLE),
-            (NavTab::Hive, "HIVE", "Swarm", GREEN),
-            (NavTab::Cortex, "AI", "Cortex", PURPLE),
-            (NavTab::Immune, "SEC", "Immune", RED),
-            (NavTab::Api, "API", "REST", CYAN),
+    // =========================================================================
+    // Unified Sleek macOS Sidebar (248px — Linear / Zed / Raycast Rhythm)
+    // =========================================================================
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let nav_items = [
+            (NavTab::Buckets, "Files & Buckets", format!("{}", self.status.object_count)),
+            (
+                NavTab::Hive,
+                "Swarm Colony",
+                format!("{}/{}", self.status.alive_nodes, self.status.total_nodes),
+            ),
+            (
+                NavTab::Cortex,
+                "AI Cortex",
+                format!("G{}", self.status.cortex.generation),
+            ),
+            (
+                NavTab::Immune,
+                "Immune Defense",
+                format!("{}", self.status.immune.bit_rot_neutralized),
+            ),
+            (NavTab::Api, "S3 & REST API", "9000".into()),
         ];
 
-        let mut rail = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .w(px(72.0))
-            .h_full()
-            .py_3()
-            .gap_3()
-            .bg(rgb(BG_RAIL))
-            .border_r_1()
-            .border_color(rgb(BORDER))
-            .child(
-                div()
-                    .w(px(48.0))
-                    .h(px(48.0))
-                    .rounded(px(16.0))
-                    .bg(rgb(BLURPLE))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .child("FLY"),
-            )
-            .child(div().w(px(32.0)).h(px(2.0)).rounded_full().bg(rgb(BG_ELEVATED)));
-
-        for (tab, short, _title, accent) in items {
+        let mut nav_group = div().flex().flex_col().gap(px(2.0));
+        for (tab, label, count) in nav_items {
             let active = self.active_tab == tab;
-            rail = rail.child(
+            nav_group = nav_group.child(
                 div()
+                    .id(SharedString::from(format!("nav-{label}")))
+                    .cursor_pointer()
+                    .px_3()
+                    .py(px(7.0))
+                    .rounded(px(8.0))
+                    .bg(if active {
+                        rgb(SURFACE_RAISED)
+                    } else {
+                        rgb(SURFACE_SIDEBAR)
+                    })
+                    .hover(|s| s.bg(rgb(SURFACE_CARD)))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .w_full()
-                    .justify_center()
-                    .relative()
+                    .justify_between()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.active_tab = tab;
+                        this.refresh();
+                        cx.notify();
+                    }))
                     .child(
                         div()
-                            .id(SharedString::from(format!("rail-{short}")))
-                            .cursor_pointer()
-                            .w(px(48.0))
-                            .h(px(48.0))
-                            .rounded(px(if active { 14.0 } else { 24.0 }))
-                            .bg(rgb(if active { accent } else { BG_SIDEBAR }))
-                            .hover(|s| s.bg(rgb(accent)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
+                            .text_sm()
+                            .font_weight(if active {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
+                            .child(label),
+                    )
+                    .child(
+                        div()
                             .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.active_tab = tab;
-                                this.refresh();
-                                cx.notify();
-                            }))
-                            .child(short),
+                            .text_color(rgb(INK_MUTED))
+                            .child(count),
                     ),
             );
         }
 
-        rail
-    }
-
-    /// Middle Discord-Style Channel/Bucket Sidebar (240px)
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut bucket_list = div().flex().flex_col().gap_1().w_full();
+        let mut buckets_group = div().flex().flex_col().gap(px(2.0));
         for (idx, b) in self.buckets.iter().enumerate() {
-            let active = self.selected_bucket == b.name && self.active_tab == NavTab::Buckets;
+            let active = self.active_tab == NavTab::Buckets && self.selected_bucket == b.name;
             let bname = b.name.clone();
-            bucket_list = bucket_list.child(
+            let obj_count = self.core.object_count(&b.name);
+            buckets_group = buckets_group.child(
                 div()
                     .id(SharedString::from(format!("sb-bucket-{idx}")))
                     .cursor_pointer()
-                    .px_2()
+                    .px_3()
                     .py(px(6.0))
-                    .rounded_md()
-                    .bg(rgb(if active { BG_HOVER } else { BG_SIDEBAR }))
-                    .hover(|s| s.bg(rgb(BG_ELEVATED)))
+                    .rounded(px(8.0))
+                    .bg(if active {
+                        rgba(TINT_INDIGO_BG)
+                    } else {
+                        rgb(SURFACE_SIDEBAR).into()
+                    })
+                    .hover(|s| s.bg(rgb(SURFACE_CARD)))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -319,20 +407,34 @@ impl S3FlyDesktopApp {
                     }))
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                            .child(format!("# {}", b.name)),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgb(if active { ACCENT_PRIMARY } else { BORDER_STRONG })),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(if active {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
+                                    .child(b.name.clone()),
+                            ),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(b.erasure_profile.label()),
+                            .text_color(rgb(INK_MUTED))
+                            .child(format!("{obj_count}")),
                     ),
             );
         }
@@ -341,37 +443,65 @@ impl S3FlyDesktopApp {
             .flex()
             .flex_col()
             .justify_between()
-            .w(px(244.0))
+            .w(px(248.0))
             .h_full()
-            .bg(rgb(BG_SIDEBAR))
+            .bg(rgb(SURFACE_SIDEBAR))
             .border_r_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(BORDER_SUBTLE))
             .child(
-                // Top Hive Header + Buckets + Quick Actions
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    // Native macOS traffic-light clearance (42px)
+                    .pt(px(42.0))
+                    .px_3()
+                    .gap_5()
+                    // Brand Lockup
                     .child(
                         div()
-                            .h(px(48.0))
-                            .px_4()
-                            .border_b_1()
-                            .border_color(rgb(BORDER))
+                            .px_2()
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child("S3-Fly Organism"),
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .w(px(24.0))
+                                            .h(px(24.0))
+                                            .rounded(px(7.0))
+                                            .bg(rgb(ACCENT_PRIMARY))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .child("S3"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .child("S3-Fly"),
+                                    ),
                             )
-                            .child(pill("GPUI", BLURPLE, TEXT_PRIMARY)),
+                            .child(soft_chip(
+                                format!("{:.1} Nines", self.status.durability.durability_nines),
+                                TINT_GREEN_BG,
+                                TINT_GREEN_BD,
+                                SEM_GREEN,
+                            )),
                     )
+                    // Workspace Navigation + Buckets
                     .child(
                         div()
                             .id("sidebar-scroll")
@@ -379,15 +509,32 @@ impl S3FlyDesktopApp {
                             .flex_col()
                             .flex_1()
                             .overflow_y_scroll()
-                            .p_3()
-                            .gap_4()
+                            .gap_5()
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap_2()
+                                    .gap_1()
                                     .child(
                                         div()
+                                            .px_3()
+                                            .pb_1()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(INK_MUTED))
+                                            .child("WORKSPACE"),
+                                    )
+                                    .child(nav_group),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .px_3()
+                                            .pb_1()
                                             .flex()
                                             .flex_row()
                                             .items_center()
@@ -395,9 +542,9 @@ impl S3FlyDesktopApp {
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(rgb(TEXT_MUTED))
-                                                    .child("S3 BUCKETS"),
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(INK_MUTED))
+                                                    .child("BUCKETS"),
                                             )
                                             .child(
                                                 div()
@@ -405,279 +552,297 @@ impl S3FlyDesktopApp {
                                                     .cursor_pointer()
                                                     .px_2()
                                                     .py(px(1.0))
-                                                    .rounded_sm()
-                                                    .bg(rgb(BG_ELEVATED))
-                                                    .hover(|s| s.bg(rgb(BLURPLE)))
+                                                    .rounded(px(5.0))
+                                                    .hover(|s| s.bg(rgb(SURFACE_RAISED)))
                                                     .text_xs()
-                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .text_color(rgb(INK_SECONDARY))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.action_create_bucket(cx);
                                                     }))
                                                     .child("+ New"),
                                             ),
                                     )
-                                    .child(bucket_list),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child("ORGANISM CONTROLS"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("sb-add-host")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(6.0))
-                                            .rounded_md()
-                                            .bg(rgb(BG_CARD))
-                                            .hover(|s| s.bg(rgb(BG_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.action_hot_add_host(cx);
-                                            }))
-                                            .child("+ Join New Host to Hive"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("sb-heal")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(6.0))
-                                            .rounded_md()
-                                            .bg(rgb(BG_CARD))
-                                            .hover(|s| s.bg(rgb(GREEN)))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.action_heal_swarm(cx);
-                                            }))
-                                            .child("Run Macrophage Self-Heal"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("sb-evolve")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(6.0))
-                                            .rounded_md()
-                                            .bg(rgb(BG_CARD))
-                                            .hover(|s| s.bg(rgb(PURPLE)))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.action_evolve_cortex(cx);
-                                            }))
-                                            .child("Evolve AI Cortex DNA"),
-                                    ),
+                                    .child(buckets_group),
                             ),
                     ),
             )
+            // Quiet Compact Node Footer
             .child(
-                // Discord-style bottom-left node identity card
                 div()
-                    .p_3()
-                    .bg(rgb(BG_CARD))
+                    .px_4()
+                    .py_3()
                     .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(GREEN)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(self.status.local_node_id.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(self.core.endpoint_url.clone()),
-                    ),
-            )
-    }
-
-    /// Bottom Live Biological Activity Feed
-    fn render_event_strip(&self) -> impl IntoElement {
-        let mut feed = div()
-            .flex()
-            .flex_col()
-            .h(px(148.0))
-            .bg(rgb(BG_CARD))
-            .border_t_1()
-            .border_color(rgb(BORDER))
-            .px_4()
-            .py_2()
-            .gap_1()
-            .child(
-                div()
+                    .border_color(rgb(BORDER_SUBTLE))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("LIVE ORGANISM TELEMETRY & SELF-REPAIR STREAM"),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_GREEN)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child(
+                                        self.core
+                                            .endpoint_url
+                                            .trim_start_matches("http://")
+                                            .to_string(),
+                                    ),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(CYAN))
-                            .child(self.banner_message.clone()),
-                    ),
-            );
-
-        let mut list = div()
-            .id("events-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .overflow_y_scroll()
-            .gap(px(3.0));
-
-        for ev in self.events.iter().take(12) {
-            let color = match ev.kind {
-                OrganismEventKind::NodeJoined | OrganismEventKind::NodeRevived => GREEN,
-                OrganismEventKind::ShardHealed | OrganismEventKind::ViralMitosis => CYAN,
-                OrganismEventKind::CortexMutation => PURPLE,
-                OrganismEventKind::CortexRollback | OrganismEventKind::NodeSuspected => AMBER,
-                OrganismEventKind::NodeDead
-                | OrganismEventKind::BitRotDetected
-                | OrganismEventKind::ByzantineQuarantine
-                | OrganismEventKind::RansomwareShield
-                | OrganismEventKind::ImmuneThrottle => RED,
-                OrganismEventKind::LifecycleReaped => TEXT_MUTED,
-            };
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .child(
-                        div()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(ev.timestamp.format("%H:%M:%S").to_string()),
-                    )
-                    .child(pill(format!("{:?}", ev.kind), color, TEXT_PRIMARY))
-                    .child(
-                        div()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child(ev.message.clone()),
-                    ),
-            );
-        }
-
-        feed = feed.child(list);
-        feed
+                    .child(neutral_chip(self.status.durability.profile.label())),
+            )
     }
-}
 
-impl Render for S3FlyDesktopApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view_title = match self.active_tab {
-            NavTab::Buckets => format!("Buckets / {}", self.selected_bucket),
-            NavTab::Hive => "Distributed Hive Organism Topology".to_string(),
-            NavTab::Cortex => "Neuro-Endocrine AI Cortex Evolution".to_string(),
-            NavTab::Immune => "Adaptive Immune System & Self-Defense".to_string(),
-            NavTab::Api => "S3 REST XML & Swarm JSON API Console".to_string(),
+    // =========================================================================
+    // Clean Single-Purpose Top Header (56px)
+    // =========================================================================
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, subtitle) = match self.active_tab {
+            NavTab::Buckets => (
+                self.selected_bucket.clone(),
+                format!(
+                    "{} objects · {}",
+                    self.objects.len(),
+                    format_bytes(self.objects.iter().map(|o| o.size).sum())
+                ),
+            ),
+            NavTab::Hive => (
+                "Swarm Colony".into(),
+                format!(
+                    "{}/{} hosts online across 5 failure domains",
+                    self.status.alive_nodes, self.status.total_nodes
+                ),
+            ),
+            NavTab::Cortex => (
+                "AI Cortex".into(),
+                format!(
+                    "Generation #{} · {:.1}% fitness",
+                    self.status.cortex.generation,
+                    self.status.cortex.current_fitness * 100.0
+                ),
+            ),
+            NavTab::Immune => (
+                "Immune Defense".into(),
+                "Byzantine quarantine · T-Cell limiter · Ransomware shield".into(),
+            ),
+            NavTab::Api => (
+                "S3 & REST API".into(),
+                format!("Compatible with AWS CLI, SDKs & curl on {}", self.core.endpoint_url),
+            ),
         };
 
-        let header = div()
-            .h(px(48.0))
-            .px_4()
+        let mut right_actions = div().flex().flex_row().items_center().gap_2();
+
+        match self.active_tab {
+            NavTab::Buckets => {
+                right_actions = right_actions
+                    .child(
+                        div()
+                            .id("hdr-settings")
+                            .cursor_pointer()
+                            .px_3()
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(if self.show_bucket_settings {
+                                SURFACE_HOVER
+                            } else {
+                                SURFACE_CARD
+                            }))
+                            .hover(|s| s.bg(rgb(SURFACE_RAISED)))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(INK_SECONDARY))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_bucket_settings = !this.show_bucket_settings;
+                                cx.notify();
+                            }))
+                            .child("Settings"),
+                    )
+                    .child(
+                        div()
+                            .id("hdr-upload-primary")
+                            .cursor_pointer()
+                            .px_4()
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(ACCENT_PRIMARY))
+                            .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_pick_and_upload_files(cx);
+                            }))
+                            .child("↑ Upload Files"),
+                    );
+            }
+            NavTab::Hive => {
+                right_actions = right_actions.child(
+                    div()
+                        .id("hdr-add-host")
+                        .cursor_pointer()
+                        .px_4()
+                        .py(px(7.0))
+                        .rounded(px(8.0))
+                        .bg(rgb(ACCENT_PRIMARY))
+                        .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_PRIMARY))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.action_hot_add_host(cx);
+                        }))
+                        .child("+ Add Host"),
+                );
+            }
+            NavTab::Cortex => {
+                right_actions = right_actions.child(
+                    div()
+                        .id("hdr-evolve")
+                        .cursor_pointer()
+                        .px_4()
+                        .py(px(7.0))
+                        .rounded(px(8.0))
+                        .bg(rgb(ACCENT_PRIMARY))
+                        .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_PRIMARY))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.action_evolve_cortex(cx);
+                        }))
+                        .child("Evolve DNA"),
+                );
+            }
+            _ => {}
+        }
+
+        div()
+            .h(px(64.0))
+            .px_6()
             .border_b_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(BG_CANVAS))
+            .border_color(rgb(BORDER_SUBTLE))
+            .bg(rgb(SURFACE_CANVAS))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .child(view_title),
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(INK_MUTED))
+                            .child(subtitle),
+                    ),
             )
+            .child(right_actions)
+    }
+
+    // =========================================================================
+    // Slim Unobtrusive Status Bar (34px)
+    // =========================================================================
+
+    fn render_status_bar(&self) -> impl IntoElement {
+        div()
+            .h(px(34.0))
+            .px_6()
+            .bg(rgb(SURFACE_SIDEBAR))
+            .border_t_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(pill(
-                        format!("DURABILITY {:.1} NINES", self.status.durability.durability_nines),
-                        if self.status.durability.meets_eleven_nines {
-                            GREEN
-                        } else {
-                            AMBER
-                        },
-                        TEXT_PRIMARY,
-                    ))
-                    .child(pill(
-                        format!("AVAIL {:.1} NINES", self.status.durability.availability_nines),
-                        CYAN,
-                        TEXT_PRIMARY,
-                    ))
-                    .child(pill(
-                        format!("{}/{} HOSTS", self.status.alive_nodes, self.status.total_nodes),
-                        BG_ELEVATED,
-                        TEXT_PRIMARY,
-                    ))
-                    .child(pill(
-                        format!("AI GEN #{}", self.status.cortex.generation),
-                        PURPLE,
-                        TEXT_PRIMARY,
+                    .child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(if self.toast_is_error {
+                                SEM_RED
+                            } else {
+                                SEM_GREEN
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(if self.toast_is_error {
+                                SEM_RED
+                            } else {
+                                INK_SECONDARY
+                            }))
+                            .child(self.toast_message.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(INK_MUTED))
+                    .child(format!(
+                        "p99 {:.2}ms  ·  {} heals  ·  GPUI Metal",
+                        self.status.latency.p99_ms, self.status.total_heals
                     )),
-            );
+            )
+    }
+}
 
-        let body_scroll = div()
-            .id("main-canvas-scroll")
+impl Render for S3FlyDesktopApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut stage = div()
+            .id("main-stage-scroll")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_5();
+            .px_6()
+            .py_5();
 
-        let body_scroll = match self.active_tab {
-            NavTab::Buckets => body_scroll.child(self.render_buckets_view(cx)),
-            NavTab::Hive => body_scroll.child(self.render_hive_view(cx)),
-            NavTab::Cortex => body_scroll.child(self.render_cortex_view(cx)),
-            NavTab::Immune => body_scroll.child(self.render_immune_view(cx)),
-            NavTab::Api => body_scroll.child(self.render_api_view()),
+        stage = match self.active_tab {
+            NavTab::Buckets => stage.child(self.render_buckets_view(cx)),
+            NavTab::Hive => stage.child(self.render_hive_view(cx)),
+            NavTab::Cortex => stage.child(self.render_cortex_view(cx)),
+            NavTab::Immune => stage.child(self.render_immune_view(cx)),
+            NavTab::Api => stage.child(self.render_api_view(cx)),
         };
 
         div()
             .flex()
             .flex_row()
             .size_full()
-            .bg(rgb(BG_CANVAS))
-            .text_color(rgb(TEXT_PRIMARY))
-            .child(self.render_rail(cx))
+            .bg(rgb(SURFACE_CANVAS))
+            .text_color(rgb(INK_PRIMARY))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.action_upload_paths(paths.paths().to_vec(), cx);
+            }))
             .child(self.render_sidebar(cx))
             .child(
                 div()
@@ -686,9 +851,9 @@ impl Render for S3FlyDesktopApp {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(header)
-                    .child(body_scroll)
-                    .child(self.render_event_strip()),
+                    .child(self.render_header(cx))
+                    .child(stage)
+                    .child(self.render_status_bar()),
             )
     }
 }
@@ -703,10 +868,15 @@ fn main() {
 
     Application::new().run(|cx: &mut App| {
         cx.activate(true);
-        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1240.0), px(800.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(SharedString::from("S3-Fly")),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(16.0), px(16.0))),
+                }),
                 ..Default::default()
             },
             |_, cx| cx.new(S3FlyDesktopApp::new),
