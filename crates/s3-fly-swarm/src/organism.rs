@@ -1,3 +1,4 @@
+use crate::folder_sync::FolderSyncManager;
 use crate::groups::{
     GroupOverview, GroupRegistry, GroupTorrentInspection, TorrentHandshakeReq,
     TorrentHandshakeResp, TorrentSyncMsg,
@@ -5,7 +6,7 @@ use crate::groups::{
 use crate::latency::{LatencyStats, LatencyTracker};
 use crate::lpd::{self, LpdBeacon};
 use crate::p2p::{detect_lan_ip, IrohP2pNode, P2pRequest, P2pResponse};
-use crate::peer::{PeerBackend, PeerHandle, PEER_AUTH_HEADER};
+use crate::peer::{PeerBackend, PeerHandle, S3WitnessConfig, S3WitnessView, PEER_AUTH_HEADER};
 use bytes::Bytes;
 use chrono::Utc;
 use dashmap::DashMap;
@@ -152,6 +153,7 @@ pub struct HiveOrganism {
     pub data_dir: PathBuf,
     pub metadata: Arc<MetadataStore>,
     pub groups: Arc<GroupRegistry>,
+    pub folder_sync: Arc<FolderSyncManager>,
     pub cache: Arc<HotCache>,
     pub immune: Arc<ImmuneSystem>,
     pub cortex: Arc<AiCortex>,
@@ -163,6 +165,7 @@ pub struct HiveOrganism {
     personal_vault: RwLock<PersonalVaultKey>,
     bee_display_name: RwLock<String>,
     pollinator_passes: RwLock<BTreeMap<String, PollinatorPass>>,
+    s3_witnesses: RwLock<BTreeMap<String, S3WitnessConfig>>,
     iroh_p2p: RwLock<Option<Arc<IrohP2pNode>>>,
     lan_endpoint: RwLock<String>,
     peers: DashMap<NodeId, PeerHandle>,
@@ -197,11 +200,13 @@ impl HiveOrganism {
         std::fs::create_dir_all(&data_dir)?;
         let metadata = Arc::new(MetadataStore::open(data_dir.join("catalog"))?);
         let groups = Arc::new(GroupRegistry::open(data_dir.join("groups"))?);
+        let folder_sync = Arc::new(FolderSyncManager::open(data_dir.join("sync"))?);
         let local_store = DiskShardStore::open(data_dir.join("nodes").join(&node_id))?;
         let personal_vault =
             load_or_create_personal_vault(&data_dir, &data_dir.join("vault.phrase"));
         let bee_display_name = load_or_create_bee_name(&data_dir.join("bee_identity.txt"));
         let pollinator_passes = load_pollinator_passes(&data_dir.join("pollinators.json"));
+        let saved_witnesses = load_s3_witnesses(&data_dir, &data_dir.join("witnesses.json"));
 
         let lan_endpoint = compute_lan_endpoint(&bind_addr);
 
@@ -220,6 +225,7 @@ impl HiveOrganism {
         let peers = DashMap::new();
         let mut local_info = NodeInfo::new(node_id.clone(), bind_addr.clone(), zone);
         local_info.device_profile = DeviceProfile::detect_local();
+        local_info.device_profile.refresh_live_telemetry(&data_dir);
         if local_info.device_profile.disk_total_bytes > 0 {
             local_info.capacity_bytes = local_info.device_profile.disk_total_bytes;
         }
@@ -241,6 +247,7 @@ impl HiveOrganism {
             data_dir: data_dir.clone(),
             metadata,
             groups,
+            folder_sync,
             cache,
             immune,
             cortex,
@@ -251,6 +258,7 @@ impl HiveOrganism {
             personal_vault: RwLock::new(personal_vault),
             bee_display_name: RwLock::new(bee_display_name),
             pollinator_passes: RwLock::new(pollinator_passes),
+            s3_witnesses: RwLock::new(BTreeMap::new()),
             iroh_p2p: RwLock::new(None),
             lan_endpoint: RwLock::new(lan_endpoint),
             peers,
@@ -292,6 +300,11 @@ impl HiveOrganism {
             let (cls, model, age) = fleet_profiles[(i - 1) % fleet_profiles.len()];
             let profile = DeviceProfile::preset(cls, model, age);
             org.add_typed_host(&vid, vzone, profile)?;
+        }
+
+        // Re-attach any persisted S3 Cloud Witness buckets automatically on boot!
+        for (_, wcfg) in saved_witnesses {
+            let _ = org.register_s3_witness_in_memory(wcfg);
         }
 
         Ok(org)
@@ -730,6 +743,99 @@ impl HiveOrganism {
             ),
         );
         Ok(info)
+    }
+
+    fn register_s3_witness_in_memory(&self, cfg: S3WitnessConfig) -> Result<NodeInfo> {
+        let node_id = cfg.node_id.trim().to_string();
+        if node_id.is_empty() || cfg.endpoint.trim().is_empty() || cfg.bucket.trim().is_empty() {
+            return Err(S3FlyError::InvalidArgument(
+                "witness requires non-empty node_id, endpoint, and bucket".into(),
+            ));
+        }
+        let mut info = NodeInfo::new(
+            &node_id,
+            format!("s3://{}/{}", cfg.host_header(), cfg.bucket),
+            &cfg.zone,
+        );
+        info.device_profile = DeviceProfile::preset(
+            DeviceClass::CloudWitness,
+            format!("S3 Witness ({})", cfg.bucket),
+            0.2,
+        );
+        self.peers.insert(
+            node_id.clone(),
+            PeerHandle {
+                info: info.clone(),
+                backend: PeerBackend::S3Witness {
+                    config: cfg.clone(),
+                    client: self.http_client.clone(),
+                },
+            },
+        );
+        self.s3_witnesses.write().insert(node_id, cfg);
+        Ok(info)
+    }
+
+    /// Attach a "Dumb Encrypted Cloud Witness" (any S3-compatible bucket: AWS S3, Backblaze B2,
+    /// Cloudflare R2, Hetzner, MinIO, or another S3-Hive node) that stores ONLY opaque encrypted
+    /// Reed-Solomon shards via AWS SigV4 — providing 24/7 read quorum & offsite disaster recovery.
+    pub fn attach_s3_witness(&self, cfg: S3WitnessConfig) -> Result<NodeInfo> {
+        let node_id = cfg.node_id.clone();
+        let bucket = cfg.bucket.clone();
+        let zone = cfg.zone.clone();
+        let info = self.register_s3_witness_in_memory(cfg)?;
+        {
+            let guard = self.s3_witnesses.read();
+            let _ = save_s3_witnesses(&self.data_dir, &self.data_dir.join("witnesses.json"), &guard);
+        }
+        self.emit_event(
+            OrganismEventKind::NodeJoined,
+            &node_id,
+            format!("Encrypted S3 Cloud Witness '{node_id}' (bucket '{bucket}', zone {zone}) attached"),
+        );
+        Ok(info)
+    }
+
+    pub fn list_s3_witnesses(&self) -> Vec<S3WitnessView> {
+        self.s3_witnesses
+            .read()
+            .values()
+            .map(S3WitnessView::from)
+            .collect()
+    }
+
+    pub fn remove_s3_witness(&self, node_id: &str) -> Result<()> {
+        let mut guard = self.s3_witnesses.write();
+        guard
+            .remove(node_id)
+            .ok_or_else(|| S3FlyError::NoSuchKey(format!("S3 witness '{node_id}' not found")))?;
+        self.peers.remove(node_id);
+        let _ = save_s3_witnesses(&self.data_dir, &self.data_dir.join("witnesses.json"), &guard);
+        Ok(())
+    }
+
+    /// Refresh live OS hardware telemetry (disk capacity/free %, AC power/battery, OS uptime)
+    /// onto this node's `DeviceProfile` so placement & Youth Migration react to real hardware health!
+    pub fn refresh_local_telemetry(&self) -> Option<NodeInfo> {
+        if let Some(mut entry) = self.peers.get_mut(&self.local_node_id) {
+            entry.info.device_profile.refresh_live_telemetry(&self.data_dir);
+            if entry.info.device_profile.disk_total_bytes > 0 {
+                entry.info.capacity_bytes = entry.info.device_profile.disk_total_bytes;
+            }
+            return Some(entry.info.clone());
+        }
+        None
+    }
+
+    /// Report live NVMe/SMART SSD wear percentage (`0..=100`) on a node (e.g. from OS SMART monitor);
+    /// wear >= 75% automatically marks the drive for proactive Youth Migration before failure!
+    pub fn report_node_smart_wear(&self, node_id: &str, wear_percent: u8) -> Result<NodeInfo> {
+        let mut entry = self
+            .peers
+            .get_mut(node_id)
+            .ok_or_else(|| S3FlyError::InvalidArgument(format!("unknown host '{node_id}'")))?;
+        entry.info.device_profile.smart_wear_percent = Some(wear_percent.min(100));
+        Ok(entry.info.clone())
     }
 
     pub fn local_shard_store(&self) -> Option<DiskShardStore> {
@@ -2483,16 +2589,19 @@ impl HiveOrganism {
             match peer.ping_rtt_ms().await {
                 Ok(rtt) => {
                     self.update_peer_rtt(&nid, rtt, true);
-                    let known_digests = self.peer_digests.get(&nid).map(|d| d.value().clone());
-                    let msg = self.build_gossip_message_for_digests(known_digests.as_ref());
-                    if let Ok(reply) = peer.gossip_exchange(&msg).await {
-                        self.peer_digests
-                            .insert(nid.clone(), reply.catalog_digest.bucket_digests.clone());
-                        let _ = self.merge_gossip(reply);
+                    if peer.is_gossip_peer() {
+                        let known_digests = self.peer_digests.get(&nid).map(|d| d.value().clone());
+                        let msg = self.build_gossip_message_for_digests(known_digests.as_ref());
+                        if let Ok(reply) = peer.gossip_exchange(&msg).await {
+                            self.peer_digests
+                                .insert(nid.clone(), reply.catalog_digest.bucket_digests.clone());
+                            let _ = self.merge_gossip(reply);
+                        }
                     }
                 }
                 Err(_) => {
                     if let Some(mut entry) = self.peers.get_mut(&nid) {
+                        entry.info.device_profile.record_heartbeat(false);
                         match entry.info.state {
                             NodeState::Alive => {
                                 entry.info.state = NodeState::Suspect;
@@ -2854,6 +2963,21 @@ impl HiveOrganism {
             }
         }));
 
+        // 7. Bidirectional Local OS Folder Sync + Live Hardware Telemetry Refresh loop
+        let org7 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            let mut tick = 0u64;
+            loop {
+                interval.tick().await;
+                let _ = org7.folder_sync.sync_all_enabled(&org7).await;
+                tick += 1;
+                if tick % 6 == 0 {
+                    org7.refresh_local_telemetry();
+                }
+            }
+        }));
+
         handles
     }
 
@@ -2948,6 +3072,7 @@ impl HiveOrganism {
         if let Some(mut entry) = self.peers.get_mut(node_id) {
             entry.info.ewma_rtt_ms = entry.info.ewma_rtt_ms * 0.7 + rtt_ms * 0.3;
             entry.info.last_heartbeat = Utc::now();
+            entry.info.device_profile.record_heartbeat(success);
             if success {
                 entry.info.pheromone_score = (entry.info.pheromone_score * 0.85 + 0.15).min(1.0);
                 if matches!(entry.info.state, NodeState::Suspect | NodeState::Dead) {
@@ -4125,6 +4250,24 @@ fn save_pollinator_passes(path: &Path, map: &BTreeMap<String, PollinatorPass>) -
     Ok(())
 }
 
+fn load_s3_witnesses(data_dir: &Path, path: &Path) -> BTreeMap<String, S3WitnessConfig> {
+    if let Ok(Some(raw)) = unseal_secret_file(data_dir, path, "s3-witnesses") {
+        if let Ok(parsed) = serde_json::from_str(&raw) {
+            return parsed;
+        }
+    }
+    BTreeMap::new()
+}
+
+fn save_s3_witnesses(
+    data_dir: &Path,
+    path: &Path,
+    map: &BTreeMap<String, S3WitnessConfig>,
+) -> Result<()> {
+    let json = serde_json::to_string(map).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+    seal_secret_file(data_dir, path, "s3-witnesses", &json)
+}
+
 fn load_or_create_personal_vault(data_dir: &Path, path: &Path) -> PersonalVaultKey {
     if let Ok(Some(phrase)) = unseal_secret_file(data_dir, path, "personal-vault") {
         let trimmed = phrase.trim();
@@ -4629,6 +4772,108 @@ mod tests {
             hive.get_object("crew-shared", "epoch2.txt", None).await.unwrap().1,
             Bytes::from("post-revocation secret")
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bidirectional_folder_sync_conflict_preservation_and_smart_wear_youth_migration() {
+        let dir = std::env::temp_dir().join(format!("s3-hive-part2-{}", Uuid::new_v4()));
+        let sync_dir = dir.join("FamilyFinder");
+        let hive = HiveOrganism::boot(
+            &dir,
+            "mac-studio",
+            "127.0.0.1:9144",
+            "az-alpha",
+            9,
+            "part2-sync-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+
+        hive.create_bucket("family-drive").unwrap();
+
+        // 1. Seed a remote file in Hive BEFORE attaching local folder
+        hive.put_object(
+            "family-drive",
+            "docs/welcome.txt",
+            Bytes::from("Hello from remote Hive!"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Seed a local file + an ignored .DS_Store inside the local folder
+        std::fs::create_dir_all(sync_dir.join("photos")).unwrap();
+        std::fs::write(sync_dir.join("photos/beach.txt"), b"Local beach photo notes").unwrap();
+        std::fs::write(sync_dir.join(".DS_Store"), b"mac-junk").unwrap();
+
+        let rule = hive
+            .folder_sync
+            .add_rule(
+                sync_dir.clone(),
+                "family-drive".into(),
+                String::new(),
+                StorageVisibility::Common,
+            )
+            .unwrap();
+
+        // First bidirectional pass: uploads beach.txt, downloads docs/welcome.txt, ignores .DS_Store!
+        let r1 = hive.folder_sync.sync_rule_once(&hive, &rule.id).await.unwrap();
+        assert_eq!(r1.uploaded, 1);
+        assert_eq!(r1.downloaded, 1);
+        assert_eq!(r1.conflicts_preserved, 0);
+        assert_eq!(
+            std::fs::read(sync_dir.join("docs/welcome.txt")).unwrap(),
+            b"Hello from remote Hive!"
+        );
+        assert_eq!(
+            hive.get_object("family-drive", "photos/beach.txt", None)
+                .await
+                .unwrap()
+                .1,
+            Bytes::from("Local beach photo notes")
+        );
+        assert!(hive.get_object("family-drive", ".DS_Store", None).await.is_err());
+
+        // 2. Simulate true offline conflict: BOTH local disk AND remote Hive modify docs/welcome.txt!
+        std::fs::write(sync_dir.join("docs/welcome.txt"), b"Offline local edit on Mac").unwrap();
+        hive.put_object(
+            "family-drive",
+            "docs/welcome.txt",
+            Bytes::from("Remote edit from friend"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let r2 = hive.folder_sync.sync_rule_once(&hive, &rule.id).await.unwrap();
+        assert_eq!(r2.conflicts_preserved, 1);
+        assert_eq!(
+            std::fs::read(sync_dir.join("docs/welcome.txt")).unwrap(),
+            b"Remote edit from friend"
+        );
+        let conflict_file = sync_dir.join("docs/welcome.sync-conflict-mac-studio.txt");
+        assert!(conflict_file.exists(), "conflict copy must be preserved with zero data loss!");
+        assert_eq!(
+            std::fs::read(&conflict_file).unwrap(),
+            b"Offline local edit on Mac"
+        );
+
+        // 3. Clean local delete propagates to Hive
+        std::fs::remove_file(sync_dir.join("photos/beach.txt")).unwrap();
+        let r3 = hive.folder_sync.sync_rule_once(&hive, &rule.id).await.unwrap();
+        assert_eq!(r3.deleted_remote, 1);
+        assert!(hive.get_object("family-drive", "photos/beach.txt", None).await.is_err());
+
+        // 4. Hardware SMART wear (>=75%) on a young host triggers proactive Youth Migration!
+        hive.report_node_smart_wear("bee-host-01", 86).unwrap();
+        let mig = hive.migrate_from_aging_devices().await.unwrap();
+        assert!(mig.aging_nodes_scanned >= 3); // 2 old + 1 SMART-worn NVMe!
 
         let _ = std::fs::remove_dir_all(&dir);
     }

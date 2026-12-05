@@ -704,6 +704,54 @@ pub fn verify_presigned_query(
     Ok(())
 }
 
+/// Signed AWS SigV4 HTTP request headers (`Authorization`, `x-amz-date`, `x-amz-content-sha256`)
+/// for talking to any S3-compatible Cloud Witness bucket (AWS S3, Backblaze B2, Cloudflare R2, MinIO, S3-Hive).
+pub fn sign_sigv4_headers(
+    method: &str,
+    canonical_uri: &str,
+    canonical_query: &str,
+    host: &str,
+    payload: &[u8],
+    creds: &SigV4Credentials,
+    now: DateTime<Utc>,
+) -> BTreeMap<String, String> {
+    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let date_stamp = now.format("%Y%m%d").to_string();
+    let payload_hash = sha256_hex(payload);
+
+    let normalized_uri = {
+        let decoded = percent_encoding::percent_decode_str(canonical_uri).decode_utf8_lossy();
+        utf8_percent_encode(&decoded, AWS_PATH_ENCODE_SET).to_string()
+    };
+
+    let signed_headers = "host;x-amz-content-sha256;x-amz-date";
+    let canonical_headers = format!(
+        "host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    );
+    let canonical_request = format!(
+        "{method}\n{normalized_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    );
+    let scope = format!("{date_stamp}/{}/s3/aws4_request", creds.region);
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+        sha256_hex(canonical_request.as_bytes())
+    );
+    let signing_key = derive_sigv4_signing_key(&creds.secret_key, &date_stamp, &creds.region);
+    let signature = hex::encode(hmac_sha256(&signing_key, string_to_sign.as_bytes()));
+
+    let authorization = format!(
+        "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
+        creds.access_key
+    );
+
+    let mut out = BTreeMap::new();
+    out.insert("host".to_string(), host.to_string());
+    out.insert("x-amz-date".to_string(), amz_date);
+    out.insert("x-amz-content-sha256".to_string(), payload_hash);
+    out.insert("authorization".to_string(), authorization);
+    out
+}
+
 /// Verify an `Authorization: AWS4-HMAC-SHA256 Credential=..., SignedHeaders=..., Signature=...` header.
 pub fn verify_sigv4_header(
     method: &str,
@@ -915,5 +963,39 @@ mod tests {
             .unwrap()
             .starts_with(SEALED_PREFIX));
         let _ = std::fs::remove_dir_all(&dir);
+
+        // 5. AWS SigV4 Client Sign <-> Server Verify Roundtrip (used by S3 Cloud Witness & aws/rclone/restic)
+        let creds = SigV4Credentials::default();
+        let body = b"opaque-erasure-coded-parity-shard";
+        let hdrs = sign_sigv4_headers(
+            "PUT",
+            "/witness-bucket/shards/ab/abcdef.shard",
+            "",
+            "s3.us-east-1.example.com:9000",
+            body,
+            &creds,
+            Utc::now(),
+        );
+        verify_sigv4_header(
+            "PUT",
+            "/witness-bucket/shards/ab/abcdef.shard",
+            "",
+            &hdrs,
+            hdrs.get("x-amz-content-sha256").unwrap(),
+            hdrs.get("authorization").unwrap(),
+            &creds,
+        )
+        .unwrap();
+        // Tampering payload fails SigV4 check!
+        assert!(verify_sigv4_header(
+            "PUT",
+            "/witness-bucket/shards/ab/abcdef.shard",
+            "",
+            &hdrs,
+            &sha256_hex(b"tampered"),
+            hdrs.get("authorization").unwrap(),
+            &creds,
+        )
+        .is_err());
     }
 }

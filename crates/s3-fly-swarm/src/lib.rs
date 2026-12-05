@@ -1,4 +1,5 @@
 pub mod browser;
+pub mod folder_sync;
 pub mod groups;
 pub mod latency;
 pub mod lpd;
@@ -10,6 +11,7 @@ pub use browser::{
     Breadcrumb, BrowseFileEntry, BrowseResponse, FolderEntry, ObjectPreview, SearchBucketHit,
     SearchFileHit, SearchFolderHit, SearchGroupHit, SearchResponse,
 };
+pub use folder_sync::{FolderSyncManager, FolderSyncReport, FolderSyncRule};
 pub use groups::{
     DeviceBitfieldView, GroupOverview, GroupRegistry, GroupTorrentInspection, TorrentHandshakeReq,
     TorrentHandshakeResp, TorrentSyncMsg,
@@ -20,4 +22,4 @@ pub use organism::{
     P2pStatus, VaultInfo, YouthMigrationReport,
 };
 pub use p2p::{detect_lan_ip, IrohP2pNode, P2pRequest, P2pResponse, S3_FLY_P2P_ALPN};
-pub use peer::{PeerBackend, PeerHandle, PEER_AUTH_HEADER};
+pub use peer::{PeerBackend, PeerHandle, S3WitnessConfig, S3WitnessView, PEER_AUTH_HEADER};

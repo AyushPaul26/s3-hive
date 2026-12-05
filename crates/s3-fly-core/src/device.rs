@@ -126,6 +126,24 @@ pub struct DeviceProfile {
     /// Detected available physical disk bytes (0 if unknown / virtual).
     #[serde(default)]
     pub disk_free_bytes: u64,
+    /// Live AC power state (`true` when plugged in / desktop / server).
+    #[serde(default = "default_true")]
+    pub on_ac_power: bool,
+    /// Live battery percentage [0..=100] when battery-powered (`None` on desktops/servers).
+    #[serde(default)]
+    pub battery_percent: Option<u8>,
+    /// Live OS continuous uptime in hours (`/proc/uptime` on Linux, `kern.boottime` on macOS).
+    #[serde(default)]
+    pub os_uptime_hours: f64,
+    /// Optional NVMe / SMART SSD wear percentage [0..=100] (`>= 75%` triggers Youth Migration!).
+    #[serde(default)]
+    pub smart_wear_percent: Option<u8>,
+    /// Rolling observed successful heartbeats (drives real availability tracking).
+    #[serde(default)]
+    pub heartbeat_ok: u64,
+    /// Rolling total heartbeat probes observed.
+    #[serde(default)]
+    pub heartbeat_total: u64,
 }
 
 impl Default for DeviceProfile {
@@ -141,6 +159,12 @@ impl Default for DeviceProfile {
             storage_eligible: true,
             disk_total_bytes: 0,
             disk_free_bytes: 0,
+            on_ac_power: true,
+            battery_percent: None,
+            os_uptime_hours: 0.0,
+            smart_wear_percent: None,
+            heartbeat_ok: 0,
+            heartbeat_total: 0,
         }
     }
 }
@@ -173,6 +197,12 @@ impl DeviceProfile {
             storage_eligible: device_class.default_storage_eligible(),
             disk_total_bytes: 0,
             disk_free_bytes: 0,
+            on_ac_power: !matches!(device_class, DeviceClass::Phone),
+            battery_percent: None,
+            os_uptime_hours: 0.0,
+            smart_wear_percent: None,
+            heartbeat_ok: 0,
+            heartbeat_total: 0,
         }
     }
 
@@ -204,9 +234,139 @@ impl DeviceProfile {
         (0, 0)
     }
 
-    /// Auto-detect local hardware class, model name, and live disk telemetry.
+    /// Probe live AC power & battery percentage (`pmset -g batt` on macOS, `/sys/class/power_supply` on Linux).
+    pub fn probe_power_state() -> (bool, Option<u8>) {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = std::process::Command::new("pmset")
+                .args(["-g", "batt"])
+                .output()
+            {
+                if out.status.success() {
+                    let txt = String::from_utf8_lossy(&out.stdout);
+                    let on_ac = txt.contains("AC Power") || !txt.contains("Battery Power");
+                    let pct = txt
+                        .split(|c: char| !c.is_ascii_digit() && c != '%')
+                        .find_map(|tok| tok.strip_suffix('%').and_then(|n| n.parse::<u8>().ok()))
+                        .map(|p| p.min(100));
+                    return (on_ac, pct);
+                }
+            }
+            (true, None)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut on_ac = true;
+            let mut pct = None;
+            if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if let Ok(online) = std::fs::read_to_string(p.join("online")) {
+                        if online.trim() == "0" {
+                            on_ac = false;
+                        } else if online.trim() == "1" {
+                            on_ac = true;
+                        }
+                    }
+                    if let Ok(cap) = std::fs::read_to_string(p.join("capacity")) {
+                        if let Ok(v) = cap.trim().parse::<u8>() {
+                            pct = Some(v.min(100));
+                        }
+                    }
+                }
+            }
+            (on_ac, pct)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            (true, None)
+        }
+    }
+
+    /// Probe live continuous OS uptime in hours.
+    pub fn probe_os_uptime_hours() -> f64 {
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(raw) = std::fs::read_to_string("/proc/uptime") {
+                if let Some(first) = raw.split_whitespace().next() {
+                    if let Ok(secs) = first.parse::<f64>() {
+                        return (secs / 3600.0).max(0.0);
+                    }
+                }
+            }
+            0.0
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = std::process::Command::new("sysctl")
+                .args(["-n", "kern.boottime"])
+                .output()
+            {
+                if out.status.success() {
+                    let txt = String::from_utf8_lossy(&out.stdout);
+                    // format: `{ sec = 1765000000, usec = 123456 } ...`
+                    if let Some(after) = txt.split("sec =").nth(1) {
+                        let digits: String = after
+                            .trim()
+                            .chars()
+                            .take_while(|c| c.is_ascii_digit())
+                            .collect();
+                        if let Ok(boot_sec) = digits.parse::<i64>() {
+                            let now_sec = Utc::now().timestamp();
+                            return ((now_sec - boot_sec).max(0) as f64) / 3600.0;
+                        }
+                    }
+                }
+            }
+            0.0
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            0.0
+        }
+    }
+
+    /// Refresh live disk capacity, power/battery state, and OS uptime onto this profile.
+    pub fn refresh_live_telemetry(&mut self, data_dir: &std::path::Path) {
+        let (tot, free) = Self::probe_disk_telemetry(data_dir);
+        if tot > 0 {
+            self.disk_total_bytes = tot;
+            self.disk_free_bytes = free;
+        }
+        let (ac, pct) = Self::probe_power_state();
+        self.on_ac_power = ac;
+        if pct.is_some() {
+            self.battery_percent = pct;
+        }
+        let up_h = Self::probe_os_uptime_hours();
+        if up_h > 0.0 {
+            self.os_uptime_hours = (up_h * 100.0).round() / 100.0;
+        }
+    }
+
+    /// Record a live SWIM heartbeat probe outcome to update rolling observed uptime organically.
+    pub fn record_heartbeat(&mut self, ok: bool) {
+        self.heartbeat_total = self.heartbeat_total.saturating_add(1);
+        if ok {
+            self.heartbeat_ok = self.heartbeat_ok.saturating_add(1);
+        }
+        if self.heartbeat_total >= 10 {
+            let observed = (self.heartbeat_ok as f64 / self.heartbeat_total as f64).clamp(0.25, 0.999);
+            self.uptime_score = (self.uptime_score * 0.8 + observed * 0.2).clamp(0.25, 0.999);
+        }
+    }
+
+    /// Disk utilization percentage [0.0..=100.0] based on real OS filesystem telemetry.
+    pub fn disk_used_percent(&self) -> f64 {
+        if self.disk_total_bytes == 0 {
+            return 0.0;
+        }
+        let used = self.disk_total_bytes.saturating_sub(self.disk_free_bytes);
+        ((used as f64 / self.disk_total_bytes as f64) * 100.0).clamp(0.0, 100.0)
+    }
+
+    /// Auto-detect local hardware class, model name, and live OS hardware telemetry.
     pub fn detect_local() -> Self {
-        let (disk_total_bytes, disk_free_bytes) = Self::probe_disk_telemetry(std::path::Path::new("."));
         let mut prof = {
             #[cfg(target_os = "macos")]
             {
@@ -250,17 +410,16 @@ impl DeviceProfile {
                 Self::preset(DeviceClass::EdgeVirtual, "Hive Node", 1.0)
             }
         };
-        prof.disk_total_bytes = disk_total_bytes;
-        prof.disk_free_bytes = disk_free_bytes;
+        prof.refresh_live_telemetry(std::path::Path::new("."));
         prof
     }
 
-    /// Hardware wear-out factor modeled after the reliability bathtub curve:
-    /// newer devices (<= 1.5 yr) carry full weight; aging hardware (>= 4 yr) decays steeply
+    /// Hardware wear-out factor modeled after the reliability bathtub curve PLUS live NVMe SMART wear:
+    /// newer devices (<= 1.5 yr) carry full weight; aging hardware (>= 4 yr) or high SSD wear decays steeply
     /// so S3-Hive shifts shards toward fresher hardware before drives wear out.
     pub fn age_factor(&self) -> f64 {
         let age = self.age_years.max(0.0);
-        if age <= 1.5 {
+        let base = if age <= 1.5 {
             1.00
         } else if age <= 3.0 {
             1.00 - (age - 1.5) * 0.06 // 1.00 -> 0.91
@@ -270,12 +429,37 @@ impl DeviceProfile {
             0.57 - (age - 5.0) * 0.14 // 0.57 -> 0.29
         } else {
             0.22
-        }
+        };
+        // Factor in real NVMe SMART wear percentage when reported!
+        let wear_mult = match self.smart_wear_percent {
+            Some(w) if w >= 90 => 0.25,
+            Some(w) if w >= 75 => 0.45,
+            Some(w) if w >= 50 => 0.78,
+            _ => 1.0,
+        };
+        (base * wear_mult).clamp(0.15, 1.0)
     }
 
     /// Composite device reliability weightage [0.05, 1.0] used directly in HRW shard placement.
+    /// Reflects hardware class, age/SMART wear, observed uptime, AC power state, and free disk headroom.
     pub fn health_weight(&self) -> f64 {
-        (self.device_class.base_weight() * self.age_factor() * self.uptime_score.clamp(0.3, 1.0))
+        let power_mult = if self.battery_powered && !self.on_ac_power {
+            0.85
+        } else {
+            1.0
+        };
+        let disk_mult = if self.disk_used_percent() >= 92.0 {
+            0.35
+        } else if self.disk_used_percent() >= 85.0 {
+            0.70
+        } else {
+            1.0
+        };
+        (self.device_class.base_weight()
+            * self.age_factor()
+            * self.uptime_score.clamp(0.3, 1.0)
+            * power_mult
+            * disk_mult)
             .clamp(0.05, 1.0)
     }
 
@@ -284,15 +468,22 @@ impl DeviceProfile {
         (self.device_class.base_afr() / self.age_factor().max(0.22)).clamp(0.004, 0.35)
     }
 
-    /// True when this device is aging and S3-Hive should proactively migrate shards
-    /// onto newer, higher-weight devices ("Youth Migration").
+    /// True when this device is aging, showing high NVMe SMART wear (>=75%), or critically full (>=90%)
+    /// and S3-Hive should proactively migrate shards onto newer, higher-weight devices ("Youth Migration").
     pub fn is_aging(&self) -> bool {
-        self.age_years >= 4.0 || self.health_weight() < 0.60
+        self.age_years >= 4.0
+            || self.smart_wear_percent.map(|w| w >= 75).unwrap_or(false)
+            || self.disk_used_percent() >= 90.0
+            || self.health_weight() < 0.60
     }
 
-    /// True when this device is fresh & reliable enough to receive migrated shards from aging peers.
+    /// True when this device is fresh, healthy, and has disk headroom to receive migrated shards.
     pub fn is_youth_target(&self) -> bool {
-        self.storage_eligible && self.age_years <= 2.5 && self.health_weight() >= 0.65
+        self.storage_eligible
+            && !self.is_aging()
+            && self.age_years <= 2.5
+            && self.health_weight() >= 0.65
+            && self.disk_used_percent() < 85.0
     }
 
     /// Human-readable tier badge for UI display.
@@ -330,5 +521,12 @@ mod tests {
         assert!(!new_mac.is_aging());
         assert!(old_laptop.is_aging());
         assert!(old_laptop.effective_afr() > new_mac.effective_afr() * 4.0);
+
+        // High NVMe SMART wear (>=75%) triggers proactive Youth Migration even on a young machine!
+        let mut worn_ssd = DeviceProfile::preset(DeviceClass::MacDesktop, "Worn NVMe Mac", 1.2);
+        assert!(!worn_ssd.is_aging());
+        worn_ssd.smart_wear_percent = Some(82);
+        assert!(worn_ssd.is_aging());
+        assert!(!worn_ssd.is_youth_target());
     }
 }

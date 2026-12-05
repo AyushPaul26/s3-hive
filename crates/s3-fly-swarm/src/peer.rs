@@ -2,19 +2,115 @@ use crate::organism::GossipMessage;
 use crate::p2p::{IrohP2pNode, P2pRequest, P2pResponse};
 use chrono::Utc;
 use reqwest::Client;
-use s3_fly_core::crypto::blake3_hex;
+use s3_fly_core::crypto::{blake3_hex, sign_sigv4_headers, SigV4Credentials};
 use s3_fly_core::{NodeInfo, PeerAuthKey, Result, S3FlyError};
 use s3_fly_storage::DiskShardStore;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Header name carrying timestamped BLAKE3 keyed-MAC mutual peer authentication.
 pub const PEER_AUTH_HEADER: &str = "x-hive-auth";
 
+fn default_witness_region() -> String {
+    "us-east-1".to_string()
+}
+
+fn default_witness_zone() -> String {
+    "cloud-witness".to_string()
+}
+
+/// Configuration for a "Dumb Encrypted Cloud Witness" — any standard S3-compatible bucket
+/// (AWS S3, Backblaze B2, Cloudflare R2, Hetzner Object Storage, MinIO, or another S3-Hive node)
+/// that holds opaque encrypted Reed-Solomon parity shards for 24/7 quorum & offsite disaster recovery
+/// while never seeing full files, filenames, or encryption keys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct S3WitnessConfig {
+    pub node_id: String,
+    pub endpoint: String,
+    pub bucket: String,
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default = "default_witness_region")]
+    pub region: String,
+    pub access_key: String,
+    pub secret_key: String,
+    #[serde(default = "default_witness_zone")]
+    pub zone: String,
+}
+
+impl S3WitnessConfig {
+    pub fn host_header(&self) -> String {
+        self.endpoint
+            .trim()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .split('/')
+            .next()
+            .unwrap_or("localhost")
+            .to_string()
+    }
+
+    pub fn shard_uri(&self, hash: &str) -> String {
+        let pfx = self.prefix.trim().trim_matches('/');
+        let sub = &hash[..2.min(hash.len())];
+        if pfx.is_empty() {
+            format!("/{}/shards/{sub}/{hash}.shard", self.bucket.trim())
+        } else {
+            format!("/{}/{pfx}/shards/{sub}/{hash}.shard", self.bucket.trim())
+        }
+    }
+
+    pub fn bucket_uri(&self) -> String {
+        format!("/{}", self.bucket.trim())
+    }
+
+    pub fn creds(&self) -> SigV4Credentials {
+        SigV4Credentials {
+            access_key: self.access_key.clone(),
+            secret_key: self.secret_key.clone(),
+            region: self.region.clone(),
+        }
+    }
+}
+
+/// Redacted view of an attached S3 Cloud Witness safe to return over `/_fly/witnesses`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct S3WitnessView {
+    pub node_id: String,
+    pub endpoint: String,
+    pub bucket: String,
+    pub prefix: String,
+    pub region: String,
+    pub zone: String,
+    pub access_key_preview: String,
+}
+
+impl From<&S3WitnessConfig> for S3WitnessView {
+    fn from(c: &S3WitnessConfig) -> Self {
+        let preview = if c.access_key.len() > 6 {
+            format!("{}…", &c.access_key[..6])
+        } else {
+            "***".to_string()
+        };
+        Self {
+            node_id: c.node_id.clone(),
+            endpoint: c.endpoint.clone(),
+            bucket: c.bucket.clone(),
+            prefix: c.prefix.clone(),
+            region: c.region.clone(),
+            zone: c.zone.clone(),
+            access_key_preview: preview,
+        }
+    }
+}
+
 /// Backing transport for a host in the S3-Hive mesh:
 /// - `Local`: isolated on-disk `DiskShardStore`
 /// - `IrohQuic`: encrypted NAT-traversing `iroh` QUIC with binary `postcard` framing (zero JSON bloat!)
 /// - `Remote`: authenticated HTTP peer transport (LAN / Docker bridge) signed with `X-Hive-Auth` MAC
+/// - `S3Witness`: standard AWS SigV4 S3 bucket holding opaque encrypted parity shards (B2/R2/S3/MinIO)
 #[derive(Clone)]
 pub enum PeerBackend {
     Local(DiskShardStore),
@@ -28,6 +124,10 @@ pub enum PeerBackend {
         client: Client,
         auth_key: PeerAuthKey,
     },
+    S3Witness {
+        config: S3WitnessConfig,
+        client: Client,
+    },
 }
 
 /// Complete peer handle combining live swarm metadata and storage/network transport.
@@ -40,6 +140,89 @@ pub struct PeerHandle {
 impl PeerHandle {
     pub fn is_remote(&self) -> bool {
         !matches!(self.backend, PeerBackend::Local(_))
+    }
+
+    /// True if this peer participates in SWIM gossip (false for local stores and dumb S3 Witness buckets).
+    pub fn is_gossip_peer(&self) -> bool {
+        matches!(
+            self.backend,
+            PeerBackend::Remote { .. } | PeerBackend::IrohQuic { .. }
+        )
+    }
+
+    pub fn is_s3_witness(&self) -> bool {
+        matches!(self.backend, PeerBackend::S3Witness { .. })
+    }
+
+    async fn s3_witness_put(config: &S3WitnessConfig, client: &Client, hash: &str, data: &[u8]) -> Result<()> {
+        let uri = config.shard_uri(hash);
+        let url = format!("{}{uri}", config.endpoint.trim_end_matches('/'));
+        let host = config.host_header();
+        let creds = config.creds();
+
+        let signed = sign_sigv4_headers("PUT", &uri, "", &host, data, &creds, Utc::now());
+        let mut req = client
+            .put(&url)
+            .timeout(Duration::from_secs(30))
+            .header("content-type", "application/octet-stream");
+        for (k, v) in &signed {
+            if k != "host" {
+                req = req.header(k.as_str(), v.as_str());
+            }
+        }
+        let resp = req
+            .body(data.to_vec())
+            .send()
+            .await
+            .map_err(|e| S3FlyError::Internal(format!("S3 witness PUT failed ({url}): {e}")))?;
+
+        // Auto-create bucket on self-hosted S3/MinIO/S3-Hive if it doesn't exist yet (404)
+        if resp.status().as_u16() == 404 {
+            let b_uri = config.bucket_uri();
+            let b_url = format!("{}{b_uri}", config.endpoint.trim_end_matches('/'));
+            let b_signed = sign_sigv4_headers("PUT", &b_uri, "", &host, b"", &creds, Utc::now());
+            let mut breq = client.put(&b_url).timeout(Duration::from_secs(10));
+            for (k, v) in &b_signed {
+                if k != "host" {
+                    breq = breq.header(k.as_str(), v.as_str());
+                }
+            }
+            let _ = breq.send().await;
+
+            // Retry shard PUT once
+            let signed2 = sign_sigv4_headers("PUT", &uri, "", &host, data, &creds, Utc::now());
+            let mut req2 = client
+                .put(&url)
+                .timeout(Duration::from_secs(30))
+                .header("content-type", "application/octet-stream");
+            for (k, v) in &signed2 {
+                if k != "host" {
+                    req2 = req2.header(k.as_str(), v.as_str());
+                }
+            }
+            let resp2 = req2
+                .body(data.to_vec())
+                .send()
+                .await
+                .map_err(|e| S3FlyError::Internal(format!("S3 witness PUT retry failed: {e}")))?;
+            if !resp2.status().is_success() {
+                return Err(S3FlyError::Internal(format!(
+                    "S3 witness {} rejected shard: HTTP {}",
+                    config.node_id,
+                    resp2.status()
+                )));
+            }
+            return Ok(());
+        }
+
+        if !resp.status().is_success() {
+            return Err(S3FlyError::Internal(format!(
+                "S3 witness {} rejected shard {hash}: HTTP {}",
+                config.node_id,
+                resp.status()
+            )));
+        }
+        Ok(())
     }
 
     pub async fn put_shard(&self, hash: &str, data: &[u8]) -> Result<f64> {
@@ -108,6 +291,9 @@ impl PeerHandle {
                     )));
                 }
             }
+            PeerBackend::S3Witness { config, client } => {
+                Self::s3_witness_put(config, client, hash, data).await?;
+            }
         }
         Ok(started.elapsed().as_secs_f64() * 1000.0)
     }
@@ -175,6 +361,9 @@ impl PeerHandle {
                         resp.status()
                     )));
                 }
+            }
+            PeerBackend::S3Witness { config, client } => {
+                Self::s3_witness_put(config, client, hash, data).await?;
             }
         }
         Ok(started.elapsed().as_secs_f64() * 1000.0)
@@ -251,6 +440,36 @@ impl PeerHandle {
                     )));
                 }
             }
+            PeerBackend::S3Witness { config, client } => {
+                let uri = config.shard_uri(hash);
+                let url = format!("{}{uri}", config.endpoint.trim_end_matches('/'));
+                let host = config.host_header();
+                let creds = config.creds();
+                let signed = sign_sigv4_headers("GET", &uri, "", &host, b"", &creds, Utc::now());
+                let mut req = client.get(&url).timeout(Duration::from_secs(8));
+                for (k, v) in &signed {
+                    if k != "host" {
+                        req = req.header(k.as_str(), v.as_str());
+                    }
+                }
+                let resp = req.send().await.map_err(|e| {
+                    S3FlyError::Internal(format!("S3 witness GET failed ({url}): {e}"))
+                })?;
+                if resp.status().as_u16() == 404 {
+                    None
+                } else if resp.status().is_success() {
+                    let bytes = resp.bytes().await.map_err(|e| {
+                        S3FlyError::Internal(format!("S3 witness body read failed: {e}"))
+                    })?;
+                    Some(bytes.to_vec())
+                } else {
+                    return Err(S3FlyError::Internal(format!(
+                        "S3 witness {} returned HTTP {}",
+                        self.info.id,
+                        resp.status()
+                    )));
+                }
+            }
         };
         Ok((data, started.elapsed().as_secs_f64() * 1000.0))
     }
@@ -295,6 +514,29 @@ impl PeerHandle {
                 }
                 Ok(started.elapsed().as_secs_f64() * 1000.0)
             }
+            PeerBackend::S3Witness { config, client } => {
+                let b_uri = config.bucket_uri();
+                let b_url = format!("{}{b_uri}", config.endpoint.trim_end_matches('/'));
+                let host = config.host_header();
+                let creds = config.creds();
+                let signed = sign_sigv4_headers("HEAD", &b_uri, "", &host, b"", &creds, Utc::now());
+                let mut req = client.head(&b_url).timeout(Duration::from_secs(4));
+                for (k, v) in &signed {
+                    if k != "host" {
+                        req = req.header(k.as_str(), v.as_str());
+                    }
+                }
+                let resp = req
+                    .send()
+                    .await
+                    .map_err(|e| S3FlyError::Internal(format!("S3 witness ping failed: {e}")))?;
+                let code = resp.status().as_u16();
+                if code == 200 || code == 204 || code == 404 {
+                    Ok(started.elapsed().as_secs_f64() * 1000.0)
+                } else {
+                    Err(S3FlyError::Internal(format!("S3 witness ping HTTP {code}")))
+                }
+            }
         }
     }
 
@@ -305,7 +547,9 @@ impl PeerHandle {
             serde_json::to_vec(msg).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
         let body_hash = blake3_hex(&body);
         match &self.backend {
-            PeerBackend::Local(_) => Err(S3FlyError::InvalidArgument("cannot gossip local".into())),
+            PeerBackend::Local(_) | PeerBackend::S3Witness { .. } => {
+                Err(S3FlyError::InvalidArgument("peer does not run SWIM gossip".into()))
+            }
             PeerBackend::IrohQuic {
                 endpoint_id,
                 node,
