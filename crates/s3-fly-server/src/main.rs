@@ -1,10 +1,11 @@
 use anyhow::Result;
 use clap::Parser;
 use s3_fly_core::crypto::SigV4Credentials;
-use s3_fly_core::{DeviceClass, DeviceProfile, ErasureProfile};
-use s3_fly_server::build_router;
-use s3_fly_swarm::HiveOrganism;
+use s3_fly_core::{DeviceClass, DeviceProfile, ErasureProfile, StorageVisibility};
+use s3_fly_server::{build_router_with_options, WebUiAuth};
+use s3_fly_swarm::{HiveOrganism, S3WitnessConfig};
 use std::path::PathBuf;
+use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
@@ -96,6 +97,18 @@ struct Args {
     /// AWS SigV4 Secret Access Key (env: S3_HIVE_SECRET_KEY)
     #[arg(long)]
     secret_key: Option<String>,
+
+    /// Require valid AWS SigV4 Authorization header (or presigned query) on S3 API calls (env: S3_HIVE_REQUIRE_S3_AUTH=true)
+    #[arg(long, default_value_t = false)]
+    require_s3_auth: bool,
+
+    /// Attach a bidirectional local sync folder on boot (`local_path:bucket[:scope[:prefix]]`; env: S3_HIVE_SYNC_FOLDER)
+    #[arg(long)]
+    sync_folder: Vec<String>,
+
+    /// Attach an encrypted S3 Cloud Witness on boot (`id|endpoint|bucket|access_key|secret_key[|region][|zone][|prefix]`; env: S3_HIVE_S3_WITNESS)
+    #[arg(long)]
+    s3_witness: Vec<String>,
 }
 
 fn env_str(key: &str) -> Option<String> {
@@ -172,6 +185,22 @@ async fn main() -> Result<()> {
         .secret_key
         .or_else(|| env_str("S3_HIVE_SECRET_KEY"))
         .unwrap_or_else(|| "s3flysecretkey".to_string());
+    let require_s3_auth = args.require_s3_auth
+        || env_str("S3_HIVE_REQUIRE_S3_AUTH")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+    let mut sync_folders = args.sync_folder;
+    if let Some(env_sf) = env_str("S3_HIVE_SYNC_FOLDER") {
+        for item in env_sf.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            sync_folders.push(item.to_string());
+        }
+    }
+    let mut s3_witnesses = args.s3_witness;
+    if let Some(env_w) = env_str("S3_HIVE_S3_WITNESS") {
+        for item in env_w.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            s3_witnesses.push(item.to_string());
+        }
+    }
 
     let endpoint_url = advertise_addr
         .clone()
@@ -280,12 +309,75 @@ async fn main() -> Result<()> {
         }
     }
 
+    for spec in &s3_witnesses {
+        let parts: Vec<&str> = spec.split('|').map(str::trim).collect();
+        if parts.len() >= 5 {
+            let cfg = S3WitnessConfig {
+                node_id: parts[0].to_string(),
+                endpoint: parts[1].to_string(),
+                bucket: parts[2].to_string(),
+                access_key: parts[3].to_string(),
+                secret_key: parts[4].to_string(),
+                region: parts
+                    .get(5)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| (*s).to_string())
+                    .unwrap_or_else(|| "us-east-1".to_string()),
+                zone: parts
+                    .get(6)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| (*s).to_string())
+                    .unwrap_or_else(|| "cloud-witness".to_string()),
+                prefix: parts.get(7).map(|s| (*s).to_string()).unwrap_or_default(),
+            };
+            match hive.attach_s3_witness(cfg) {
+                Ok(info) => tracing::info!(
+                    "Attached encrypted S3 Cloud Witness '{}' (zone {})",
+                    info.id,
+                    info.zone
+                ),
+                Err(e) => tracing::error!("Failed to attach S3 Cloud Witness '{spec}': {e}"),
+            }
+        } else {
+            tracing::warn!(
+                "Ignoring malformed --s3-witness '{spec}' (expected id|endpoint|bucket|access_key|secret_key[|region][|zone][|prefix])"
+            );
+        }
+    }
+
+    for spec in &sync_folders {
+        let parts: Vec<&str> = spec.split(':').map(str::trim).collect();
+        if parts.len() >= 2 {
+            let local_path = PathBuf::from(parts[0]);
+            let bucket = s3_fly_core::slugify_bucket(parts[1]);
+            let scope = parts
+                .get(2)
+                .and_then(|s| StorageVisibility::from_str_loose(s))
+                .unwrap_or(StorageVisibility::Common);
+            let prefix = parts.get(3).map(|s| (*s).to_string()).unwrap_or_default();
+            match hive.folder_sync.add_rule(local_path, bucket, prefix, scope) {
+                Ok(rule) => tracing::info!(
+                    "Registered bidirectional sync folder '{}' <-> bucket '{}' ({:?})",
+                    rule.local_path.display(),
+                    rule.bucket,
+                    rule.scope
+                ),
+                Err(e) => tracing::error!("Failed to register sync folder '{spec}': {e}"),
+            }
+        } else {
+            tracing::warn!(
+                "Ignoring malformed --sync-folder '{spec}' (expected local_path:bucket[:scope[:prefix]])"
+            );
+        }
+    }
+
+    let _ = hive.refresh_local_telemetry();
     let _loops = hive.spawn_background_loops();
     let status = hive.organism_status();
     let p2p = hive.p2p_status();
 
     tracing::info!(
-        "S3-Hive node '{}' online at {} (bind {}) | Web UI: {} | hosts={} | profile={} | durability={:.2} nines",
+        "S3-Hive node '{}' online at {} (bind {}) | Web UI: {} | hosts={} | profile={} | durability={:.2} nines (effective {:.2}) | s3_auth_required={}",
         node_id,
         endpoint_url,
         bind,
@@ -293,9 +385,12 @@ async fn main() -> Result<()> {
         status.alive_nodes,
         status.durability.profile.label(),
         status.durability.durability_nines,
+        status.durability.effective_durability_nines,
+        require_s3_auth,
     );
 
-    let app = build_router(hive, endpoint_url);
+    let web_auth = Arc::new(WebUiAuth::open(&data_dir));
+    let app = build_router_with_options(hive, endpoint_url, web_auth, require_s3_auth);
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     axum::serve(listener, app).await?;
     Ok(())

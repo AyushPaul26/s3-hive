@@ -10,17 +10,20 @@ use axum::{Json, Router};
 use chrono::Utc;
 use percent_encoding::percent_decode_str;
 use s3_fly_core::crypto::{
-    blake3_hex, generate_presigned_url, generate_presigned_url_with_params, verify_presigned_query,
+    blake3_hex, generate_presigned_url, generate_presigned_url_with_params, sha256_hex,
+    verify_presigned_query, verify_sigv4_header,
 };
 use s3_fly_core::{
     DeviceClass, DeviceProfile, EncryptionConfig, S3FlyError, StorageVisibility, VersioningState,
     ViewerContext,
 };
 use s3_fly_swarm::{
-    GossipMessage, HiveOrganism, TorrentHandshakeReq, TorrentSyncMsg, PEER_AUTH_HEADER,
+    GossipMessage, HiveOrganism, S3WitnessConfig, TorrentHandshakeReq, TorrentSyncMsg,
+    PEER_AUTH_HEADER,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
@@ -30,11 +33,12 @@ pub struct AppState {
     pub hive: Arc<HiveOrganism>,
     pub endpoint_url: String,
     pub web_auth: Arc<WebUiAuth>,
+    pub require_s3_auth: bool,
 }
 
 pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
     let web_auth = Arc::new(WebUiAuth::open(&hive.data_dir));
-    build_router_with_auth(hive, endpoint_url, web_auth)
+    build_router_with_options(hive, endpoint_url, web_auth, false)
 }
 
 pub fn build_router_with_auth(
@@ -42,10 +46,20 @@ pub fn build_router_with_auth(
     endpoint_url: String,
     web_auth: Arc<WebUiAuth>,
 ) -> Router {
+    build_router_with_options(hive, endpoint_url, web_auth, false)
+}
+
+pub fn build_router_with_options(
+    hive: Arc<HiveOrganism>,
+    endpoint_url: String,
+    web_auth: Arc<WebUiAuth>,
+    require_s3_auth: bool,
+) -> Router {
     let state = AppState {
         hive,
         endpoint_url,
         web_auth,
+        require_s3_auth,
     };
 
     let cors = CorsLayer::new()
@@ -97,8 +111,24 @@ pub fn build_router_with_auth(
         .route("/_fly/nodes/add-device", post(fly_add_typed_device))
         .route("/_fly/nodes/migrate-youth", post(fly_migrate_youth))
         .route("/_fly/nodes/quota", post(fly_set_local_quota))
+        .route("/_fly/nodes/telemetry", post(fly_refresh_telemetry))
+        .route("/_fly/nodes/{id}/smart-wear", post(fly_report_smart_wear))
         .route("/_fly/nodes/{id}/kill", post(fly_kill_node))
         .route("/_fly/nodes/{id}/revive", post(fly_revive_node))
+        // Encrypted S3 Cloud Witness Management (AWS S3 / Backblaze B2 / Cloudflare R2 / MinIO)
+        .route(
+            "/_fly/witnesses",
+            get(fly_list_witnesses).post(fly_attach_witness),
+        )
+        .route("/_fly/witnesses/{id}/remove", post(fly_remove_witness))
+        // Bidirectional Local OS Folder Sync Daemon (Finder / Linux <-> S3-Hive)
+        .route(
+            "/_fly/sync-folders",
+            get(fly_list_sync_folders).post(fly_add_sync_folder),
+        )
+        .route("/_fly/sync-folders/{id}/run", post(fly_run_sync_folder))
+        .route("/_fly/sync-folders/{id}/toggle", post(fly_toggle_sync_folder))
+        .route("/_fly/sync-folders/{id}/remove", post(fly_remove_sync_folder))
         .route("/_fly/chaos/corrupt", post(fly_corrupt_shard))
         .route("/_fly/heal", post(fly_heal))
         .route("/_fly/gc", post(fly_gc_orphans))
@@ -204,6 +234,7 @@ fn check_immune_and_presign(
     uri: &Uri,
     headers: &HeaderMap,
     query: &BTreeMap<String, String>,
+    body: &[u8],
 ) -> std::result::Result<(), Response> {
     let client = client_key_from_headers(headers);
     if let Err(wait_ms) = state.hive.immune.check_rate_limit(&client) {
@@ -212,6 +243,8 @@ fn check_immune_and_presign(
             uri.path(),
         ));
     }
+
+    let mut authenticated = false;
 
     if query.contains_key("X-Amz-Algorithm") {
         let host = headers
@@ -228,7 +261,64 @@ fn check_immune_and_presign(
         ) {
             return Err(s3_err_response(e, uri.path()));
         }
+        authenticated = true;
+    } else if let Some(auth_hdr) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+        if auth_hdr.starts_with("AWS4-HMAC-SHA256 ") {
+            let mut hdr_map = BTreeMap::new();
+            for (k, v) in headers.iter() {
+                if let Ok(s) = v.to_str() {
+                    hdr_map.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+                }
+            }
+            let declared_sha = hdr_map
+                .get("x-amz-content-sha256")
+                .map(String::as_str)
+                .unwrap_or("");
+            let actual_sha = sha256_hex(body);
+            let payload_hash = if declared_sha == "UNSIGNED-PAYLOAD"
+                || declared_sha.starts_with("STREAMING-")
+            {
+                declared_sha
+            } else {
+                if !declared_sha.is_empty() && declared_sha != actual_sha {
+                    return Err(s3_err_response(
+                        S3FlyError::SignatureDoesNotMatch(
+                            "x-amz-content-sha256 mismatch with request body".into(),
+                        ),
+                        uri.path(),
+                    ));
+                }
+                actual_sha.as_str()
+            };
+            let canonical_query = uri.query().unwrap_or("");
+            if let Err(e) = verify_sigv4_header(
+                method.as_str(),
+                uri.path(),
+                canonical_query,
+                &hdr_map,
+                payload_hash,
+                auth_hdr,
+                &state.hive.creds,
+            ) {
+                return Err(s3_err_response(e, uri.path()));
+            }
+            authenticated = true;
+        }
     }
+
+    if state.require_s3_auth && !authenticated {
+        let is_ui_session = state.web_auth.is_enabled() && state.web_auth.is_authorized(headers);
+        let has_pass = headers.get("x-s3fly-pass").is_some() || query.contains_key("pass");
+        if !is_ui_session && !has_pass {
+            return Err(s3_err_response(
+                S3FlyError::AccessDenied(
+                    "S3 request requires AWS SigV4 Authorization header or presigned URL".into(),
+                ),
+                uri.path(),
+            ));
+        }
+    }
+
     Ok(())
 }
 
@@ -251,7 +341,7 @@ async fn s3_list_buckets(
             }
         }
     }
-    if let Err(resp) = check_immune_and_presign(&state, &Method::GET, &uri, &headers, &query) {
+    if let Err(resp) = check_immune_and_presign(&state, &Method::GET, &uri, &headers, &query, b"") {
         return resp;
     }
     let buckets = state.hive.list_buckets();
@@ -267,7 +357,7 @@ async fn s3_bucket_dispatch(
     body: Bytes,
 ) -> Response {
     let query = parse_query_map(&uri);
-    if let Err(resp) = check_immune_and_presign(&state, &method, &uri, &headers, &query) {
+    if let Err(resp) = check_immune_and_presign(&state, &method, &uri, &headers, &query, &body) {
         return resp;
     }
     let resource = format!("/{bucket}");
@@ -514,7 +604,7 @@ async fn s3_object_dispatch(
     body: Bytes,
 ) -> Response {
     let query = parse_query_map(&uri);
-    if let Err(resp) = check_immune_and_presign(&state, &method, &uri, &headers, &query) {
+    if let Err(resp) = check_immune_and_presign(&state, &method, &uri, &headers, &query, &body) {
         return resp;
     }
     let resource = format!("/{bucket}/{key}");
@@ -1023,6 +1113,168 @@ async fn fly_set_local_quota(
         "quota_bytes": req.quota_bytes,
     }))
     .into_response()
+}
+
+async fn fly_refresh_telemetry(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.refresh_local_telemetry() {
+        Some(info) => (StatusCode::OK, Json(info)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SmartWearReq {
+    wear_percent: u8,
+}
+
+async fn fly_report_smart_wear(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<SmartWearReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.report_node_smart_wear(&id, req.wear_percent) {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/nodes/smart-wear"),
+    }
+}
+
+// =============================================================================
+// Encrypted S3 Cloud Witness Endpoints (B2 / R2 / AWS S3 / MinIO / S3-Hive)
+// =============================================================================
+
+async fn fly_list_witnesses(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.list_s3_witnesses()).into_response()
+}
+
+async fn fly_attach_witness(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(cfg): Json<S3WitnessConfig>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.attach_s3_witness(cfg) {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/witnesses"),
+    }
+}
+
+async fn fly_remove_witness(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.remove_s3_witness(&id) {
+        Ok(()) => Json(serde_json::json!({ "ok": true, "removed": id })).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/witnesses/remove"),
+    }
+}
+
+// =============================================================================
+// Bidirectional Local Folder Sync Endpoints (Finder / Linux <-> S3-Hive)
+// =============================================================================
+
+async fn fly_list_sync_folders(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.folder_sync.list_rules()).into_response()
+}
+
+#[derive(Deserialize)]
+struct AddSyncFolderReq {
+    local_path: String,
+    bucket: String,
+    #[serde(default)]
+    prefix: String,
+    scope: Option<String>,
+}
+
+async fn fly_add_sync_folder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AddSyncFolderReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let scope = req
+        .scope
+        .as_deref()
+        .and_then(StorageVisibility::from_str_loose)
+        .unwrap_or(StorageVisibility::Common);
+    let bucket = s3_fly_core::slugify_bucket(&req.bucket);
+    match state.hive.folder_sync.add_rule(
+        PathBuf::from(req.local_path.trim()),
+        bucket,
+        req.prefix,
+        scope,
+    ) {
+        Ok(rule) => (StatusCode::OK, Json(rule)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/sync-folders"),
+    }
+}
+
+async fn fly_run_sync_folder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.folder_sync.sync_rule_once(&state.hive, &id).await {
+        Ok(rep) => (StatusCode::OK, Json(rep)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/sync-folders/run"),
+    }
+}
+
+#[derive(Deserialize)]
+struct ToggleSyncReq {
+    enabled: bool,
+}
+
+async fn fly_toggle_sync_folder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<ToggleSyncReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.folder_sync.set_enabled(&id, req.enabled) {
+        Ok(rule) => (StatusCode::OK, Json(rule)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/sync-folders/toggle"),
+    }
+}
+
+async fn fly_remove_sync_folder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.folder_sync.remove_rule(&id) {
+        Ok(()) => Json(serde_json::json!({ "ok": true, "removed": id })).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/sync-folders/remove"),
+    }
 }
 
 #[derive(Deserialize)]

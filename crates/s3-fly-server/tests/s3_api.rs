@@ -1,7 +1,9 @@
+use chrono::Utc;
 use reqwest::Client;
-use s3_fly_core::crypto::SigV4Credentials;
-use s3_fly_server::build_router;
+use s3_fly_core::crypto::{sign_sigv4_headers, SigV4Credentials};
+use s3_fly_server::{build_router, build_router_with_options, WebUiAuth};
 use s3_fly_swarm::{HealReport, HiveOrganism, OrganismStatus};
+use std::sync::Arc;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
@@ -826,4 +828,221 @@ async fn per_file_lane_isolation_pollinator_guest_passes_pwa_and_youth_migration
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn sigv4_auth_s3_cloud_witness_and_folder_sync_api_e2e() {
+    // 1. Spawn a strict SigV4-authenticated S3 server (simulating AWS S3 / Backblaze B2 / R2)
+    let witness_dir = std::env::temp_dir().join(format!("s3-fly-witness-{}", Uuid::new_v4()));
+    let witness_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let witness_addr = witness_listener.local_addr().unwrap();
+    let witness_endpoint = format!("http://{witness_addr}");
+    let witness_creds = SigV4Credentials {
+        access_key: "witnesskey123".to_string(),
+        secret_key: "supersecretwitnesskey456".to_string(),
+        region: "us-east-1".to_string(),
+    };
+    let witness_hive = HiveOrganism::boot(
+        &witness_dir,
+        "b2-sim-endpoint",
+        witness_addr.to_string(),
+        "az-offsite",
+        0,
+        "witness-cluster-secret",
+        witness_creds.clone(),
+    )
+    .unwrap();
+    let witness_app = build_router_with_options(
+        witness_hive,
+        witness_endpoint.clone(),
+        Arc::new(WebUiAuth::open(&witness_dir)),
+        true, // REQUIRE genuine AWS SigV4 Authorization headers!
+    );
+    tokio::spawn(async move {
+        axum::serve(witness_listener, witness_app).await.unwrap();
+    });
+
+    let client = Client::new();
+
+    // Unsigned S3 request to require_s3_auth=true server MUST return 403 AccessDenied!
+    let unsigned_resp = client
+        .put(format!("{witness_endpoint}/strict-bucket"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsigned_resp.status(), 403);
+
+    // Signed S3 request with genuine AWS SigV4 Authorization header MUST succeed (200)!
+    let host_hdr = witness_addr.to_string();
+    let now = Utc::now();
+    let mk_headers = sign_sigv4_headers("PUT", "/strict-bucket", "", &host_hdr, b"", &witness_creds, now);
+    let mut req = client.put(format!("{witness_endpoint}/strict-bucket"));
+    for (k, v) in &mk_headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    assert_eq!(req.send().await.unwrap().status(), 200);
+
+    // Tampered payload hash with valid-looking header MUST be rejected (403)!
+    let put_headers = sign_sigv4_headers(
+        "PUT",
+        "/strict-bucket/signed.txt",
+        "",
+        &host_hdr,
+        b"authentic-body",
+        &witness_creds,
+        now,
+    );
+    let mut bad_req = client
+        .put(format!("{witness_endpoint}/strict-bucket/signed.txt"))
+        .body("tampered-body");
+    for (k, v) in &put_headers {
+        bad_req = bad_req.header(k.as_str(), v.as_str());
+    }
+    assert_eq!(bad_req.send().await.unwrap().status(), 403);
+
+    // Authentic signed PUT + GET roundtrip
+    let mut good_req = client
+        .put(format!("{witness_endpoint}/strict-bucket/signed.txt"))
+        .body("authentic-body");
+    for (k, v) in &put_headers {
+        good_req = good_req.header(k.as_str(), v.as_str());
+    }
+    assert_eq!(good_req.send().await.unwrap().status(), 200);
+
+    let get_headers = sign_sigv4_headers(
+        "GET",
+        "/strict-bucket/signed.txt",
+        "",
+        &host_hdr,
+        b"",
+        &witness_creds,
+        now,
+    );
+    let mut get_req = client.get(format!("{witness_endpoint}/strict-bucket/signed.txt"));
+    for (k, v) in &get_headers {
+        get_req = get_req.header(k.as_str(), v.as_str());
+    }
+    let got = get_req.send().await.unwrap();
+    assert_eq!(got.status(), 200);
+    assert_eq!(got.text().await.unwrap(), "authentic-body");
+
+    // 2. Spawn main S3-Hive node and attach the SigV4-strict server as an Encrypted S3 Cloud Witness!
+    let (base, dir) = spawn_test_server(3, "bee-home-01").await;
+    let attach_resp = client
+        .post(format!("{base}/_fly/witnesses"))
+        .json(&serde_json::json!({
+            "node_id": "offsite-b2-witness",
+            "endpoint": witness_endpoint,
+            "bucket": "hive-parity-shards",
+            "region": "us-east-1",
+            "zone": "offsite-b2",
+            "access_key": witness_creds.access_key,
+            "secret_key": witness_creds.secret_key,
+            "prefix": "cluster-a"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(attach_resp.status(), 200);
+
+    // Verify witnesses.json on disk is AES-256-GCM sealed (no plaintext secret!)
+    let sealed_raw = std::fs::read_to_string(dir.join("witnesses.json")).unwrap();
+    assert!(sealed_raw.starts_with("S3HIVE-SEALED-V2:"));
+    assert!(!sealed_raw.contains("supersecretwitnesskey456"));
+
+    // GET /_fly/witnesses redacts secret_key
+    let witnesses: serde_json::Value = client
+        .get(format!("{base}/_fly/witnesses"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(witnesses.as_array().unwrap().len(), 1);
+    assert!(witnesses[0].get("secret_key").is_none());
+
+    // Upload an object — encrypted RS shards are pushed to offsite-b2-witness over real SigV4!
+    assert_eq!(client.put(format!("{base}/family-docs")).send().await.unwrap().status(), 200);
+    let payload = "Offsite S3 Cloud Witness protected family archive!";
+    assert_eq!(
+        client
+            .put(format!("{base}/family-docs/deed.txt"))
+            .body(payload)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // Verify witness bucket actually received opaque `.shard` objects!
+    let list_hdrs = sign_sigv4_headers(
+        "GET",
+        "/hive-parity-shards",
+        "",
+        &host_hdr,
+        b"",
+        &witness_creds,
+        Utc::now(),
+    );
+    let mut list_req = client.get(format!("{witness_endpoint}/hive-parity-shards"));
+    for (k, v) in &list_hdrs {
+        list_req = list_req.header(k.as_str(), v.as_str());
+    }
+    let witness_xml = list_req.send().await.unwrap().text().await.unwrap();
+    assert!(
+        witness_xml.contains(".shard"),
+        "Expected encrypted .shard objects inside S3 Cloud Witness bucket, got: {witness_xml}"
+    );
+    assert!(
+        !witness_xml.contains("deed.txt"),
+        "Cloud witness must NEVER see original filenames!"
+    );
+
+    // 3. Live OS Telemetry & Bidirectional Folder Sync via REST API
+    let tel: serde_json::Value = client
+        .post(format!("{base}/_fly/nodes/telemetry"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(tel["device_profile"]["disk_total_bytes"].as_u64().unwrap() > 0);
+
+    let sync_dir = dir.join("local-sync-test");
+    std::fs::create_dir_all(&sync_dir).unwrap();
+    std::fs::write(sync_dir.join("notes.md"), "Synced via REST API").unwrap();
+    let rule: serde_json::Value = client
+        .post(format!("{base}/_fly/sync-folders"))
+        .json(&serde_json::json!({
+            "local_path": sync_dir.to_string_lossy(),
+            "bucket": "family-docs",
+            "scope": "common"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rule_id = rule["id"].as_str().unwrap();
+    let rep: serde_json::Value = client
+        .post(format!("{base}/_fly/sync-folders/{rule_id}/run"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rep["uploaded"], 1);
+    assert_eq!(rep["downloaded"], 1); // deed.txt downloaded to local folder!
+    assert_eq!(
+        std::fs::read_to_string(sync_dir.join("deed.txt")).unwrap(),
+        payload
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&witness_dir);
 }

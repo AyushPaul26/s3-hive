@@ -430,8 +430,9 @@
   </nav>
 </div>
 
-<!-- Hidden File Picker (works on Desktop Finder + iPhone Photos/Files!) -->
+<!-- Hidden File Pickers (works on Desktop Finder + iPhone Photos/Files!) -->
 <input type="file" id="hidden-file-input" multiple style="display:none" onchange="uploadFileList(this.files); this.value='';" />
+<input type="file" id="hidden-photo-input" accept="image/*,video/*" multiple style="display:none" onchange="uploadFileList(this.files); this.value='';" />
 
 <!-- 1. Global Cmd+K Search Modal -->
 <div class="modal-backdrop" id="modal-search" onclick="if(event.target===this) closeModals()">
@@ -547,7 +548,8 @@
           <option value="mac_desktop">🖥 Mac Desktop (Mac Studio / Mac mini — 100% base weight)</option>
           <option value="mac_laptop" selected>💻 MacBook (MacBook Pro / Air — 92% base weight)</option>
           <option value="linux_server_nas">🗄 Home NAS / Linux Server (96% base weight)</option>
-          <option value="phone">📱 Phone (iPhone / Android — 72% base weight)</option>
+          <option value="cloud_witness">🛰 Cloud Witness (B2 / R2 / S3 / VPS — 24/7 quorum)</option>
+          <option value="phone">📱 Phone (iPhone / Android — ClientOnly / low weight)</option>
           <option value="windows_desktop">🪟 Windows PC (80% base weight)</option>
         </select>
       </div>
@@ -607,6 +609,8 @@ const S = {
   groups: [],
   nodes: [],
   events: [],
+  witnesses: [],
+  syncFolders: [],
   token: localStorage.getItem('s3fly_token') || '',
   animT: 0,
   burst: 0,
@@ -674,17 +678,18 @@ function scopeChip(v) {
   return '<span class="chip chip-green">🌐 Common · Shared</span>';
 }
 function deviceIcon(cls) {
-  return { mac_desktop:'🖥', mac_laptop:'💻', linux_server_nas:'🗄', windows_desktop:'🪟', phone:'📱', edge_virtual:'☁️' }[cls] || '💻';
+  return { mac_desktop:'🖥', mac_laptop:'💻', linux_server_nas:'🗄', cloud_witness:'🛰', windows_desktop:'🪟', phone:'📱', edge_virtual:'☁️' }[cls] || '💻';
 }
 function deviceWeight(dp) {
   if (!dp) return 0.9;
-  const base = { mac_desktop:1.0, linux_server_nas:0.96, mac_laptop:0.92, windows_desktop:0.80, phone:0.72, edge_virtual:0.60 }[dp.device_class] ?? 0.85;
+  const base = { mac_desktop:1.0, cloud_witness:0.98, linux_server_nas:0.96, mac_laptop:0.92, windows_desktop:0.80, phone:0.72, edge_virtual:0.60 }[dp.device_class] ?? 0.85;
   const age = Math.max(0, dp.age_years ?? 1);
-  const af = age <= 1.5 ? 1.0 : age <= 3.0 ? 1.0 - (age-1.5)*0.06 : age <= 5.0 ? 0.91 - (age-3.0)*0.17 : age <= 7.0 ? 0.57 - (age-5.0)*0.14 : 0.22;
+  let af = age <= 1.5 ? 1.0 : age <= 3.0 ? 1.0 - (age-1.5)*0.06 : age <= 5.0 ? 0.91 - (age-3.0)*0.17 : age <= 7.0 ? 0.57 - (age-5.0)*0.14 : 0.22;
+  if (dp.smart_wear_percent != null && dp.smart_wear_percent >= 75) af *= 0.45;
   return Math.max(0.05, Math.min(1.0, base * af * (dp.uptime_score ?? 0.95)));
 }
 function isAgingDevice(dp) {
-  return dp && ((dp.age_years ?? 0) >= 4.0 || deviceWeight(dp) < 0.60);
+  return dp && ((dp.age_years ?? 0) >= 4.0 || (dp.smart_wear_percent != null && dp.smart_wear_percent >= 75) || deviceWeight(dp) < 0.60);
 }
 
 function showLockModal() { document.getElementById('modal-lock').classList.add('open'); }
@@ -749,12 +754,20 @@ async function refreshAll(isBackground = false) {
       apiGet('/_fly/events'),
     ];
     if (!pol) {
-      reqs.push(apiGet('/_fly/p2p'), apiGet('/_fly/vault'), apiGet('/_fly/groups'), apiGet('/_fly/pollinators'));
+      reqs.push(
+        apiGet('/_fly/p2p'),
+        apiGet('/_fly/vault'),
+        apiGet('/_fly/groups'),
+        apiGet('/_fly/pollinators'),
+        apiGet('/_fly/witnesses').catch(() => []),
+        apiGet('/_fly/sync-folders').catch(() => [])
+      );
     }
     const res = await Promise.all(reqs);
     S.status = res[0]; S.buckets = res[1]; S.nodes = res[2]; S.events = res[3];
     if (!pol) {
       S.p2p = res[4]; S.vault = res[5]; S.groups = res[6]; S.pollinators = res[7];
+      S.witnesses = res[8] || []; S.syncFolders = res[9] || [];
     }
 
     if (!S.bucket || !S.buckets.some(b => b.name === S.bucket)) {
@@ -899,16 +912,17 @@ function renderChrome() {
 
   if (S.status) {
     const st = S.status;
+    const effNines = (st.durability.effective_durability_nines || st.durability.durability_nines).toFixed(1);
     document.getElementById('rail-status-card').innerHTML = `
       <div class="row-between">
         <div class="row-nowrap" style="gap:6px"><span class="dot" style="background:var(--emerald)"></span><strong style="font-size:11.5px">${st.alive_nodes}/${st.total_nodes} Devices Online</strong></div>
-        <span style="color:var(--emerald);font-weight:700;font-size:11px">${st.durability.durability_nines.toFixed(1)}×9</span>
+        <span style="color:var(--emerald);font-weight:700;font-size:11px">${effNines}×9</span>
       </div>
-      <div style="font-size:11px;color:var(--ink-3)">${st.total_youth_migrations} youth migrations · ${S.p2p?.iroh_online ? 'iroh P2P' : 'LAN'}</div>
+      <div style="font-size:11px;color:var(--ink-3)">${st.durability.distinct_failure_domains || st.alive_nodes} zone(s) · ${S.witnesses.length ? S.witnesses.length + ' witness · ' : ''}${S.p2p?.iroh_online ? 'iroh P2P' : 'LAN'}</div>
     `;
     document.getElementById('status-right').textContent = S.tech
-      ? `${st.durability.durability_nines.toFixed(1)} Nines · p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_youth_migrations} youth moves`
-      : `S3-Hive · ${st.durability.durability_nines.toFixed(1)} Nines Durability · E2E Encrypted`;
+      ? `${effNines} Eff Nines · p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_youth_migrations} youth moves`
+      : `S3-Hive · ${effNines} Effective Nines · E2E Encrypted`;
   }
 }
 
@@ -1180,8 +1194,14 @@ function renderFilesView() {
   if (S.selectedFile) {
     const p = S.preview;
     const fname = S.selectedFile.split('/').pop();
+    const ext = (fname.split('.').pop() || '').toLowerCase();
+    const isVideo = ['mp4','mov','webm','mkv','m4v'].includes(ext);
+    const isAudio = ['mp3','wav','flac','m4a','ogg'].includes(ext);
     const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
-    const dlUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}${passQ}`;
+    const streamQ = S.passId ? `?pass=${encodeURIComponent(S.passId)}` : '';
+    const rawUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}`;
+    const streamUrl = rawUrl + streamQ;
+    const dlUrl = `${rawUrl}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}${passQ}`;
     previewHtml = `<div class="panel preview-panel">
       <div class="row-between">
         <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</strong>
@@ -1190,6 +1210,8 @@ function renderFilesView() {
       ${p ? `<div class="row">${scopeChip(p.storage_scope)}<span style="font-size:11px;color:var(--ink-3)">by ${esc(p.uploaded_by_name)}</span></div>` : ''}
       ${!p ? `<div class="preview-box">Loading decrypted preview…</div>` :
         p.kind === 'image' ? `<div class="preview-box"><img src="${p.image_data_url}" alt="${esc(fname)}" /></div>` :
+        isVideo ? `<div class="preview-box"><video controls preload="metadata" style="width:100%;max-height:260px;border-radius:8px;background:#000" src="${streamUrl}"></video><div style="font-size:10.5px;color:var(--ink-3);margin-top:6px">O(1) HTTP 206 striped streaming (${fmtBytes(p.size)})</div></div>` :
+        isAudio ? `<div class="preview-box"><audio controls preload="metadata" style="width:100%" src="${streamUrl}"></audio><div style="font-size:10.5px;color:var(--ink-3);margin-top:6px">O(1) HTTP 206 striped audio (${fmtBytes(p.size)})</div></div>` :
         p.kind === 'text' ? `<div class="preview-box">${esc(p.text_preview)}${p.truncated ? '\n\n… (truncated at 64 KB)' : ''}</div>` :
         `<div class="preview-box">Binary file (${esc(p.content_type)}, ${fmtBytes(p.size)})\nBLAKE3: ${esc(p.blake3_root)}\nShards: ${p.shard_count} RS(k,m)</div>`
       }
@@ -1253,7 +1275,10 @@ function renderFilesView() {
           <div style="color:var(--ink-2);font-size:11.5px;margin-top:3px">${laneHint}</div>
         </div>
       </div>
-      <span class="btn btn-primary">Choose Files…</span>
+      <div class="row">
+        <button class="btn btn-cyan" onclick="event.stopPropagation();document.getElementById('hidden-photo-input').click()">📷 Photo Backup</button>
+        <span class="btn btn-primary">Choose Files…</span>
+      </div>
     </div>` : ''}
 
     ${uploadBanner}
@@ -1359,7 +1384,12 @@ function renderGroupsView() {
           <div class="row" style="gap:12px">
             ${badgeHtml('GRP','#fbbf24','#e879f9')}
             <div>
-              <div class="row"><strong style="font-size:15px">${esc(g.name)}</strong><span class="chip chip-green">Seeding ${ov.local_seed_percent.toFixed(0)}%</span></div>
+              <div class="row">
+                <strong style="font-size:15px">${esc(g.name)}</strong>
+                <span class="chip chip-green">Seeding ${ov.local_seed_percent.toFixed(0)}%</span>
+                <span class="chip chip-violet">Key Epoch #${g.key_epoch || 1}</span>
+                ${(g.revoked_devices && g.revoked_devices.length) ? `<span class="chip chip-red">${g.revoked_devices.length} Revoked</span>` : ''}
+              </div>
               <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Spaces: ${esc(g.buckets.join(', '))} · ${devs.length} device(s) · rev #${g.metadata_torrent.revision}</div>
             </div>
           </div>
@@ -1383,7 +1413,10 @@ function renderGroupsView() {
                   <span class="chip">${esc(d.transport || (d.is_local?'local':'peer'))}</span>
                   <span class="chip chip-gold">Weight ${wt}%</span>
                 </div>
-                <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% Seeding (${d.have_pieces.length}/${ov.total_pieces} pieces)</span>
+                <div class="row">
+                  <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% Seeding (${d.have_pieces.length}/${ov.total_pieces} pieces)</span>
+                  ${!d.is_local ? `<button class="btn btn-sm btn-red" onclick="revokeGroupMember('${esc(g.id)}','${esc(d.device_id)}','${esc(d.device_name)}')">Revoke &amp; Rotate</button>` : ''}
+                </div>
               </div>
               <div class="meter"><div class="meter-fill" style="width:${pct}%;background:${pct>=99?'var(--emerald)':'var(--honey)'}"></div></div>
             </div>`;
@@ -1415,21 +1448,38 @@ function renderHiveView() {
     </div>
 
     ${st ? `<div class="kpi-grid">
-      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">DURABILITY</span><div class="kpi-val">${st.durability.durability_nines.toFixed(1)} Nines</div><div style="font-size:11.5px;color:var(--ink-2)">Survives ${st.durability.max_simultaneous_losses} simultaneous device losses</div></div>
-      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${st.alive_nodes}/${st.total_nodes} devices online</div></div>
-      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">YOUTH MIGRATIONS</span><div class="kpi-val">${st.total_youth_migrations} Shards</div><div style="font-size:11.5px;color:var(--ink-2)">${st.aging_nodes} aging device(s) flagged for migration</div></div>
+      <div class="panel panel-pad">
+        <span style="font-size:11px;color:var(--ink-3);font-weight:700">EFFECTIVE DURABILITY</span>
+        <div class="kpi-val">${(st.durability.effective_durability_nines || st.durability.durability_nines).toFixed(1)} Nines</div>
+        <div style="font-size:11.5px;color:var(--ink-2)">IID max ${st.durability.durability_nines.toFixed(1)} · ${st.durability.distinct_failure_domains || st.alive_nodes} failure zone(s) · survives ${st.durability.max_simultaneous_losses} losses</div>
+      </div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${st.alive_nodes}/${st.total_nodes} online · ${st.durability.storage_eligible_nodes || st.alive_nodes} storage-eligible</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">YOUTH MIGRATIONS</span><div class="kpi-val">${st.total_youth_migrations} Shards</div><div style="font-size:11.5px;color:var(--ink-2)">${st.aging_nodes} aging / high-wear device(s) flagged</div></div>
       <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">P99 LATENCY</span><div class="kpi-val">${st.latency.p99_ms.toFixed(2)} ms</div><div style="font-size:11.5px;color:var(--ink-2)">${st.total_heals} self-repairs completed</div></div>
+    </div>` : ''}
+
+    ${st?.durability?.quorum_warning ? `
+    <div class="panel panel-pad" style="border-color:rgba(245,158,11,0.55);background:rgba(245,158,11,0.08)">
+      <div class="row-between">
+        <div>
+          <strong style="color:var(--amber)">⚠️ Honest Correlated-Failure Advisory</strong>
+          <div style="font-size:12px;color:var(--ink-1);margin-top:3px">${esc(st.durability.quorum_warning)}</div>
+        </div>
+        ${!pol ? `<button class="btn btn-gold btn-sm" onclick="setTab('settings')">+ Attach S3 Cloud Witness</button>` : ''}
+      </div>
     </div>` : ''}
 
     ${!pol ? `
     <div class="panel panel-pad row-between" style="border-color:rgba(251,191,36,0.28)">
       <div>
-        <strong>⚡ Device-Aware Weightage &amp; Autonomous Youth Migration</strong>
-        <div class="page-sub">Reliable Macs &amp; newer devices get higher shard weightage. S3-Hive automatically moves shards off aging devices (&ge; 4 yrs) onto newer hardware.</div>
+        <strong>⚡ Device-Aware Weightage, Live OS Telemetry &amp; Maintenance</strong>
+        <div class="page-sub">Live disk capacity, AC/battery power, OS uptime &amp; NVMe SMART wear automatically steer shards onto prime devices &amp; off aging drives.</div>
       </div>
       <div class="row">
-        <button class="btn" onclick="openAddDeviceModal()">+ Add Mac / iPhone</button>
-        <button class="btn btn-gold" onclick="triggerYouthMigration()">⚡ Move Data to Newer Devices</button>
+        <button class="btn" onclick="openAddDeviceModal()">+ Add Device</button>
+        <button class="btn btn-gold" onclick="triggerYouthMigration()">⚡ Move Data to Newer</button>
+        <button class="btn btn-cyan" onclick="triggerRefreshTelemetry()">📡 Refresh OS Telemetry</button>
+        <button class="btn" onclick="triggerOrphanGc()">🧹 Reclaim Orphans (GC)</button>
         ${S.tech ? `<button class="btn btn-red" onclick="triggerBitRot()">Inject Bit-Rot</button><button class="btn btn-green" onclick="triggerHeal()">Heal Swarm</button>` : ''}
       </div>
     </div>` : ''}
@@ -1440,23 +1490,29 @@ function renderHiveView() {
         const dp = n.device_profile || {};
         const wt = Math.round(deviceWeight(dp) * 100);
         const aging = isAgingDevice(dp);
+        const clientOnly = dp.storage_eligible === false;
         const ageTxt = (dp.age_years ?? 0.5).toFixed(1) + ' yr';
-        const badgeCls = !up ? 'chip-red' : aging ? 'chip-gold' : wt >= 80 ? 'chip-green' : 'chip-cyan';
-        const badgeLbl = !up ? 'Offline' : aging ? 'Aging · Migrate' : wt >= 80 ? 'Prime' : 'Healthy';
+        const badgeCls = !up ? 'chip-red' : clientOnly ? 'chip-violet' : aging ? 'chip-gold' : wt >= 80 ? 'chip-green' : 'chip-cyan';
+        const badgeLbl = !up ? 'Offline' : clientOnly ? 'Client Only' : aging ? 'Aging · Migrate' : wt >= 80 ? 'Prime' : 'Healthy';
+        const diskUsedPct = dp.disk_total_bytes > 0 ? Math.round(((dp.disk_total_bytes - (dp.disk_free_bytes||0)) / dp.disk_total_bytes) * 100) : null;
+        const pwrBadge = dp.on_ac_power === true ? '⚡ AC' : (dp.on_ac_power === false ? `🔋 ${dp.battery_percent ?? '?'}%` : '');
+        const upBadge = dp.os_uptime_hours > 0 ? `⏱ ${dp.os_uptime_hours.toFixed(1)}h` : '';
+        const smartBadge = dp.smart_wear_percent != null ? `<span class="chip ${dp.smart_wear_percent >= 75 ? 'chip-red' : ''}">SMART ${dp.smart_wear_percent}%</span>` : '';
         return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px;${aging&&up?'border-color:rgba(245,158,11,0.42)':''}">
           <div class="row-between">
             <div class="row">
-              <span class="dot" style="background:${!up?'var(--rose)':aging?'var(--amber)':'var(--emerald)'}"></span>
+              <span class="dot" style="background:${!up?'var(--rose)':clientOnly?'var(--violet)':aging?'var(--amber)':'var(--emerald)'}"></span>
               <strong>${deviceIcon(dp.device_class)} ${esc(dp.model_name || n.id)}</strong>
               <span class="chip ${badgeCls}">${badgeLbl}</span>
+              ${smartBadge}
             </div>
-            ${!pol && S.tech ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3)">${esc(n.id)}</span>`}
+            ${!pol && S.tech ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3)">${esc(n.zone || n.id)}</span>`}
           </div>
           <div class="row-between" style="font-size:11.5px;color:var(--ink-2)">
-            <span>Age: <strong>${ageTxt}</strong> · Weightage: <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong></span>
-            <span>${n.shard_count} shards (${fmtBytes(n.bytes_stored)})</span>
+            <span>Age: <strong>${ageTxt}</strong> · Weight: <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong>${diskUsedPct!==null?` · 💾 ${diskUsedPct}%`:''}${pwrBadge?` · ${pwrBadge}`:''}${upBadge?` · ${upBadge}`:''}</span>
+            <span>${clientOnly ? '0 shards (client)' : `${n.shard_count} shards (${fmtBytes(n.bytes_stored)})`}</span>
           </div>
-          <div class="meter"><div class="meter-fill" style="width:${wt}%;background:${!up?'var(--rose)':aging?'var(--amber)':'var(--emerald)'}"></div></div>
+          <div class="meter"><div class="meter-fill" style="width:${wt}%;background:${!up?'var(--rose)':clientOnly?'var(--violet)':aging?'var(--amber)':'var(--emerald)'}"></div></div>
         </div>`;
       }).join('')}
     </div>
@@ -1504,11 +1560,12 @@ function renderImmuneView() {
 function renderApiView() {
   const ep = location.origin;
   const snips = [
+    ['AWS CLI v2 (Real SigV4 Auth)', `AWS_ACCESS_KEY_ID=s3flyadmin AWS_SECRET_ACCESS_KEY=s3flysecretkey aws --endpoint-url ${ep} s3 ls`],
+    ['Restic Encrypted Backups', `AWS_ACCESS_KEY_ID=s3flyadmin AWS_SECRET_ACCESS_KEY=s3flysecretkey restic -r s3:${ep}/dna-backups init`],
+    ['Rclone Mount / Sync', `rclone lsd :s3,provider=Other,endpoint=${ep},access_key_id=s3flyadmin,secret_access_key=s3flysecretkey:`],
     ['Upload to Private Vault Lane (Only Me)', `curl -X PUT -H "X-S3Fly-Scope: private_vault" ${ep}/hive-media/secret.txt --data-binary @./secret.txt`],
-    ['Upload to Common Shared Lane', `curl -X PUT -H "X-S3Fly-Scope: common" ${ep}/hive-media/shared.txt --data-binary @./shared.txt`],
-    ['Trigger Autonomous Youth Migration', `curl -X POST ${ep}/_fly/nodes/migrate-youth | jq`],
-    ['Issue Pollinator Guest Pass', `curl -X POST -H "Content-Type: application/json" -d '{"guest_name":"Alex"}' ${ep}/_fly/pollinators | jq`],
-    ['AWS CLI v2', `AWS_ACCESS_KEY_ID=s3flyadmin AWS_SECRET_ACCESS_KEY=s3flysecretkey aws --endpoint-url ${ep} s3 ls`],
+    ['Attach Encrypted S3 Cloud Witness (B2/R2/S3)', `curl -X POST -H "Content-Type: application/json" -d '{"node_id":"b2-witness","endpoint":"https://s3.us-west-004.backblazeb2.com","bucket":"my-hive-shards","access_key":"...","secret_key":"...","zone":"offsite-b2"}' ${ep}/_fly/witnesses | jq`],
+    ['Reclaim Orphan Shards (GC)', `curl -X POST "${ep}/_fly/gc?min_age=0" | jq`],
   ];
   return `
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
@@ -1544,16 +1601,102 @@ function renderSettingsView() {
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
-        <div><strong>🔒 Zero-Knowledge Personal Vault Key</strong><div class="page-sub">Private files are encrypted with this recovery phrase BEFORE Reed-Solomon sharding across your group. Save it to unlock your Private files on a new Mac or phone!</div></div>
+        <div><strong>🔒 Zero-Knowledge Personal Vault Key (16-Word · 128-bit Argon2id)</strong><div class="page-sub">Private files are encrypted with this 16-word recovery phrase (Argon2id hardened, sealed 0600 keystore) BEFORE Reed-Solomon sharding. Save it to unlock your Private files on a new Mac or phone!</div></div>
         <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
       </div>
       <div class="code-well row-between">
         <span>${esc(v.recovery_phrase || '')}</span>
-        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 8-word Private Vault recovery phrase')">Copy Phrase</button>
+        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 16-word Private Vault recovery phrase')">Copy Phrase</button>
       </div>
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Restore on another Mac: paste your 8-word recovery phrase…" style="flex:1" />
+        <input class="input" id="recover-phrase-input" placeholder="Restore on another Mac: paste your 16-word recovery phrase…" style="flex:1" />
         <button class="btn btn-primary" onclick="submitRecoverVault()">Restore Vault</button>
+      </div>
+    </div>
+
+    <!-- Bidirectional Local Folder Sync Card -->
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px;border-color:rgba(56,189,248,0.32)">
+      <div class="row-between">
+        <div>
+          <div class="row"><span class="chip chip-cyan">📁 Dropbox-Style Sync</span><strong>Bidirectional Local Folder Sync (Finder / Linux ↔ S3-Hive)</strong></div>
+          <div class="page-sub">Automatically keeps any local folder in 2-way sync every 5s using 3-way BLAKE3 merge, atomic writes, and zero-data-loss <code>.sync-conflict</code> preservation.</div>
+        </div>
+        <span class="chip">${S.syncFolders.length} Rule(s)</span>
+      </div>
+      <div class="row">
+        <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilySync" />
+        <select class="select" id="sf-bucket" style="width:auto">
+          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(bk.name)}</option>`).join('') || '<option value="hive-media">hive-media</option>'}
+        </select>
+        <select class="select" id="sf-scope" style="width:auto">
+          <option value="common">🌐 Common</option>
+          <option value="private_vault">🔒 Private</option>
+          <option value="local_only">💻 Local</option>
+        </select>
+        <input class="input" id="sf-prefix" style="flex:1;min-width:100px" placeholder="optional prefix/" />
+        <button class="btn btn-cyan" onclick="submitAddSyncFolder()">+ Sync Folder</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${S.syncFolders.length ? S.syncFolders.map(r => `
+          <div style="padding:10px 13px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div style="min-width:0">
+              <div class="row">
+                <strong>📁 ${esc(r.local_path)}</strong>
+                <span style="color:var(--ink-3)">↔</span>
+                <span class="chip chip-blue">${esc(r.bucket)}${r.prefix ? '/' + esc(r.prefix) : ''}</span>
+                ${scopeChip(r.scope)}
+                <span class="chip ${r.enabled ? 'chip-green' : 'chip-gold'}">${r.enabled ? 'Active' : 'Paused'}</span>
+              </div>
+              <div style="font-size:11px;color:var(--ink-3);margin-top:4px">
+                Last sync: ${r.last_synced_at ? new Date(r.last_synced_at).toLocaleTimeString() : 'pending'} · ↑${r.last_uploaded||0} uploaded · ↓${r.last_downloaded||0} downloaded · 🗑${r.last_deleted||0} deleted · ⚠${r.last_conflicts||0} conflicts
+              </div>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm btn-cyan" onclick="runSyncFolderNow('${esc(r.id)}')">Sync Now</button>
+              <button class="btn btn-sm" onclick="toggleSyncFolder('${esc(r.id)}',${!r.enabled})">${r.enabled ? 'Pause' : 'Resume'}</button>
+              <button class="btn btn-sm btn-red" onclick="removeSyncFolder('${esc(r.id)}')">Remove</button>
+            </div>
+          </div>
+        `).join('') : `<div style="font-size:12px;color:var(--ink-3)">No local folders synced yet — add a folder above to mirror it automatically with your Hive.</div>`}
+      </div>
+    </div>
+
+    <!-- Encrypted S3 Cloud Witness Card -->
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px;border-color:rgba(251,191,36,0.32)">
+      <div class="row-between">
+        <div>
+          <div class="row"><span class="chip chip-gold">🛰 24/7 Offsite Quorum</span><strong>Encrypted S3 Cloud Witness (Backblaze B2 / Cloudflare R2 / AWS S3 / MinIO)</strong></div>
+          <div class="page-sub">Stores ONLY opaque encrypted Reed-Solomon parity shards via AWS SigV4 so your hive stays 24/7 readable even when laptops sleep — the cloud provider never sees files, names, or keys. Credentials are sealed with AES-256-GCM.</div>
+        </div>
+        <span class="chip chip-gold">${S.witnesses.length} Attached</span>
+      </div>
+      <div class="grid-2" style="gap:8px">
+        <input class="input" id="cw-id" placeholder="Witness ID (e.g. b2-witness-01)" />
+        <input class="input" id="cw-endpoint" placeholder="S3 Endpoint (e.g. https://s3.us-west-004.backblazeb2.com)" />
+        <input class="input" id="cw-bucket" placeholder="Bucket Name (e.g. my-hive-shards)" />
+        <input class="input" id="cw-zone" placeholder="Offsite Zone (e.g. offsite-b2)" value="cloud-witness" />
+        <input class="input" id="cw-access" placeholder="S3 Access Key ID" />
+        <input class="input" id="cw-secret" type="password" placeholder="S3 Secret Access Key (sealed at rest)" />
+      </div>
+      <div class="row" style="justify-content:flex-end">
+        <input class="input" id="cw-region" style="width:140px" placeholder="Region" value="us-east-1" />
+        <button class="btn btn-gold" onclick="submitAttachWitness()">+ Attach S3 Cloud Witness</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${S.witnesses.length ? S.witnesses.map(w => `
+          <div style="padding:10px 13px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div style="min-width:0">
+              <div class="row">
+                <strong>🛰 ${esc(w.node_id)}</strong>
+                <span class="chip chip-gold">${esc(w.zone)}</span>
+                <span class="chip">${esc(w.bucket)} (${esc(w.region)})</span>
+                <span class="chip chip-green">Key ${esc(w.access_key_preview)}</span>
+              </div>
+              <div style="font-size:11px;color:var(--ink-3);margin-top:3px">${esc(w.endpoint)}</div>
+            </div>
+            <button class="btn btn-sm btn-red" onclick="removeWitness('${esc(w.node_id)}')">Detach</button>
+          </div>
+        `).join('') : `<div style="font-size:12px;color:var(--ink-3)">No S3 Cloud Witness attached yet — attach a cheap B2/R2/S3 bucket to eliminate sleeping-laptop quorum outages.</div>`}
       </div>
     </div>
 
@@ -1793,6 +1936,85 @@ async function addSimDevice(id) {
   if (!name) return;
   await apiPost(`/_fly/groups/${encodeURIComponent(id)}/devices`, { device_name: name });
   toast(`Added '${name}' & synced all group pieces`);
+  await refreshAll(false);
+}
+async function revokeGroupMember(groupId, deviceId, deviceName) {
+  if (!confirm(`Revoke '${deviceName}' from this group and rotate the group encryption key epoch?`)) return;
+  try {
+    const ov = await apiPost(`/_fly/groups/${encodeURIComponent(groupId)}/revoke`, { device_id: deviceId });
+    toast(`Revoked '${deviceName}' — rotated to Key Epoch #${ov.group.key_epoch}!`);
+    await refreshAll(false);
+  } catch (e) { toast('Revoke failed: ' + e.message, true); }
+}
+async function triggerOrphanGc() {
+  try {
+    const rep = await apiPost('/_fly/gc?min_age=0', {});
+    toast(`🧹 Orphan GC scanned ${rep.shards_scanned} shards · reclaimed ${rep.shards_deleted} (${fmtBytes(rep.bytes_reclaimed)})`);
+    await refreshAll(false);
+  } catch (e) { toast('GC failed: ' + e.message, true); }
+}
+async function triggerRefreshTelemetry() {
+  try {
+    const info = await apiPost('/_fly/nodes/telemetry', {});
+    const dp = info.device_profile || {};
+    toast(`📡 Refreshed OS telemetry: ${fmtBytes(dp.disk_free_bytes||0)} free · ${(dp.os_uptime_hours||0).toFixed(1)}h uptime`);
+    await refreshAll(false);
+  } catch (e) { toast('Telemetry refresh failed: ' + e.message, true); }
+}
+async function submitAddSyncFolder() {
+  const local_path = document.getElementById('sf-path').value.trim();
+  const bucket = document.getElementById('sf-bucket').value;
+  const scope = document.getElementById('sf-scope').value;
+  const prefix = document.getElementById('sf-prefix').value.trim();
+  if (!local_path) return toast('Enter a local folder path first', true);
+  try {
+    const rule = await apiPost('/_fly/sync-folders', { local_path, bucket, scope, prefix });
+    document.getElementById('sf-path').value = '';
+    toast(`Added bidirectional sync rule for ${rule.local_path}`);
+    await apiPost(`/_fly/sync-folders/${encodeURIComponent(rule.id)}/run`, {});
+    await refreshAll(false);
+  } catch (e) { toast('Sync rule failed: ' + e.message, true); }
+}
+async function runSyncFolderNow(id) {
+  try {
+    const rep = await apiPost(`/_fly/sync-folders/${encodeURIComponent(id)}/run`, {});
+    toast(`📁 Synced: ↑${rep.uploaded} uploaded · ↓${rep.downloaded} downloaded · ⚠${rep.conflicts_preserved} conflicts`);
+    await refreshAll(false);
+  } catch (e) { toast('Sync error: ' + e.message, true); }
+}
+async function toggleSyncFolder(id, enabled) {
+  await apiPost(`/_fly/sync-folders/${encodeURIComponent(id)}/toggle`, { enabled });
+  toast(enabled ? 'Resumed folder sync' : 'Paused folder sync');
+  await refreshAll(false);
+}
+async function removeSyncFolder(id) {
+  if (!confirm('Stop syncing this local folder? (Local files & Hive objects are kept untouched.)')) return;
+  await apiPost(`/_fly/sync-folders/${encodeURIComponent(id)}/remove`, {});
+  toast('Removed folder sync rule');
+  await refreshAll(false);
+}
+async function submitAttachWitness() {
+  const node_id = document.getElementById('cw-id').value.trim();
+  const endpoint = document.getElementById('cw-endpoint').value.trim();
+  const bucket = document.getElementById('cw-bucket').value.trim();
+  const zone = document.getElementById('cw-zone').value.trim() || 'cloud-witness';
+  const region = document.getElementById('cw-region').value.trim() || 'us-east-1';
+  const access_key = document.getElementById('cw-access').value.trim();
+  const secret_key = document.getElementById('cw-secret').value.trim();
+  if (!node_id || !endpoint || !bucket || !access_key || !secret_key) {
+    return toast('Fill in Witness ID, Endpoint, Bucket, Access Key, and Secret Key', true);
+  }
+  try {
+    await apiPost('/_fly/witnesses', { node_id, endpoint, bucket, region, zone, access_key, secret_key, prefix: '' });
+    document.getElementById('cw-secret').value = '';
+    toast(`🛰 Attached encrypted S3 Cloud Witness '${node_id}' (credentials sealed on disk)`);
+    await refreshAll(false);
+  } catch (e) { toast('Attach witness failed: ' + e.message, true); }
+}
+async function removeWitness(id) {
+  if (!confirm(`Detach S3 Cloud Witness '${id}'?`)) return;
+  await apiPost(`/_fly/witnesses/${encodeURIComponent(id)}/remove`, {});
+  toast(`Detached S3 Cloud Witness '${id}'`);
   await refreshAll(false);
 }
 async function triggerHeal() {

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-S3-Hive 5-Container Live Docker Chaos & Production Hardening Verification Suite (18 Tests).
+S3-Hive 5-Container Live Docker Chaos & Production Hardening Verification Suite (22 Tests).
 
 Exercises a real 5-container RS(3,2) cluster (s3hive-node-1..5 on ports 9101..9105):
   1.  5-Container Boot, SWIM Gossip Mesh & Device-Aware Hardware Profiles
@@ -21,9 +21,15 @@ Exercises a real 5-container RS(3,2) cluster (s3hive-node-1..5 on ports 9101..91
   16. STREAMING: Multi-Stripe RS(3,2) Upload & O(1) Stripe-Selective HTTP 206 Range Seek
   17. LIFECYCLE: Safe Orphan Shard GC + Group Member Revocation & Forward Key Epoch Rotation
   18. PHYSICS: Embedded redb ACID Catalog + Realistic Correlated Durability + ClientOnly Mobile Role
+  19. CLOUD WITNESS: Encrypted S3 Witness Over SigV4 + Sealed witnesses.json + Opaque Shards
+  20. FOLDER SYNC: Live Bidirectional Local Folder Sync Inside Container + Conflict Preservation
+  21. TELEMETRY: Live Linux OS Disk/Uptime Probe + NVMe SMART-Wear Triggered Youth Migration
+  22. ECOSYSTEM: Authentic AWS SigV4 Authorization Header S3 PUT/GET + Tamper Rejection (403)
 """
 
+import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -116,7 +122,7 @@ def wait_for_nodes(node_ids=(1, 2, 3, 4, 5), timeout=45):
 
 def run_test(num, name, fn):
     t0 = time.time()
-    print(f"\n[{num:02d}/18] {name} ...", flush=True)
+    print(f"\n[{num:02d}/22] {name} ...", flush=True)
     try:
         detail = fn()
         dt = time.time() - t0
@@ -683,6 +689,183 @@ def test_18_realistic_durability_redb_and_client_only_phone():
     return f"redb ACID catalog active, 5/5 failure domains ({dur['effective_durability_nines']:.1f} effective nines), iPhone defaults to ClientOnly (0 shards)"
 
 
+def sign_aws_sigv4(method, canonical_uri, host, body=b"", access_key="s3flyadmin", secret_key="s3flysecretkey", region="us-east-1"):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    payload_hash = hashlib.sha256(body).hexdigest()
+    canonical_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    signed_headers = "host;x-amz-content-sha256;x-amz-date"
+    canonical_request = f"{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    scope = f"{date_stamp}/{region}/s3/aws4_request"
+    string_to_sign = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hashlib.sha256(canonical_request.encode()).hexdigest()}"
+
+    def _hmac(key, msg):
+        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    k_date = _hmac(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _hmac(k_date, region)
+    k_service = _hmac(k_region, "s3")
+    k_signing = _hmac(k_service, "aws4_request")
+    sig = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    return {
+        "Host": host,
+        "x-amz-date": amz_date,
+        "x-amz-content-sha256": payload_hash,
+        "Authorization": f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers}, Signature={sig}",
+    }
+
+
+def test_19_encrypted_s3_cloud_witness_sigv4():
+    # Attach container 4's standard S3 API as an Encrypted S3 Cloud Witness on node-1!
+    witness_cfg = {
+        "node_id": "offsite-s3-witness",
+        "endpoint": "http://hive-node-4:9000",
+        "bucket": "witness-vault",
+        "region": "us-east-1",
+        "zone": "az-offsite-cloud",
+        "access_key": "s3flyadmin",
+        "secret_key": "s3flysecretkey",
+        "prefix": "parity",
+    }
+    attached = post_json(f"{NODES[1]}/_fly/witnesses", witness_cfg)
+    assert attached["id"] == "offsite-s3-witness"
+    assert attached["device_profile"]["device_class"] == "cloud_witness"
+
+    # Verify witnesses.json on disk inside s3hive-node-1 is AES-256-GCM sealed (no plaintext secret!)
+    sealed_raw = docker_cmd("exec", CONTAINERS[1], "cat", "/data/witnesses.json")
+    assert sealed_raw.startswith("S3HIVE-SEALED-V2:"), f"witnesses.json not sealed: {sealed_raw[:60]}"
+    assert "s3flysecretkey" not in sealed_raw, "plaintext secret_key leaked into witnesses.json!"
+
+    # Verify GET /_fly/witnesses redacts secret_key
+    wlist = get_json(f"{NODES[1]}/_fly/witnesses")
+    assert any(w["node_id"] == "offsite-s3-witness" for w in wlist)
+    assert all("secret_key" not in w for w in wlist)
+
+    # Upload 3 files -> high-weight CloudWitness (0.98) receives opaque .shard objects via real SigV4!
+    for idx in range(1, 4):
+        st, _, _ = http_req(
+            "PUT",
+            f"{NODES[1]}/family-cloud/witness-check-{idx}.txt",
+            body=f"Encrypted offsite parity witness payload #{idx}".encode(),
+        )
+        assert st == 200
+
+    # List witness-vault bucket on container 4 directly — MUST see `.shard` blobs and ZERO filenames!
+    st_l, _, xml_bytes = http_req("GET", f"{NODES[4]}/witness-vault")
+    assert st_l == 200, f"expected witness-vault bucket auto-created on node-4, got {st_l}"
+    xml_txt = xml_bytes.decode("utf-8", errors="replace")
+    shard_hits = xml_txt.count(".shard")
+    assert shard_hits >= 1, f"expected opaque .shard blobs in witness-vault, got: {xml_txt[:300]}"
+    assert "witness-check-" not in xml_txt, "Cloud witness must never see plaintext filenames!"
+
+    # Detach cleanly
+    rem = post_json(f"{NODES[1]}/_fly/witnesses/offsite-s3-witness/remove")
+    assert rem.get("ok") is True
+    return f"S3 Cloud Witness stored {shard_hits} opaque encrypted .shard(s) via SigV4; witnesses.json sealed on disk"
+
+
+def test_20_bidirectional_local_folder_sync_in_container():
+    # Create local folder inside s3hive-node-1 with a real file + macOS junk .DS_Store
+    docker_cmd(
+        "exec",
+        CONTAINERS[1],
+        "sh",
+        "-c",
+        "rm -rf /data/sync-demo && mkdir -p /data/sync-demo && printf 'local-v1' > /data/sync-demo/notes.txt && printf 'junk' > /data/sync-demo/.DS_Store",
+    )
+    st_b, _, _ = http_req("PUT", f"{NODES[1]}/sync-space")
+    assert st_b in (200, 409)
+
+    rule = post_json(
+        f"{NODES[1]}/_fly/sync-folders",
+        {"local_path": "/data/sync-demo", "bucket": "sync-space", "scope": "common"},
+    )
+    rid = rule["id"]
+    rep1 = post_json(f"{NODES[1]}/_fly/sync-folders/{rid}/run")
+    assert rep1["uploaded"] == 1, f"expected 1 local upload, got {rep1}"
+
+    # Verify local-v1 uploaded to S3-Hive and .DS_Store was ignored!
+    st_n, _, body_n = http_req("GET", f"{NODES[1]}/sync-space/notes.txt")
+    assert st_n == 200 and body_n == b"local-v1"
+    st_ds, _, _ = http_req("GET", f"{NODES[1]}/sync-space/.DS_Store")
+    assert st_ds == 404, f".DS_Store should be ignored, got {st_ds}"
+
+    # Upload a remote file via S3 API -> verify next sync downloads it atomically inside container!
+    st_r, _, _ = http_req("PUT", f"{NODES[1]}/sync-space/from-cloud.txt", body=b"remote-v1")
+    assert st_r == 200
+    rep2 = post_json(f"{NODES[1]}/_fly/sync-folders/{rid}/run")
+    assert rep2["downloaded"] == 1, f"expected 1 download, got {rep2}"
+    local_dl = docker_cmd("exec", CONTAINERS[1], "cat", "/data/sync-demo/from-cloud.txt")
+    assert local_dl == "remote-v1", f"unexpected downloaded content: {local_dl!r}"
+
+    # Concurrent offline conflict: edit BOTH local file and remote S3 object -> zero data loss!
+    docker_cmd("exec", CONTAINERS[1], "sh", "-c", "printf 'local-offline-edit' > /data/sync-demo/notes.txt")
+    st_c, _, _ = http_req("PUT", f"{NODES[1]}/sync-space/notes.txt", body=b"remote-concurrent-edit")
+    assert st_c == 200
+    rep3 = post_json(f"{NODES[1]}/_fly/sync-folders/{rid}/run")
+    assert rep3["conflicts_preserved"] == 1, f"expected 1 conflict preserved, got {rep3}"
+    listing = docker_cmd("exec", CONTAINERS[1], "ls", "/data/sync-demo")
+    assert "sync-conflict" in listing, f"expected .sync-conflict copy in /data/sync-demo, got: {listing}"
+    canonical = docker_cmd("exec", CONTAINERS[1], "cat", "/data/sync-demo/notes.txt")
+    assert canonical == "remote-concurrent-edit"
+
+    # Clean up rule
+    post_json(f"{NODES[1]}/_fly/sync-folders/{rid}/remove")
+    return "local->cloud upload (.DS_Store ignored), cloud->local atomic download & zero-data-loss .sync-conflict verified"
+
+
+def test_21_live_os_telemetry_and_smart_wear_youth_migration():
+    # 1. Trigger live OS telemetry probe inside Linux container 1
+    tel = post_json(f"{NODES[1]}/_fly/nodes/telemetry")
+    dp = tel["device_profile"]
+    assert dp["disk_total_bytes"] > 0, f"expected real disk_total_bytes > 0: {dp}"
+    assert dp["disk_free_bytes"] > 0, f"expected real disk_free_bytes > 0: {dp}"
+    assert dp["os_uptime_hours"] > 0, f"expected real /proc/uptime hours > 0: {dp}"
+
+    # 2. Report high NVMe SMART wear (88%) on young node hive-node-2 -> flags aging & runs Youth Migration!
+    worn = post_json(f"{NODES[1]}/_fly/nodes/hive-node-2/smart-wear", {"wear_percent": 88})
+    assert worn["device_profile"]["smart_wear_percent"] == 88
+    mig = post_json(f"{NODES[1]}/_fly/nodes/migrate-youth")
+    assert mig["aging_nodes_scanned"] >= 1, f"expected SMART-worn node scanned for migration: {mig}"
+
+    # Reset SMART wear cleanly
+    post_json(f"{NODES[1]}/_fly/nodes/hive-node-2/smart-wear", {"wear_percent": 5})
+    gb_free = dp["disk_free_bytes"] / (1024 ** 3)
+    return f"Linux OS probe: {gb_free:.1f} GiB free, {dp['os_uptime_hours']:.1f}h uptime; SMART 88% wear triggered Youth Migration scan"
+
+
+def test_22_authentic_aws_sigv4_header_auth_and_tamper_rejection():
+    payload = b"Verified via authentic AWS4-HMAC-SHA256 Authorization header!"
+    uri = "/family-cloud/sigv4-auth-check.txt"
+    host = "127.0.0.1:9101"
+
+    # 1. Authentic AWS SigV4 PUT
+    hdrs_put = sign_aws_sigv4("PUT", uri, host, payload)
+    st_put, _, raw_put = http_req("PUT", f"{NODES[1]}{uri}", body=payload, headers=hdrs_put)
+    assert st_put == 200, f"valid SigV4 PUT failed with {st_put}: {raw_put}"
+
+    # 2. Authentic AWS SigV4 GET
+    hdrs_get = sign_aws_sigv4("GET", uri, host, b"")
+    st_get, _, raw_get = http_req("GET", f"{NODES[1]}{uri}", headers=hdrs_get)
+    assert st_get == 200 and raw_get == payload, f"valid SigV4 GET failed: {st_get}"
+
+    # 3. Tampered signature MUST be rejected with HTTP 403 SignatureDoesNotMatch!
+    bad_sig_hdrs = dict(hdrs_get)
+    bad_sig_hdrs["Authorization"] = bad_sig_hdrs["Authorization"][:-1] + (
+        "0" if bad_sig_hdrs["Authorization"][-1] != "0" else "1"
+    )
+    st_bad, _, _ = http_req("GET", f"{NODES[1]}{uri}", headers=bad_sig_hdrs)
+    assert st_bad == 403, f"tampered SigV4 signature expected 403, got {st_bad}"
+
+    # 4. Tampered body digest on signed PUT MUST be rejected with HTTP 403!
+    st_tamper_body, _, _ = http_req(
+        "PUT", f"{NODES[1]}{uri}", body=b"MODIFIED-BODY!", headers=hdrs_put
+    )
+    assert st_tamper_body == 403, f"tampered SigV4 payload expected 403, got {st_tamper_body}"
+    return "AWS4-HMAC-SHA256 PUT & GET passed (200); tampered signature & tampered body digest rejected (403)"
+
+
 def main():
     tests = [
         (1, "5-Container Boot, SWIM Gossip Mesh & Device-Aware Hardware Profiles", test_01_cluster_boot_and_mesh),
@@ -703,6 +886,10 @@ def main():
         (16, "STREAMING: Multi-Stripe RS(3,2) Upload & O(1) Stripe-Selective HTTP 206 Seek", test_16_striped_streaming_and_o1_range_seek),
         (17, "LIFECYCLE: Orphan Shard GC + Group Member Revocation & Key Epoch Rotation", test_17_orphan_shard_gc_and_group_member_revocation),
         (18, "PHYSICS: Embedded redb Catalog + Realistic Durability + ClientOnly Mobile Role", test_18_realistic_durability_redb_and_client_only_phone),
+        (19, "CLOUD WITNESS: Encrypted S3 Witness Over SigV4 + Sealed Keystore + Opaque Shards", test_19_encrypted_s3_cloud_witness_sigv4),
+        (20, "FOLDER SYNC: Bidirectional Local Folder Sync Inside Container + Conflict Safety", test_20_bidirectional_local_folder_sync_in_container),
+        (21, "TELEMETRY: Live Linux OS Disk/Uptime Probe + NVMe SMART-Wear Youth Migration", test_21_live_os_telemetry_and_smart_wear_youth_migration),
+        (22, "ECOSYSTEM: Authentic AWS SigV4 Authorization Header PUT/GET + 403 Tamper Check", test_22_authentic_aws_sigv4_header_auth_and_tamper_rejection),
     ]
 
     print("=" * 82)
