@@ -10,44 +10,16 @@
 <link rel="manifest" href="/ui/manifest.json" />
 <title>S3-Hive — Bio-Distributed Cloud</title>
 <style>
+  /* Unified Apple HIG Daylight Design System (Default across Everyday, Standard & Pro) */
   :root {
-    --void: #0a0b0e;
-    --rail: #111217;
-    --canvas: #0d0e12;
-    --card: #16181f;
-    --elevated: #1e212b;
-    --well: #0e1015;
-    --glass-nav: rgba(22, 24, 31, 0.90);
-    --glass-pill: rgba(255, 255, 255, 0.10);
-    --glass-btn: rgba(255, 255, 255, 0.045);
-    --glass-btn-hover: rgba(255, 255, 255, 0.09);
-    --rim-subtle: rgba(255, 255, 255, 0.065);
-    --rim-medium: rgba(255, 255, 255, 0.12);
-    --ink-1: #f5f5f7;
-    --ink-2: #a1a5b4;
-    --ink-3: #6c7080;
-    --blue: #3b82f6;
-    --blue-h: #2563eb;
-    --honey: #f5b841;
-    --emerald: #34d399;
-    --cyan: #38bdf8;
-    --violet: #a78bfa;
-    --rose: #fb7185;
-    --amber: #f59e0b;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 6px 20px rgba(0, 0, 0, 0.16);
-    --shadow-float: 0 16px 44px rgba(0, 0, 0, 0.48);
-    --radius-card: 14px;
-    --radius-btn: 8px;
-  }
-
-  /* Apple HIG Daylight Theme for Everyday Non-Tech View */
-  body.mode-everyday {
     --void: #ededf0;
     --rail: #fbfbfd;
     --canvas: #f5f5f7;
     --card: #ffffff;
     --elevated: #f2f2f7;
     --well: #ededf0;
+    --glass-nav: #ededf0;
+    --glass-pill: #ffffff;
     --glass-btn: rgba(0, 0, 0, 0.04);
     --glass-btn-hover: rgba(0, 0, 0, 0.075);
     --rim-subtle: rgba(0, 0, 0, 0.06);
@@ -64,64 +36,60 @@
     --rose: #d70015;
     --amber: #b25000;
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.045), 0 8px 24px rgba(0, 0, 0, 0.04);
-    --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.12);
+    --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.14);
     --radius-card: 16px;
     --radius-btn: 999px;
+    --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236e6e73' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   }
-  body.mode-everyday .topbar::before { display: none; }
-  body.mode-everyday .statusbar { display: none; }
-  body.mode-everyday .mode-seg { border-radius: 999px; border-color: transparent; background: #ededf0; padding: 3px; }
-  body.mode-everyday .mode-seg-btn { border-radius: 999px; padding: 4px 11px; }
-  body.mode-everyday .mode-seg-btn.active { background: #ffffff; color: #1d1d1f; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
-  body.mode-everyday .rail-item { border-radius: 10px; padding: 8px 11px; }
-  body.mode-everyday .rail-item.active { background: rgba(0, 113, 227, 0.10); border-color: transparent; color: #0071e3; }
-  body.mode-everyday .rail-card { border-radius: 14px; box-shadow: var(--shadow-card); border-color: var(--rim-subtle); }
-  body.mode-everyday .btn { border-radius: 999px; }
-  body.mode-everyday .btn-primary { background: #0071e3; color: #ffffff; }
-  body.mode-everyday .btn-primary:hover { background: #0077ed; }
-  body.mode-everyday .input, body.mode-everyday .select { background: #f2f2f5; border-color: transparent; border-radius: 10px; }
-  body.mode-everyday .input:focus, body.mode-everyday .select:focus { background: #ffffff; border-color: #0071e3; box-shadow: 0 0 0 3px rgba(0,113,227,0.14); }
-  body.mode-everyday .ev-drop { background: #f0f7ff; border: 1.5px dashed #b6d8ff; border-radius: 14px; }
-  body.mode-everyday .ev-drop:hover, body.mode-everyday .ev-drop.dragover { background: #e6f2ff; border-color: #0071e3; border-style: solid; }
-  body.mode-everyday .ev-table-hdr { background: #fbfbfd; }
-  body.mode-everyday .crumb-bar { background: #ffffff; border-radius: 16px 16px 0 0; }
-  body.mode-everyday .modal { background: #ffffff; border-color: rgba(0,0,0,0.08); }
-  body.mode-everyday .modal-backdrop { background: rgba(29, 29, 31, 0.36); }
-  body.mode-everyday .code-well { background: #f5f5f7; border-color: rgba(0,0,0,0.06); }
-  body.mode-everyday .chip { border-color: transparent; background: rgba(0,0,0,0.05); }
-  body.mode-everyday .chip-green { background: rgba(52,199,89,0.13); color: #248a3d; }
-  body.mode-everyday .chip-blue { background: rgba(0,113,227,0.11); color: #0071e3; }
-  body.mode-everyday .chip-violet { background: rgba(175,82,222,0.12); color: #7d4cdb; }
-  body.mode-everyday .chip-cyan { background: rgba(0,122,255,0.11); color: #0071e3; }
-  body.mode-everyday .chip-gold { background: rgba(255,149,0,0.13); color: #b25000; }
-  body.mode-everyday .chip-red { background: rgba(255,59,48,0.11); color: #d70015; }
-  body.mode-everyday .mobile-nav { background: rgba(251,251,253,0.96); }
-  body.mode-everyday ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.16); }
+
+  /* Optional Apple Dark Studio Theme (toggleable in ANY view: Everyday, Standard, or Pro) */
+  body.theme-dark {
+    --void: #0a0b0e;
+    --rail: #111217;
+    --canvas: #0d0e12;
+    --card: #16181f;
+    --elevated: #1e212b;
+    --well: #0e1015;
+    --glass-nav: #0e1015;
+    --glass-pill: #1e212b;
+    --glass-btn: rgba(255, 255, 255, 0.05);
+    --glass-btn-hover: rgba(255, 255, 255, 0.10);
+    --rim-subtle: rgba(255, 255, 255, 0.07);
+    --rim-medium: rgba(255, 255, 255, 0.13);
+    --ink-1: #f5f5f7;
+    --ink-2: #a1a5b4;
+    --ink-3: #6c7080;
+    --blue: #3b82f6;
+    --blue-h: #2563eb;
+    --honey: #f5b841;
+    --emerald: #34d399;
+    --cyan: #38bdf8;
+    --violet: #a78bfa;
+    --rose: #fb7185;
+    --amber: #f59e0b;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.18);
+    --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.52);
+    --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a5b4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; background: var(--canvas); color: var(--ink-1); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; overflow: hidden; }
   button, input, select { font-family: inherit; color: inherit; }
   button { cursor: pointer; border: none; background: none; }
   a { color: var(--blue); text-decoration: none; }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.16); border-radius: 99px; }
+  body.theme-dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); }
   ::-webkit-scrollbar-track { background: transparent; }
 
   .app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; width: 100vw; }
 
-  /* Top Chrome with Smooth Velvet Aurora */
+  /* Unified Apple Top Bar */
   .topbar {
     position: relative; height: 58px; flex-shrink: 0;
     background: var(--rail); border-bottom: 1px solid var(--rim-subtle);
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 20px; gap: 14px; overflow: hidden; z-index: 10;
   }
-  .topbar::before {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background:
-      radial-gradient(ellipse 38% 140% at 18% 0%, rgba(91,124,250,0.09), transparent 70%),
-      radial-gradient(ellipse 34% 130% at 84% 0%, rgba(242,184,75,0.05), transparent 72%);
-  }
-  body.mode-everyday .topbar::before { opacity: 0.35; }
   .topbar > * { position: relative; z-index: 2; }
   .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   .brand-cube { width: 28px; height: 28px; }
@@ -130,39 +98,44 @@
 
   .nav-pill {
     display: flex; align-items: center; gap: 2px; padding: 3px;
-    border-radius: 10px; background: var(--well);
-    border: 1px solid var(--rim-subtle); flex-shrink: 0;
+    border-radius: 999px; background: var(--well);
+    border: 1px solid transparent; flex-shrink: 0;
   }
   .nav-btn {
-    padding: 6px 13px; border-radius: 7px; font-size: 12.5px; font-weight: 500;
+    padding: 5px 13px; border-radius: 999px; font-size: 12px; font-weight: 500;
     color: var(--ink-2); transition: 0.14s; white-space: nowrap;
     display: inline-flex; align-items: center; gap: 6px;
   }
-  .nav-btn:hover { background: var(--glass-btn-hover); color: var(--ink-1); }
-  .nav-btn.active { background: var(--elevated); color: var(--ink-1); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.28); }
+  .nav-btn:hover { color: var(--ink-1); }
+  .nav-btn.active { background: var(--card); color: var(--ink-1); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.09); }
 
   /* Crisp 3-Way Mode Segmented Switcher (Everyday | Standard | Pro) */
   .mode-seg {
     display: inline-flex; align-items: center; gap: 2px; padding: 3px;
-    border-radius: 9px; background: var(--well); border: 1px solid var(--rim-subtle);
+    border-radius: 999px; background: var(--well);
     flex-shrink: 0;
   }
   .mode-seg-btn {
-    padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 500;
+    padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
     color: var(--ink-3); transition: 0.14s; white-space: nowrap;
   }
   .mode-seg-btn:hover { color: var(--ink-1); }
-  .mode-seg-btn.active { background: var(--elevated); color: var(--ink-1); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.3); }
+  .mode-seg-btn.active { background: var(--card); color: var(--ink-1); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.09); }
 
   .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .search-trigger {
     display: flex; align-items: center; gap: 7px;
-    padding: 6px 11px; border-radius: 8px; background: var(--glass-btn);
-    border: 1px solid var(--rim-subtle); color: var(--ink-2); font-size: 12px;
+    padding: 6px 12px; border-radius: 999px; background: var(--well);
+    border: 1px solid transparent; color: var(--ink-2); font-size: 12px;
     transition: 0.14s; white-space: nowrap;
   }
-  .search-trigger:hover { background: var(--glass-btn-hover); border-color: var(--rim-medium); color: var(--ink-1); }
-  .kbd { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,0.06); color: var(--ink-3); border: 1px solid var(--rim-subtle); }
+  .search-trigger:hover { background: var(--elevated); color: var(--ink-1); }
+  .icon-btn {
+    width: 32px; height: 32px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--well); color: var(--ink-2); transition: 0.14s; flex-shrink: 0;
+  }
+  .icon-btn:hover { background: var(--elevated); color: var(--ink-1); }
+  .kbd { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--card); color: var(--ink-3); border: 1px solid var(--rim-subtle); }
 
   /* Vector Icons & Tabular Numbers */
   .ico { width: 14px; height: 14px; flex-shrink: 0; display: inline-block; vertical-align: -2px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -170,88 +143,84 @@
   .tnum { font-variant-numeric: tabular-nums; }
 
   .btn {
-    padding: 7px 13px; border-radius: var(--radius-btn); font-size: 12px; font-weight: 600;
-    border: 1px solid var(--rim-subtle); background: var(--glass-btn); color: var(--ink-1);
+    padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--rim-subtle); background: var(--card); color: var(--ink-1);
     display: inline-flex; align-items: center; gap: 6px; transition: 0.14s; white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
   }
-  .btn:hover { background: var(--glass-btn-hover); border-color: var(--rim-medium); }
-  .btn-primary { background: var(--blue); border-color: transparent; color: #fff; }
-  .btn-primary:hover { background: var(--blue-h); }
-  .btn-gold { background: rgba(245,158,11,0.16); border-color: rgba(251,191,36,0.38); color: var(--honey); }
-  .btn-gold:hover { background: rgba(245,158,11,0.26); }
-  .btn-violet { background: rgba(168,85,247,0.18); border-color: rgba(192,132,252,0.42); color: var(--violet); }
-  .btn-violet:hover { background: rgba(168,85,247,0.28); }
-  .btn-cyan { background: rgba(14,165,233,0.16); border-color: rgba(56,189,248,0.38); color: var(--cyan); }
-  .btn-cyan:hover { background: rgba(14,165,233,0.26); }
-  .btn-green { background: rgba(16,185,129,0.16); border-color: rgba(52,211,153,0.38); color: var(--emerald); }
-  .btn-green:hover { background: rgba(16,185,129,0.26); }
-  .btn-red { background: rgba(244,63,94,0.16); border-color: rgba(251,113,133,0.38); color: var(--rose); }
-  .btn-red:hover { background: rgba(244,63,94,0.26); }
-  .btn-sm { padding: 5px 10px; font-size: 11px; border-radius: 7px; }
+  .btn:hover { background: var(--elevated); border-color: var(--rim-medium); }
+  .btn-primary { background: var(--blue); border-color: transparent; color: #fff; box-shadow: none; }
+  .btn-primary:hover { background: var(--blue-h); color: #fff; }
+  .btn-gold { background: rgba(255,149,0,0.13); border-color: transparent; color: var(--honey); box-shadow: none; }
+  .btn-gold:hover { background: rgba(255,149,0,0.22); }
+  .btn-violet { background: rgba(175,82,222,0.12); border-color: transparent; color: var(--violet); box-shadow: none; }
+  .btn-violet:hover { background: rgba(175,82,222,0.20); }
+  .btn-cyan { background: rgba(0,113,227,0.11); border-color: transparent; color: var(--blue); box-shadow: none; }
+  .btn-cyan:hover { background: rgba(0,113,227,0.18); }
+  .btn-green { background: rgba(52,199,89,0.13); border-color: transparent; color: var(--emerald); box-shadow: none; }
+  .btn-green:hover { background: rgba(52,199,89,0.22); }
+  .btn-red { background: rgba(255,59,48,0.11); border-color: transparent; color: var(--rose); box-shadow: none; }
+  .btn-red:hover { background: rgba(255,59,48,0.19); }
+  .btn-sm { padding: 5px 11px; font-size: 11.5px; border-radius: 999px; }
 
   .chip {
     display: inline-flex; align-items: center; gap: 5px;
-    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
-    border: 1px solid var(--rim-subtle); background: var(--glass-btn); color: var(--ink-2);
+    padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    border: 1px solid transparent; background: var(--glass-btn); color: var(--ink-2);
     white-space: nowrap; flex-shrink: 0;
   }
-  .chip-green { background: rgba(16,185,129,0.16); border-color: rgba(52,211,153,0.38); color: var(--emerald); }
-  .chip-blue { background: rgba(79,124,255,0.16); border-color: rgba(79,124,255,0.42); color: var(--blue); }
-  .chip-gold { background: rgba(245,158,11,0.16); border-color: rgba(251,191,36,0.4); color: var(--honey); }
-  .chip-violet { background: rgba(168,85,247,0.16); border-color: rgba(192,132,252,0.4); color: var(--violet); }
-  .chip-cyan { background: rgba(14,165,233,0.16); border-color: rgba(56,189,248,0.4); color: var(--cyan); }
-  .chip-red { background: rgba(244,63,94,0.16); border-color: rgba(251,113,133,0.4); color: var(--rose); }
+  .chip-green { background: rgba(52,199,89,0.13); color: var(--emerald); }
+  .chip-blue { background: rgba(0,113,227,0.11); color: var(--blue); }
+  .chip-gold { background: rgba(255,149,0,0.13); color: var(--honey); }
+  .chip-violet { background: rgba(175,82,222,0.12); color: var(--violet); }
+  .chip-cyan { background: rgba(0,122,255,0.11); color: var(--cyan); }
+  .chip-red { background: rgba(255,59,48,0.11); color: var(--rose); }
 
   /* Pollinator Guest Banner */
   .pollinator-banner {
     display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    padding: 8px 20px; background: linear-gradient(90deg, rgba(14,165,233,0.18), rgba(168,85,247,0.18));
-    border-bottom: 1px solid rgba(56,189,248,0.32); font-size: 12px; flex-shrink: 0;
+    padding: 9px 20px; background: rgba(0, 113, 227, 0.08);
+    border-bottom: 1px solid rgba(0, 113, 227, 0.18); font-size: 12px; flex-shrink: 0;
   }
   .pollinator-banner.active { display: flex; }
 
   /* Workspace Body */
   .body { display: flex; flex: 1; min-height: 0; }
   .rail {
-    width: 246px; flex-shrink: 0; background: var(--rail);
+    width: 244px; flex-shrink: 0; background: var(--rail);
     border-right: 1px solid var(--rim-subtle);
     display: flex; flex-direction: column; justify-content: space-between;
   }
   .rail-scroll { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 18px; }
   .rail-hdr {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0 8px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-3);
+    padding: 0 10px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; color: var(--ink-3);
   }
   .rail-item {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 7px 10px; border-radius: 9px; color: var(--ink-2);
+    padding: 8px 11px; border-radius: 10px; color: var(--ink-2);
     border: 1px solid transparent; transition: 0.12s; cursor: pointer; margin-bottom: 2px;
   }
   .rail-item:hover { background: var(--glass-btn); color: var(--ink-1); }
-  .rail-item.active { background: rgba(79,124,255,0.15); border-color: rgba(79,124,255,0.36); color: var(--ink-1); font-weight: 600; }
-  .rail-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .rail-item.active { background: rgba(0, 113, 227, 0.10); color: var(--blue); font-weight: 600; }
+  .rail-item-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
   .rail-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
   .dot { width: 7px; height: 7px; border-radius: 99px; flex-shrink: 0; }
   .dot-sq { border-radius: 2.5px; }
   .rail-card {
-    margin: 12px; padding: 12px; border-radius: 12px;
-    background: var(--card); border: 1px solid var(--rim-subtle);
+    margin: 12px; padding: 12px 13px; border-radius: 14px;
+    background: var(--card); border: 1px solid var(--rim-subtle); box-shadow: var(--shadow-card);
     display: flex; flex-direction: column; gap: 5px;
   }
 
   .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .stage { flex: 1; overflow-y: auto; padding: 22px 28px 48px; display: flex; flex-direction: column; gap: 16px; }
-  .stage > * { width: 100%; max-width: 1240px; margin-left: auto; margin-right: auto; flex-shrink: 0; }
-  body.mode-everyday .stage { padding: 26px 32px 52px; gap: 18px; }
+  .stage { flex: 1; overflow-y: auto; padding: 26px 32px 52px; display: flex; flex-direction: column; gap: 18px; }
+  .stage > * { width: 100%; max-width: 1120px; margin-left: auto; margin-right: auto; flex-shrink: 0; }
   body.mode-everyday .stage > * { max-width: 1060px; }
   .mobile-only { display: none !important; }
   @media (max-width: 980px) { .mobile-only { display: flex !important; } }
-  .statusbar {
-    height: 32px; flex-shrink: 0; background: var(--void);
-    border-top: 1px solid var(--rim-subtle); padding: 0 20px;
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums;
-  }
+  /* Clean modern UX: hide permanent developer terminal statusbar; use floating Apple toast pill instead */
+  .statusbar { display: none; }
 
   /* Everyday Non-Tech View Components */
   .ev-hero {
@@ -291,11 +260,27 @@
   .ev-icon-box.doc { background: rgba(76, 184, 240, 0.12); border-color: rgba(76, 184, 240, 0.28); color: var(--cyan); }
   .ev-icon-box.txt { background: rgba(60, 207, 145, 0.12); border-color: rgba(60, 207, 145, 0.28); color: var(--emerald); }
   .ev-drop {
-    padding: 14px 18px; border-radius: 12px; background: var(--card);
-    border: 1px dashed var(--rim-medium); display: flex; align-items: center; justify-content: space-between;
+    padding: 15px 18px; border-radius: 14px; background: #f0f7ff;
+    border: 1.5px dashed #b6d8ff; display: flex; align-items: center; justify-content: space-between;
     gap: 14px; cursor: pointer; transition: 0.14s;
   }
-  .ev-drop:hover, .ev-drop.dragover { background: var(--elevated); border-color: var(--blue); border-style: solid; }
+  .ev-drop:hover, .ev-drop.dragover { background: #e6f2ff; border-color: var(--blue); border-style: solid; }
+  body.theme-dark .ev-drop { background: rgba(59,130,246,0.08); border-color: rgba(59,130,246,0.34); }
+  body.theme-dark .ev-drop:hover, body.theme-dark .ev-drop.dragover { background: rgba(59,130,246,0.14); border-color: var(--blue); }
+  .dropzone {
+    padding: 15px 18px; border-radius: 14px; background: #f0f7ff;
+    border: 1.5px dashed #b6d8ff; display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; cursor: pointer; transition: 0.14s;
+  }
+  .dropzone:hover, .dropzone.dragover { background: #e6f2ff; border-color: var(--blue); border-style: solid; }
+  body.theme-dark .dropzone { background: rgba(59,130,246,0.08); border-color: rgba(59,130,246,0.34); }
+  .ev-spotlight {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: min(380px, 38vw); padding: 8px 14px; border-radius: 999px;
+    background: var(--well); color: var(--ink-3); font-size: 12.5px; cursor: pointer;
+    border: 1px solid transparent; transition: 0.14s;
+  }
+  .ev-spotlight:hover { background: var(--elevated); color: var(--ink-1); }
   .ev-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
   .ev-shell.with-preview { grid-template-columns: minmax(0, 1fr) 320px; }
   .ev-card-choice {
@@ -304,16 +289,9 @@
   }
   .ev-card-choice:hover { background: var(--elevated); border-color: var(--rim-medium); }
   .ev-card-choice.active { background: rgba(0, 113, 227, 0.09); border-color: var(--blue); }
+  .ev-spotlight .kbd { background: var(--card); border-color: var(--rim-subtle); color: var(--ink-3); }
 
-  /* Apple / Google Spotlight Search Bar, Visual Folder Cards, 4x4 Recovery Words & Floating Toast */
-  .ev-spotlight {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    width: min(380px, 38vw); padding: 8px 14px; border-radius: 999px;
-    background: #ededf0; color: #86868b; font-size: 12.5px; cursor: pointer;
-    border: 1px solid transparent; transition: 0.14s;
-  }
-  .ev-spotlight:hover { background: #e5e5ea; color: #1d1d1f; }
-  .ev-spotlight .kbd { background: #ffffff; border-color: rgba(0,0,0,0.08); color: #86868b; }
+  /* Apple / Google Visual Folder Cards, 4x4 Recovery Words & Floating Toast */
   .ev-folders-grid {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 12px;
   }
@@ -382,15 +360,6 @@
   .page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .page-sub { font-size: 12px; color: var(--ink-2); margin-top: 3px; }
 
-  /* Upload Dropzone */
-  .dropzone {
-    padding: 15px 18px; border-radius: 15px; background: var(--card);
-    border: 1px dashed var(--rim-medium); box-shadow: var(--shadow-card);
-    display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    cursor: pointer; transition: 0.16s;
-  }
-  .dropzone:hover, .dropzone.dragover { background: var(--elevated); border-color: var(--blue); border-style: solid; }
-
   /* Split-Pane File Browser */
   .browser-shell {
     display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 14px; align-items: start;
@@ -426,14 +395,14 @@
   .file-meta { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
   .file-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
 
-  /* JetBrains 3D Stacked File Badges */
-  .badge-3d { position: relative; width: 36px; height: 36px; flex-shrink: 0; }
-  .badge-3d .b-back { position: absolute; top: 0; right: 0; width: 22px; height: 22px; border-radius: 6px; }
-  .badge-3d .b-mid { position: absolute; bottom: 0; left: 0; width: 22px; height: 22px; border-radius: 6px; }
+  /* Clean Apple File Type Squircle (unified across Everyday, Standard & Pro) */
+  .badge-3d {
+    width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+    background: rgba(0, 113, 227, 0.10); display: flex; align-items: center; justify-content: center;
+  }
+  .badge-3d .b-back, .badge-3d .b-mid { display: none; }
   .badge-3d .b-front {
-    position: absolute; top: 5px; left: 5px; width: 26px; height: 26px; border-radius: 6px;
-    background: #11101d; border: 1px solid rgba(255,255,255,0.22);
-    display: flex; align-items: center; justify-content: center; font-size: 9.5px; font-weight: 800; color: var(--ink-1);
+    font-size: 10px; font-weight: 700; letter-spacing: 0.02em; color: var(--blue);
   }
 
   /* Quick Preview Drawer */
@@ -451,44 +420,61 @@
   .meter { height: 6px; width: 100%; border-radius: 99px; background: var(--well); border: 1px solid var(--rim-subtle); overflow: hidden; }
   .meter-fill { height: 100%; border-radius: 99px; transition: width 0.25s; }
 
-  /* 3D Hive Canvas Wrapper */
-  .hive-stage { background: var(--void); border-radius: 16px; border: 1px solid var(--rim-medium); overflow: hidden; box-shadow: var(--shadow-float); }
-  .hive-hdr { padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .hive-canvas-slot { width: 100%; background: var(--void); position: relative; overflow: hidden; }
+  /* 3D Hive Showcase Card (Sleek dark 3D viewport framed inside clean Apple sheet) */
+  .hive-stage { background: #0b0d14; border-radius: 16px; border: 1px solid var(--rim-subtle); overflow: hidden; box-shadow: var(--shadow-card); }
+  .hive-hdr { padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .hive-canvas-slot { width: 100%; background: #0b0d14; position: relative; overflow: hidden; }
   canvas.hive-canvas { display: block; width: 100%; }
 
-  /* Modals */
+  /* Modals & Crisp Native-Look Inputs / Custom-Chevron Selects */
   .modal-backdrop {
-    position: fixed; inset: 0; background: rgba(6, 5, 12, 0.74); backdrop-filter: blur(10px);
-    display: none; align-items: flex-start; justify-content: center; padding-top: 7vh; z-index: 100;
+    position: fixed; inset: 0; background: rgba(29, 29, 31, 0.36); backdrop-filter: blur(12px);
+    display: none; align-items: flex-start; justify-content: center; padding-top: 8vh; z-index: 100;
   }
+  body.theme-dark .modal-backdrop { background: rgba(6, 7, 10, 0.72); }
   .modal-backdrop.open { display: flex; }
   .modal {
-    width: min(640px, 94vw); background: var(--card); border: 1px solid var(--rim-medium);
+    width: min(640px, 94vw); background: var(--card); border: 1px solid var(--rim-subtle);
     border-radius: 18px; box-shadow: var(--shadow-float); overflow: hidden;
     display: flex; flex-direction: column; max-height: 82vh;
   }
   .modal-hdr { padding: 15px 18px; border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 13px; }
+  .modal-body { padding: 16px 18px; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 13px; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   .field label { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
   .input, .select {
-    width: 100%; padding: 9px 12px; border-radius: 10px;
-    background: var(--well); border: 1px solid var(--rim-medium);
-    color: var(--ink-1); font-size: 13px; outline: none;
+    width: 100%; height: 36px; padding: 0 13px; border-radius: 10px;
+    background-color: var(--well); border: 1px solid transparent;
+    color: var(--ink-1); font-size: 13px; outline: none; transition: 0.14s;
   }
-  .input:focus, .select:focus { border-color: var(--blue); }
+  select.select {
+    -webkit-appearance: none !important; -moz-appearance: none !important; appearance: none !important;
+    padding: 0 34px 0 13px; cursor: pointer;
+    background-image: var(--select-arrow);
+    background-repeat: no-repeat;
+    background-position: right 11px center;
+    background-size: 13px 13px;
+  }
+  select.select::-ms-expand { display: none; }
+  select.select::picker-icon { display: none; }
+  .input:focus, select.select:focus { background-color: var(--card); border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14); }
   .search-input-lg {
-    width: 100%; padding: 14px 18px; font-size: 15px; background: transparent;
+    width: 100%; padding: 15px 18px; font-size: 15px; background: transparent;
     border: none; border-bottom: 1px solid var(--rim-subtle); color: var(--ink-1); outline: none;
   }
+  #search-results > * { flex-shrink: 0; }
   .search-hit {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 9px 14px; border-radius: 10px; cursor: pointer; transition: 0.1s;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap; flex-shrink: 0;
+    padding: 10px 12px; border-radius: 11px; cursor: pointer; transition: 0.12s; width: 100%; min-width: 0; overflow: hidden;
   }
-  .search-hit:hover, .search-hit.active { background: rgba(79,124,255,0.16); }
+  .search-hit:hover, .search-hit.active { background: rgba(0, 113, 227, 0.09); }
+  .search-hit-left { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; overflow: hidden; }
+  .search-hit-text { flex: 1; min-width: 0; overflow: hidden; }
+  .search-hit-title { font-size: 13px; font-weight: 600; color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .search-hit-sub { font-size: 11px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+  .search-hit-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .code-well {
-    padding: 9px 12px; border-radius: 9px; background: var(--well);
+    padding: 10px 13px; border-radius: 10px; background: var(--rail);
     border: 1px solid var(--rim-subtle); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11.5px; color: var(--ink-2); word-break: break-all;
   }
@@ -496,22 +482,22 @@
   .row-nowrap { display: flex; align-items: center; gap: 8px; }
   .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(265px, 1fr)); gap: 12px; }
-  .tab-bar { display: flex; gap: 6px; padding: 4px; background: var(--well); border-radius: 10px; border: 1px solid var(--rim-subtle); }
-  .tab-opt { flex: 1; padding: 7px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--ink-2); text-align: center; }
-  .tab-opt.active { background: var(--elevated); color: var(--ink-1); }
+  .tab-bar { display: flex; gap: 4px; padding: 3px; background: var(--well); border-radius: 10px; }
+  .tab-opt { flex: 1; padding: 7px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--ink-2); text-align: center; transition: 0.14s; }
+  .tab-opt.active { background: var(--card); color: var(--ink-1); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
 
   /* Mobile Phone PWA Bottom Navigation Bar */
   .mobile-nav {
-    display: none; flex-shrink: 0; background: rgba(16,15,27,0.96);
+    display: none; flex-shrink: 0; background: var(--rail);
     border-top: 1px solid var(--rim-subtle);
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     justify-content: space-around; align-items: center; z-index: 20;
   }
   .mobile-nav-btn {
     display: flex; flex-direction: column; align-items: center; gap: 2px;
-    padding: 4px 12px; border-radius: 10px; font-size: 10.5px; font-weight: 600; color: var(--ink-3);
+    padding: 6px 14px; border-radius: 10px; font-size: 11px; font-weight: 600; color: var(--ink-3);
   }
-  .mobile-nav-btn.active { color: var(--honey); background: rgba(251,191,36,0.12); }
+  .mobile-nav-btn.active { color: var(--blue); background: rgba(0,113,227,0.10); }
 
   @media (max-width: 980px) {
     .rail { display: none; }
@@ -566,6 +552,9 @@
         <button class="mode-seg-btn" id="mode-btn-standard" onclick="setMode('standard')">Standard</button>
         <button class="mode-seg-btn" id="mode-btn-pro" onclick="setMode('pro')">Pro</button>
       </div>
+      <button class="icon-btn" id="theme-toggle-btn" onclick="toggleTheme()" title="Toggle Light / Dark appearance">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
       <button class="btn btn-primary" id="top-cta" onclick="handleTopCta()">Upload</button>
     </div>
   </header>
@@ -619,10 +608,10 @@
 
   <!-- Mobile Phone Bottom Bar -->
   <nav class="mobile-nav" id="mobile-nav">
-    <button class="mobile-nav-btn active" data-tab="files" onclick="setTab('files')"><span>📁</span><span>Files</span></button>
-    <button class="mobile-nav-btn" data-tab="groups" onclick="setTab('groups')"><span>🐝</span><span>Groups</span></button>
-    <button class="mobile-nav-btn" data-tab="hive" onclick="setTab('hive')"><span>🍯</span><span>Hive 3D</span></button>
-    <button class="mobile-nav-btn" data-tab="settings" onclick="setTab('settings')"><span>⚙️</span><span>Settings</span></button>
+    <button class="mobile-nav-btn active" data-tab="files" onclick="setTab('files')"><span>Files</span></button>
+    <button class="mobile-nav-btn" data-tab="groups" onclick="setTab('groups')"><span>Groups</span></button>
+    <button class="mobile-nav-btn" data-tab="hive" onclick="setTab('hive')"><span>Hive 3D</span></button>
+    <button class="mobile-nav-btn" data-tab="settings" onclick="setTab('settings')"><span>Settings</span></button>
   </nav>
 </div>
 
@@ -660,9 +649,9 @@
       <div class="field">
         <label>Default Storage Lane</label>
         <select class="select" id="new-space-vis">
-          <option value="common">🌐 Common · Shared with Group &amp; Pollinators (RS-replicated)</option>
-          <option value="private_vault">🔒 Private Vault · Zero-Knowledge (Only You can read; RS-sharded on group)</option>
-          <option value="local_only">💻 Local Only · Stays strictly on this Mac</option>
+          <option value="common">Common — Shared with Group &amp; Guests</option>
+          <option value="private_vault">Private Vault — Zero-Knowledge (Only You)</option>
+          <option value="local_only">Local Only — Stays on This Device</option>
         </select>
       </div>
       <div class="field">
@@ -725,7 +714,7 @@
 <div class="modal-backdrop" id="modal-identity" onclick="if(event.target===this) closeModals()">
   <div class="modal">
     <div class="modal-hdr">
-      <strong style="font-size:15px">🐝 Colony Identity &amp; 🦋 Pollinator Guest Passes</strong>
+      <strong style="font-size:15px">Colony Identity &amp; Guest Passes</strong>
       <button class="btn btn-sm" onclick="closeModals()">✕</button>
     </div>
     <div class="modal-body" id="identity-modal-body"></div>
@@ -744,12 +733,12 @@
       <div class="field">
         <label>Device Class</label>
         <select class="select" id="dev-class">
-          <option value="mac_desktop">🖥 Mac Desktop (Mac Studio / Mac mini — 100% base weight)</option>
-          <option value="mac_laptop" selected>💻 MacBook (MacBook Pro / Air — 92% base weight)</option>
-          <option value="linux_server_nas">🗄 Home NAS / Linux Server (96% base weight)</option>
-          <option value="cloud_witness">🛰 Cloud Witness (B2 / R2 / S3 / VPS — 24/7 quorum)</option>
-          <option value="phone">📱 Phone (iPhone / Android — ClientOnly / low weight)</option>
-          <option value="windows_desktop">🪟 Windows PC (80% base weight)</option>
+          <option value="mac_desktop">Mac Desktop (Mac Studio / Mac mini — 100% weight)</option>
+          <option value="mac_laptop" selected>MacBook (MacBook Pro / Air — 92% weight)</option>
+          <option value="linux_server_nas">Home NAS / Linux Server (96% weight)</option>
+          <option value="cloud_witness">Cloud Witness (B2 / R2 / S3 / VPS — 24/7 quorum)</option>
+          <option value="phone">Phone (iPhone / Android — ClientOnly)</option>
+          <option value="windows_desktop">Windows PC (80% weight)</option>
         </select>
       </div>
       <div class="field">
@@ -771,7 +760,7 @@
 <!-- 6. Passcode Lock Modal -->
 <div class="modal-backdrop" id="modal-lock">
   <div class="modal" style="max-width:400px">
-    <div class="modal-hdr"><strong style="font-size:15px">🔒 S3-Hive Locked</strong></div>
+    <div class="modal-hdr"><strong style="font-size:15px">S3-Hive Locked</strong></div>
     <div class="modal-body">
       <p style="color:var(--ink-2);font-size:12px">Enter the LAN Web Passcode (or open a Pollinator Pass link) to access this hive.</p>
       <input class="input" id="lock-passcode" type="password" placeholder="Enter passcode…" onkeydown="if(event.key==='Enter') submitUnlock()" />
@@ -790,6 +779,7 @@ const S = {
   tab: 'files',
   mode: ['everyday', 'standard', 'pro'].includes(savedUiMode) ? savedUiMode : 'everyday',
   tech: savedUiMode === 'pro',
+  dark: localStorage.getItem('s3hive_theme') === 'dark',
   bucket: '',
   prefix: '',
   scope: localStorage.getItem('s3hive_scope') || 'common', // 'common' | 'private_vault' | 'local_only'
@@ -839,8 +829,21 @@ function ico(name, cls = 'ico') {
     refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
     key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
     plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
+    server: '<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>',
+    cloud: '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>',
+    phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>',
+    sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
   };
   return `<svg class="${cls}" viewBox="0 0 24 24">${p[name] || ''}</svg>`;
+}
+
+function toggleTheme() {
+  S.dark = !S.dark;
+  localStorage.setItem('s3hive_theme', S.dark ? 'dark' : 'light');
+  renderChrome();
+  toast(S.dark ? 'Switched to Dark appearance' : 'Switched to Light appearance');
 }
 
 function apiHeaders(extra = {}) {
@@ -871,14 +874,12 @@ function toast(msg, err = false) {
   document.getElementById('toast-msg').textContent = msg;
   document.getElementById('toast-dot').style.background = err ? 'var(--rose)' : 'var(--emerald)';
   if (!err) S.burst = 1.0;
-  if (isEveryday()) {
-    const ft = document.getElementById('ev-float-toast');
-    if (ft) {
-      ft.textContent = msg;
-      ft.className = 'ev-float-toast show' + (err ? ' err' : '');
-      clearTimeout(floatToastTimer);
-      floatToastTimer = setTimeout(() => ft.classList.remove('show'), 2800);
-    }
+  const ft = document.getElementById('ev-float-toast');
+  if (ft) {
+    ft.textContent = msg;
+    ft.className = 'ev-float-toast show' + (err ? ' err' : '');
+    clearTimeout(floatToastTimer);
+    floatToastTimer = setTimeout(() => ft.classList.remove('show'), 2800);
   }
 }
 
@@ -915,7 +916,10 @@ function scopeChip(v) {
   return `<span class="chip chip-green">${ico('globe')} Common</span>`;
 }
 function deviceIcon(cls) {
-  return { mac_desktop:'🖥', mac_laptop:'💻', linux_server_nas:'🗄', cloud_witness:'🛰', windows_desktop:'🪟', phone:'📱', edge_virtual:'☁️' }[cls] || '💻';
+  if (cls === 'linux_server_nas') return ico('server');
+  if (cls === 'cloud_witness' || cls === 'edge_virtual') return ico('cloud');
+  if (cls === 'phone') return ico('phone');
+  return ico('laptop');
 }
 function deviceWeight(dp) {
   if (!dp) return 0.9;
@@ -1102,6 +1106,9 @@ function renderChrome() {
   const pol = isPollinator();
   const ev = isEveryday();
   document.body.classList.toggle('mode-everyday', ev);
+  document.body.classList.toggle('theme-dark', S.dark);
+  const tbtn = document.getElementById('theme-toggle-btn');
+  if (tbtn) tbtn.innerHTML = ico(S.dark ? 'sun' : 'moon');
 
   const tabs = pol
     ? (ev ? [['files','Shared Files']] : [['files','Common Files'],['hive','Hive 3D']])
@@ -1213,7 +1220,7 @@ function renderChrome() {
   document.getElementById('rail-spaces').innerHTML = S.buckets.map(b => {
     const active = S.tab === 'files' && S.bucket === b.name;
     const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--cyan)' : 'var(--emerald)');
-    const label = ev ? humanizeName(b.name) : b.name;
+    const label = S.tech ? b.name : humanizeName(b.name);
     return `<div class="rail-item ${active?'active':''}" onclick="selectBucket('${esc(b.name)}','')">
       <div class="rail-item-left">${ev ? '' : `<span class="dot dot-sq" style="background:${dotCol}"></span>`}<span class="rail-name">${esc(label)}</span></div>
       <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count}</span>
@@ -1442,8 +1449,8 @@ function renderEverydayFilesView() {
   `).join('');
 
   const spaceSelect = S.buckets.length > 1 ? `
-    <select class="select mobile-only" style="width:auto;padding:6px 10px;font-size:12px" onchange="selectBucket(this.value,'')">
-      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(bk.name)} (${bk.object_count})</option>`).join('')}
+    <select class="select mobile-only" style="width:auto;font-size:12px" onchange="selectBucket(this.value,'')">
+      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(humanizeName(bk.name))} (${bk.object_count})</option>`).join('')}
     </select>` : '';
 
   const uploadBanner = S.uploadPct !== null ? `
@@ -1801,7 +1808,7 @@ function renderEverydaySafetyView() {
       <div class="row">
         <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilyPhotos" />
         <select class="select" id="sf-bucket" style="width:auto">
-          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(bk.name)}</option>`).join('') || '<option value="hive-media">hive-media</option>'}
+          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="hive-media">Hive Media</option>'}
         </select>
         <select class="select" id="sf-scope" style="width:auto">
           <option value="common">Shared Drive</option>
@@ -1814,7 +1821,7 @@ function renderEverydaySafetyView() {
       ${S.syncFolders.length ? S.syncFolders.map(r => `
         <div class="row-between" style="padding:10px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
           <div style="min-width:0">
-            <div style="font-weight:600;font-size:12.5px">${esc(r.local_path)} → ${esc(r.bucket)}</div>
+            <div style="font-weight:600;font-size:12.5px">${esc(r.local_path)} → ${esc(humanizeName(r.bucket))}</div>
             <div style="font-size:11px;color:var(--ink-3);margin-top:2px">${r.enabled ? 'Syncing automatically' : 'Paused'}${r.last_synced_at ? ' · Last checked ' + new Date(r.last_synced_at).toLocaleTimeString() : ''}</div>
           </div>
           <div class="row">
@@ -1885,8 +1892,8 @@ function renderFilesView() {
 
   // Mobile space selector (visible when sidebar is collapsed)
   const spaceSelect = S.buckets.length > 1 ? `
-    <select class="select mobile-only" style="width:auto;padding:6px 10px;font-size:12px" onchange="selectBucket(this.value,'')">
-      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(bk.name)} (${bk.object_count})</option>`).join('')}
+    <select class="select mobile-only" style="width:auto;font-size:12px" onchange="selectBucket(this.value,'')">
+      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(humanizeName(bk.name))} (${bk.object_count})</option>`).join('')}
     </select>` : '';
 
   // Strict 3-Lane Privacy Switcher (Common != Private != Local!)
@@ -1913,7 +1920,7 @@ function renderFilesView() {
         <span class="tree-title" style="padding:0">FOLDERS</span>
         ${(!pol || S.scope==='common') ? `<button style="color:var(--blue);font-size:11px;font-weight:600" onclick="promptNewFolder()">+ Folder</button>` : ''}
       </div>
-      <div class="tree-node ${S.prefix===''?'active':''}" onclick="openFolder('')">${ico('folder')} ${esc(b.bucket)} (root)</div>
+      <div class="tree-node ${S.prefix===''?'active':''}" onclick="openFolder('')">${ico('folder')} ${esc(S.tech ? b.bucket : humanizeName(b.bucket))} (root)</div>
       ${b.all_folder_paths.map(p => {
         const depth = p.split('/').filter(Boolean).length - 1;
         const name = p.replace(/\/$/,'').split('/').pop();
@@ -1931,8 +1938,8 @@ function renderFilesView() {
   let listRows = '';
   if (b.vault_locked) {
     listRows = `<div style="padding:36px 20px;text-align:center">
-      <div style="font-size:30px;margin-bottom:8px">${pol ? '🦋 🔒' : '🔒'}</div>
-      <div style="font-weight:700;font-size:14.5px">${pol ? 'Hidden from Pollinator Visitors' : 'Zero-Knowledge Private Vault (Owned by Another Bee)'}</div>
+      <div class="ev-icon-box" style="width:48px;height:48px;border-radius:14px;margin:0 auto 12px;background:rgba(125,76,219,0.10);color:var(--violet)">${ico('lock')}</div>
+      <div style="font-weight:700;font-size:14.5px">${pol ? 'Hidden from Pollinator Visitors' : 'Zero-Knowledge Private Vault (Owned by Another Member)'}</div>
       <div style="color:var(--ink-2);font-size:12px;margin-top:6px;max-width:460px;margin-inline:auto">
         ${pol
           ? 'Files uploaded to Private or Local lanes are strictly private to their uploader. Switch back to the Common tab to browse shared colony files.'
@@ -2052,13 +2059,13 @@ function renderFilesView() {
   return `
     <div class="page-hdr">
       <div>
-        <div class="page-title">${esc(b.bucket)} ${scopeChip(S.scope)}</div>
+        <div class="page-title">${esc(S.tech ? b.bucket : humanizeName(b.bucket))} ${scopeChip(S.scope)}</div>
         <div class="page-sub">${b.total_files} file(s) in this lane · ${fmtBytes(b.total_bytes)} · ${b.peer_vault_shards_hosted > 0 ? `hosting ${b.peer_vault_shards_hosted} opaque peer vault shards · ` : ''}11+ nines durability</div>
       </div>
       <div class="row">
         ${spaceSelect}
-        ${!pol ? `<button class="btn btn-cyan btn-sm" onclick="openIdentityModal()">🦋 Preview as Pollinator</button>` : ''}
-        ${canUploadHere ? `<button class="btn btn-sm" onclick="promptNewFolder()">+ Folder</button>` : ''}
+        ${!pol ? `<button class="btn btn-sm" onclick="openIdentityModal()">${ico('users')} Guest Preview</button>` : ''}
+        ${canUploadHere ? `<button class="btn btn-sm" onclick="promptNewFolder()">${ico('plus')} New Folder</button>` : ''}
       </div>
     </div>
 
@@ -2066,16 +2073,16 @@ function renderFilesView() {
 
     ${canUploadHere ? `
     <div class="dropzone" id="dropzone" onclick="document.getElementById('hidden-file-input').click()">
-      <div class="row-nowrap" style="gap:14px">
-        <div style="font-size:24px">${S.scope==='private_vault'?'🔒':S.scope==='local_only'?'💻':'🌐'}</div>
+      <div class="row-nowrap" style="gap:12px">
+        <div style="color:var(--blue);display:flex">${ico('upload','ico ico-lg')}</div>
         <div>
-          <div style="font-weight:600;font-size:13.5px">Drop files into <strong>${S.scope==='private_vault'?'Private (Only Me)':S.scope==='local_only'?'Local Only':'Common (Shared)'}</strong> — or tap to choose</div>
-          <div style="color:var(--ink-2);font-size:11.5px;margin-top:3px">${laneHint}</div>
+          <div style="font-weight:600;font-size:13.5px">Drop files into <strong>${S.scope==='private_vault'?'Private (Only Me)':S.scope==='local_only'?'Local Only':'Common (Shared)'}</strong> — or click to browse</div>
+          <div style="color:var(--ink-2);font-size:11.5px;margin-top:2px">${laneHint}</div>
         </div>
       </div>
       <div class="row">
-        <button class="btn btn-cyan" onclick="event.stopPropagation();document.getElementById('hidden-photo-input').click()">📷 Photo Backup</button>
-        <span class="btn btn-primary">Choose Files…</span>
+        <button class="btn btn-sm" onclick="event.stopPropagation();document.getElementById('hidden-photo-input').click()">${ico('camera')} Photo Backup</button>
+        <span class="btn btn-primary btn-sm">Choose Files</span>
       </div>
     </div>` : ''}
 
@@ -2120,11 +2127,11 @@ function renderGroupsView() {
     </div>
 
     <!-- Pollinator Guest Passes Section -->
-    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px;border-color:rgba(56,189,248,0.28)">
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
         <div>
-          <div class="row"><span class="chip chip-cyan">🦋 Pollinator Passes</span><strong style="font-size:14.5px">Invite Visitors (Common Spaces Only)</strong></div>
-          <div class="page-sub">Pollinators visit your hive via a direct link on Mac or iPhone. They can browse/share Common files, and NEVER see your Private Vault or Local files.</div>
+          <div class="row"><span class="chip chip-blue">${ico('users')} Pollinator Passes</span><strong style="font-size:14.5px">Invite Visitors (Common Spaces Only)</strong></div>
+          <div class="page-sub">Pollinators visit your hive via a direct link on Mac or iPhone. They can browse or share Common files and never see Private Vault or Local files.</div>
         </div>
       </div>
       <div class="row">
@@ -2138,22 +2145,22 @@ function renderGroupsView() {
           <option value="168" selected>7 Days</option>
           <option value="0">No Expiry</option>
         </select>
-        <button class="btn btn-cyan" onclick="submitIssuePollinator()">+ Issue Pollinator Pass</button>
+        <button class="btn btn-primary" onclick="submitIssuePollinator()">${ico('link')} Issue Pass</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
         ${S.pollinators.length ? S.pollinators.map(pass => {
           const link = `${baseWeb}?pass=${encodeURIComponent(pass.pass_id)}`;
-          return `<div style="padding:10px 13px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <div style="min-width:0">
+          return `<div style="padding:11px 14px;border-radius:12px;background:var(--rail);border:1px solid var(--rim-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div style="min-width:0;flex:1">
               <div class="row">
-                <strong>🦋 ${esc(pass.guest_name)}</strong>
-                <span class="chip ${pass.revoked?'chip-red':'chip-cyan'}">${pass.revoked?'Revoked':esc(pass.pass_id)}</span>
+                <strong>${esc(pass.guest_name)}</strong>
+                <span class="chip ${pass.revoked?'chip-red':'chip-blue'}">${pass.revoked?'Revoked':esc(pass.pass_id)}</span>
                 <span class="chip">${pass.can_upload_common?'Upload + View Common':'View Common Only'}</span>
               </div>
               <div style="font-size:11px;color:var(--ink-3);margin-top:3px;word-break:break-all">${esc(link)}</div>
             </div>
             <div class="row">
-              ${!pass.revoked ? `<button class="btn btn-sm btn-cyan" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview As</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview</button>` : ''}
               ${!pass.revoked ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(link)}');toast('Copied Pollinator Pass URL!')">Copy Link</button>` : ''}
               ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Revoke</button>` : ''}
             </div>
@@ -2165,7 +2172,7 @@ function renderGroupsView() {
     <div class="panel panel-pad">
       <div class="row-between" style="margin-bottom:8px">
         <div class="row">
-          <span class="chip ${p.iroh_online ? 'chip-green' : 'chip-gold'}">${p.iroh_online ? '🌐 iroh NAT-P2P Online' : '📡 LAN Multicast Only'}</span>
+          <span class="chip ${p.iroh_online ? 'chip-green' : 'chip-gold'}">${p.iroh_online ? 'iroh NAT-P2P Online' : 'LAN Discovery Only'}</span>
           <strong>This Device's Internet P2P Identity</strong>
         </div>
         ${p.iroh_node_id ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(p.iroh_node_id)}');toast('Copied iroh EndpointId')">Copy Peer ID</button>` : ''}
@@ -2257,10 +2264,10 @@ function renderHiveView() {
     </div>` : ''}
 
     ${st?.durability?.quorum_warning ? `
-    <div class="panel panel-pad" style="border-color:rgba(245,158,11,0.55);background:rgba(245,158,11,0.08)">
+    <div class="panel panel-pad" style="border-color:rgba(178,80,0,0.22);background:rgba(255,149,0,0.07)">
       <div class="row-between">
         <div>
-          <strong style="color:var(--amber)">⚠️ Honest Correlated-Failure Advisory</strong>
+          <strong style="color:var(--amber)">Correlated-Failure Advisory</strong>
           <div style="font-size:12px;color:var(--ink-1);margin-top:3px">${esc(st.durability.quorum_warning)}</div>
         </div>
         ${!pol ? `<button class="btn btn-gold btn-sm" onclick="setTab('settings')">+ Attach S3 Cloud Witness</button>` : ''}
@@ -2268,17 +2275,17 @@ function renderHiveView() {
     </div>` : ''}
 
     ${!pol ? `
-    <div class="panel panel-pad row-between" style="border-color:rgba(251,191,36,0.28)">
+    <div class="panel panel-pad row-between">
       <div>
-        <strong>⚡ Device-Aware Weightage, Live OS Telemetry &amp; Maintenance</strong>
+        <strong>Device-Aware Weightage, Live OS Telemetry &amp; Maintenance</strong>
         <div class="page-sub">Live disk capacity, AC/battery power, OS uptime &amp; NVMe SMART wear automatically steer shards onto prime devices &amp; off aging drives.</div>
       </div>
       <div class="row">
-        <button class="btn" onclick="openAddDeviceModal()">+ Add Device</button>
-        <button class="btn btn-gold" onclick="triggerYouthMigration()">⚡ Move Data to Newer</button>
-        <button class="btn btn-cyan" onclick="triggerRefreshTelemetry()">📡 Refresh OS Telemetry</button>
-        <button class="btn" onclick="triggerOrphanGc()">🧹 Reclaim Orphans (GC)</button>
-        ${S.tech ? `<button class="btn btn-red" onclick="triggerBitRot()">Inject Bit-Rot</button><button class="btn btn-green" onclick="triggerHeal()">Heal Swarm</button>` : ''}
+        <button class="btn btn-sm" onclick="openAddDeviceModal()">${ico('plus')} Add Device</button>
+        <button class="btn btn-sm btn-primary" onclick="triggerYouthMigration()">Move Data to Newer</button>
+        <button class="btn btn-sm" onclick="triggerRefreshTelemetry()">${ico('refresh')} Refresh Telemetry</button>
+        <button class="btn btn-sm" onclick="triggerOrphanGc()">Reclaim Orphans (GC)</button>
+        ${S.tech ? `<button class="btn btn-sm btn-red" onclick="triggerBitRot()">Inject Bit-Rot</button><button class="btn btn-sm btn-green" onclick="triggerHeal()">Heal Swarm</button>` : ''}
       </div>
     </div>` : ''}
 
@@ -2290,24 +2297,25 @@ function renderHiveView() {
         const aging = isAgingDevice(dp);
         const clientOnly = dp.storage_eligible === false;
         const ageTxt = (dp.age_years ?? 0.5).toFixed(1) + ' yr';
-        const badgeCls = !up ? 'chip-red' : clientOnly ? 'chip-violet' : aging ? 'chip-gold' : wt >= 80 ? 'chip-green' : 'chip-cyan';
+        const badgeCls = !up ? 'chip-red' : clientOnly ? 'chip-violet' : aging ? 'chip-gold' : wt >= 80 ? 'chip-green' : 'chip-blue';
         const badgeLbl = !up ? 'Offline' : clientOnly ? 'Client Only' : aging ? 'Aging · Migrate' : wt >= 80 ? 'Prime' : 'Healthy';
         const diskUsedPct = dp.disk_total_bytes > 0 ? Math.round(((dp.disk_total_bytes - (dp.disk_free_bytes||0)) / dp.disk_total_bytes) * 100) : null;
-        const pwrBadge = dp.on_ac_power === true ? '⚡ AC' : (dp.on_ac_power === false ? `🔋 ${dp.battery_percent ?? '?'}%` : '');
-        const upBadge = dp.os_uptime_hours > 0 ? `⏱ ${dp.os_uptime_hours.toFixed(1)}h` : '';
+        const pwrBadge = dp.on_ac_power === true ? 'AC' : (dp.on_ac_power === false ? `Bat ${dp.battery_percent ?? '?'}%` : '');
+        const upBadge = dp.os_uptime_hours > 0 ? `${dp.os_uptime_hours.toFixed(1)}h up` : '';
         const smartBadge = dp.smart_wear_percent != null ? `<span class="chip ${dp.smart_wear_percent >= 75 ? 'chip-red' : ''}">SMART ${dp.smart_wear_percent}%</span>` : '';
-        return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px;${aging&&up?'border-color:rgba(245,158,11,0.42)':''}">
+        return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:9px">
           <div class="row-between" style="flex-wrap:nowrap">
             <div class="row" style="min-width:0;flex:1">
               <span class="dot" style="background:${!up?'var(--rose)':clientOnly?'var(--violet)':aging?'var(--amber)':'var(--emerald)'}"></span>
-              <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${deviceIcon(dp.device_class)} ${esc(dp.model_name || n.id)}</strong>
+              <span style="color:var(--ink-2);display:flex">${deviceIcon(dp.device_class)}</span>
+              <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(dp.model_name || n.id)}</strong>
               <span class="chip ${badgeCls}">${badgeLbl}</span>
               ${smartBadge}
             </div>
             ${!pol && S.tech ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" style="flex-shrink:0" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3);flex-shrink:0">${esc(n.zone || n.id)}</span>`}
           </div>
-          <div class="row-between" style="font-size:11.5px;color:var(--ink-2)">
-            <span>Age: <strong>${ageTxt}</strong> · Weight: <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong>${diskUsedPct!==null?` · 💾 ${diskUsedPct}%`:''}${pwrBadge?` · ${pwrBadge}`:''}${upBadge?` · ${upBadge}`:''}</span>
+          <div class="row-between tnum" style="font-size:11.5px;color:var(--ink-2)">
+            <span>Age <strong>${ageTxt}</strong> · Weight <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong>${diskUsedPct!==null?` · Disk ${diskUsedPct}%`:''}${pwrBadge?` · ${pwrBadge}`:''}${upBadge?` · ${upBadge}`:''}</span>
             <span>${clientOnly ? '0 shards (client)' : `${n.shard_count} shards (${fmtBytes(n.bytes_stored)})`}</span>
           </div>
           <div class="meter"><div class="meter-fill" style="width:${wt}%;background:${!up?'var(--rose)':clientOnly?'var(--violet)':aging?'var(--amber)':'var(--emerald)'}"></div></div>
@@ -2376,12 +2384,13 @@ function renderApiView() {
 function renderSettingsView() {
   const v = S.vault || {};
   const p = S.p2p || {};
+  const words = (v.recovery_phrase || '').trim().split(/[\s-]+/).filter(Boolean);
   return `
-    <div class="page-hdr"><div><div class="page-title">Settings</div><div class="page-sub">Configure Bee Identity, Simple vs Pro mode, Zero-Knowledge Private Vault recovery, and iPhone PWA access.</div></div></div>
+    <div class="page-hdr"><div><div class="page-title">Settings</div><div class="page-sub">Configure display name, interface mode, Zero-Knowledge Private Vault recovery, folder sync, and offsite cloud witness.</div></div></div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
-        <div><strong>🐝 Your Colony Bee Display Name</strong><div class="page-sub">Shown on files you upload so family/friends know who shared each file.</div></div>
+        <div><strong>Your Member Display Name</strong><div class="page-sub">Shown on files you upload so family and teammates know who shared each file.</div></div>
         <span class="chip chip-gold">${esc(S.viewer?.bee_id || '')}</span>
       </div>
       <div class="row">
@@ -2391,7 +2400,7 @@ function renderSettingsView() {
     </div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
-      <div><strong>Interface View</strong><div class="page-sub">Choose the complexity level that fits how you use S3-Hive.</div></div>
+      <div><strong>Interface View</strong><div class="page-sub">Choose the workspace layout that fits how you use S3-Hive.</div></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
         <button class="ev-card-choice ${S.mode==='everyday'?'active':''}" onclick="setMode('everyday')">
           <div class="row-between"><strong>Everyday</strong>${S.mode==='everyday'?'<span class="chip chip-blue">Active</span>':''}</div>
@@ -2399,7 +2408,7 @@ function renderSettingsView() {
         </button>
         <button class="ev-card-choice ${S.mode==='standard'?'active':''}" onclick="setMode('standard')">
           <div class="row-between"><strong>Standard</strong>${S.mode==='standard'?'<span class="chip chip-blue">Active</span>':''}</div>
-          <div style="font-size:11.5px;color:var(--ink-2);line-height:1.4">Family cloud drive with live 3D Hive visualization, Pollinator passes &amp; device telemetry.</div>
+          <div style="font-size:11.5px;color:var(--ink-2);line-height:1.4">Family cloud drive with live 3D Hive visualization, guest passes &amp; device telemetry.</div>
         </button>
         <button class="ev-card-choice ${S.mode==='pro'?'active':''}" onclick="setMode('pro')">
           <div class="row-between"><strong>Pro Workbench</strong>${S.mode==='pro'?'<span class="chip chip-blue">Active</span>':''}</div>
@@ -2408,26 +2417,28 @@ function renderSettingsView() {
       </div>
     </div>
 
-    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
       <div class="row-between">
-        <div><strong>🔒 Zero-Knowledge Personal Vault Key (16-Word · 128-bit Argon2id)</strong><div class="page-sub">Private files are encrypted with this 16-word recovery phrase (Argon2id hardened, sealed 0600 keystore) BEFORE Reed-Solomon sharding. Save it to unlock your Private files on a new Mac or phone!</div></div>
-        <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
+        <div><strong>Zero-Knowledge Private Vault Key (16-Word · Argon2id)</strong><div class="page-sub">Private files are encrypted with this 16-word recovery phrase before Reed-Solomon sharding. Save it to unlock your Private files on a new device.</div></div>
+        <div class="row">
+          <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
+          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 16-word Private Vault recovery phrase')">Copy Key</button>
+        </div>
       </div>
-      <div class="code-well row-between">
-        <span>${esc(v.recovery_phrase || '')}</span>
-        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 16-word Private Vault recovery phrase')">Copy Phrase</button>
-      </div>
+      ${words.length ? `<div class="ev-words-grid">
+        ${words.map((w, i) => `<div class="ev-word-pill"><span class="ev-word-num">${String(i+1).padStart(2,'0')}</span><strong style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px">${esc(w)}</strong></div>`).join('')}
+      </div>` : ''}
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Restore on another Mac: paste your 16-word recovery phrase…" style="flex:1" />
+        <input class="input" id="recover-phrase-input" placeholder="Restore on another device: paste your 16-word recovery phrase…" style="flex:1" />
         <button class="btn btn-primary" onclick="submitRecoverVault()">Restore Vault</button>
       </div>
     </div>
 
     <!-- Bidirectional Local Folder Sync Card -->
-    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px;border-color:rgba(56,189,248,0.32)">
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
         <div>
-          <div class="row"><span class="chip chip-cyan">📁 Dropbox-Style Sync</span><strong>Bidirectional Local Folder Sync (Finder / Linux ↔ S3-Hive)</strong></div>
+          <div class="row"><span class="chip chip-blue">Folder Sync</span><strong>Bidirectional Local Folder Sync (Finder / Linux ↔ S3-Hive)</strong></div>
           <div class="page-sub">Automatically keeps any local folder in 2-way sync every 5s using 3-way BLAKE3 merge, atomic writes, and zero-data-loss <code>.sync-conflict</code> preservation.</div>
         </div>
         <span class="chip">${S.syncFolders.length} Rule(s)</span>
@@ -2435,33 +2446,33 @@ function renderSettingsView() {
       <div class="row">
         <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilySync" />
         <select class="select" id="sf-bucket" style="width:auto">
-          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(bk.name)}</option>`).join('') || '<option value="hive-media">hive-media</option>'}
+          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="hive-media">Hive Media</option>'}
         </select>
         <select class="select" id="sf-scope" style="width:auto">
-          <option value="common">🌐 Common</option>
-          <option value="private_vault">🔒 Private</option>
-          <option value="local_only">💻 Local</option>
+          <option value="common">Common</option>
+          <option value="private_vault">Private</option>
+          <option value="local_only">Local</option>
         </select>
         <input class="input" id="sf-prefix" style="flex:1;min-width:100px" placeholder="optional prefix/" />
-        <button class="btn btn-cyan" onclick="submitAddSyncFolder()">+ Sync Folder</button>
+        <button class="btn btn-primary" onclick="submitAddSyncFolder()">+ Sync Folder</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
         ${S.syncFolders.length ? S.syncFolders.map(r => `
-          <div style="padding:10px 13px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div style="padding:11px 14px;border-radius:11px;background:var(--well);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
             <div style="min-width:0">
               <div class="row">
-                <strong>📁 ${esc(r.local_path)}</strong>
+                <strong>${esc(r.local_path)}</strong>
                 <span style="color:var(--ink-3)">↔</span>
-                <span class="chip chip-blue">${esc(r.bucket)}${r.prefix ? '/' + esc(r.prefix) : ''}</span>
+                <span class="chip chip-blue">${esc(humanizeName(r.bucket))}${r.prefix ? '/' + esc(r.prefix) : ''}</span>
                 ${scopeChip(r.scope)}
                 <span class="chip ${r.enabled ? 'chip-green' : 'chip-gold'}">${r.enabled ? 'Active' : 'Paused'}</span>
               </div>
               <div style="font-size:11px;color:var(--ink-3);margin-top:4px">
-                Last sync: ${r.last_synced_at ? new Date(r.last_synced_at).toLocaleTimeString() : 'pending'} · ↑${r.last_uploaded||0} uploaded · ↓${r.last_downloaded||0} downloaded · 🗑${r.last_deleted||0} deleted · ⚠${r.last_conflicts||0} conflicts
+                Last sync: ${r.last_synced_at ? new Date(r.last_synced_at).toLocaleTimeString() : 'pending'} · ${r.last_uploaded||0} up · ${r.last_downloaded||0} down · ${r.last_deleted||0} deleted · ${r.last_conflicts||0} conflicts
               </div>
             </div>
             <div class="row">
-              <button class="btn btn-sm btn-cyan" onclick="runSyncFolderNow('${esc(r.id)}')">Sync Now</button>
+              <button class="btn btn-sm btn-primary" onclick="runSyncFolderNow('${esc(r.id)}')">Sync Now</button>
               <button class="btn btn-sm" onclick="toggleSyncFolder('${esc(r.id)}',${!r.enabled})">${r.enabled ? 'Pause' : 'Resume'}</button>
               <button class="btn btn-sm btn-red" onclick="removeSyncFolder('${esc(r.id)}')">Remove</button>
             </div>
@@ -2471,11 +2482,11 @@ function renderSettingsView() {
     </div>
 
     <!-- Encrypted S3 Cloud Witness Card -->
-    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px;border-color:rgba(251,191,36,0.32)">
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
         <div>
-          <div class="row"><span class="chip chip-gold">🛰 24/7 Offsite Quorum</span><strong>Encrypted S3 Cloud Witness (Backblaze B2 / Cloudflare R2 / AWS S3 / MinIO)</strong></div>
-          <div class="page-sub">Stores ONLY opaque encrypted Reed-Solomon parity shards via AWS SigV4 so your hive stays 24/7 readable even when laptops sleep — the cloud provider never sees files, names, or keys. Credentials are sealed with AES-256-GCM.</div>
+          <div class="row"><span class="chip chip-gold">24/7 Offsite Quorum</span><strong>Encrypted S3 Cloud Witness (Backblaze B2 / Cloudflare R2 / AWS S3 / MinIO)</strong></div>
+          <div class="page-sub">Stores only opaque encrypted Reed-Solomon parity shards via AWS SigV4 so your hive stays 24/7 readable even when laptops sleep. Credentials are sealed with AES-256-GCM.</div>
         </div>
         <span class="chip chip-gold">${S.witnesses.length} Attached</span>
       </div>
@@ -2489,14 +2500,14 @@ function renderSettingsView() {
       </div>
       <div class="row" style="justify-content:flex-end">
         <input class="input" id="cw-region" style="width:140px" placeholder="Region" value="us-east-1" />
-        <button class="btn btn-gold" onclick="submitAttachWitness()">+ Attach S3 Cloud Witness</button>
+        <button class="btn btn-primary" onclick="submitAttachWitness()">+ Attach S3 Cloud Witness</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
         ${S.witnesses.length ? S.witnesses.map(w => `
-          <div style="padding:10px 13px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div style="padding:11px 14px;border-radius:11px;background:var(--well);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
             <div style="min-width:0">
               <div class="row">
-                <strong>🛰 ${esc(w.node_id)}</strong>
+                <strong>${esc(w.node_id)}</strong>
                 <span class="chip chip-gold">${esc(w.zone)}</span>
                 <span class="chip">${esc(w.bucket)} (${esc(w.region)})</span>
                 <span class="chip chip-green">Key ${esc(w.access_key_preview)}</span>
@@ -2511,7 +2522,7 @@ function renderSettingsView() {
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
-        <div><strong>📱 Install S3-Hive on iPhone / Android (PWA) &amp; LAN Passcode</strong><div class="page-sub">Open <strong>${esc(p.lan_web_ui_url || location.href)}</strong> on Safari/Chrome &rarr; <em>Add to Home Screen</em> for a native-feeling S3-Hive mobile app!</div></div>
+        <div><strong>Install S3-Hive on iPhone / Android (PWA) &amp; LAN Passcode</strong><div class="page-sub">Open <strong>${esc(p.lan_web_ui_url || location.href)}</strong> on Safari or Chrome &rarr; <em>Add to Home Screen</em> for a native-feeling mobile app.</div></div>
         <span class="chip ${S.auth.passcode_enabled ? 'chip-green' : ''}">${S.auth.passcode_enabled ? 'Passcode Active' : 'No Passcode'}</span>
       </div>
       <div class="row">
@@ -2528,27 +2539,27 @@ function openIdentityModal() {
   const pol = isPollinator();
   const activePasses = S.pollinators.filter(p => !p.revoked);
   body.innerHTML = `
-    <div style="padding:12px 14px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle)">
+    <div style="padding:12px 14px;border-radius:12px;background:var(--well)">
       <div class="row-between">
         <div>
           <div style="font-size:11px;color:var(--ink-3);font-weight:700">CURRENT IDENTITY</div>
-          <div style="font-size:15px;font-weight:700;margin-top:3px">${pol ? '🦋 ' : '🐝 '}${esc(S.viewer?.display_name || 'Colony Bee')}</div>
-          <div style="font-size:11.5px;color:var(--ink-2);margin-top:2px">${pol ? 'Pollinator Guest — Common shared files only; Private & Local files are hidden.' : 'Colony Member (This Device) — Equal peer in the hive with full access to Common, your own Private Vault & Local files.'}</div>
+          <div style="font-size:15px;font-weight:700;margin-top:3px">${esc(S.viewer?.display_name || 'Colony Bee')}</div>
+          <div style="font-size:11.5px;color:var(--ink-2);margin-top:2px">${pol ? 'Guest Visitor — Shared files only; Private & Local files are hidden.' : 'Colony Member (This Device) — Equal peer in the hive with full access to Shared, your own Private Vault & Local files.'}</div>
         </div>
-        <span class="chip ${pol?'chip-cyan':'chip-gold'}">${esc(S.viewer?.bee_id || '')}</span>
+        <span class="chip ${pol?'chip-blue':'chip-gold'}">${esc(S.viewer?.bee_id || '')}</span>
       </div>
     </div>
-    ${pol && !S.urlLockedPass ? `<button class="btn btn-gold" style="justify-content:center" onclick="closeModals();exitPollinatorMode()">Exit Guest View (Return to My Device)</button>` : ''}
+    ${pol && !S.urlLockedPass ? `<button class="btn btn-primary" style="justify-content:center" onclick="closeModals();exitPollinatorMode()">Exit Guest View (Return to My Device)</button>` : ''}
     ${!pol ? `
       <div class="row-between">
-        <strong>🦋 Instant Pollinator Visitor Preview</strong>
-        <button class="btn btn-cyan btn-sm" onclick="quickPreviewAsPollinator()">Preview as Visitor Now</button>
+        <strong>Instant Guest Visitor Preview</strong>
+        <button class="btn btn-primary btn-sm" onclick="quickPreviewAsPollinator()">Preview as Guest</button>
       </div>
-      <div style="font-size:12px;color:var(--ink-2)">Switches your view into a real Pollinator Pass so you can verify that Private Vault &amp; Local files vanish completely while Common files remain shared.</div>
+      <div style="font-size:12px;color:var(--ink-2)">Switches your view into a real Guest Pass so you can verify that Private Vault &amp; Local files vanish completely while Shared files remain accessible.</div>
       ${activePasses.length ? `<div style="display:flex;flex-direction:column;gap:6px">
-        ${activePasses.map(p => `<div class="row-between" style="padding:8px 11px;border-radius:9px;background:var(--well)">
-          <span>🦋 <strong>${esc(p.guest_name)}</strong> <span style="color:var(--ink-3);font-size:11px">(${esc(p.pass_id)})</span></span>
-          <button class="btn btn-sm btn-cyan" onclick="closeModals();enterPollinatorPass('${esc(p.pass_id)}')">Switch Into Pass</button>
+        ${activePasses.map(p => `<div class="row-between" style="padding:9px 12px;border-radius:10px;background:var(--well)">
+          <span><strong>${esc(p.guest_name)}</strong> <span style="color:var(--ink-3);font-size:11px">(${esc(p.pass_id)})</span></span>
+          <button class="btn btn-sm" onclick="closeModals();enterPollinatorPass('${esc(p.pass_id)}')">Switch Into Pass</button>
         </div>`).join('')}
       </div>` : ''}
     ` : ''}
@@ -2627,7 +2638,7 @@ async function triggerYouthMigration() {
   const rep = await apiPost('/_fly/nodes/migrate-youth', {});
   S.migrationPulse = 1.0;
   if (rep.shards_migrated > 0) {
-    toast(`⚡ Youth Migration moved ${rep.shards_migrated} shard(s) (${fmtBytes(rep.bytes_migrated)}) off aging devices -> newer Macs/iPhones!`);
+    toast(`Moved ${rep.shards_migrated} shard(s) (${fmtBytes(rep.bytes_migrated)}) off aging devices to newer hardware.`);
   } else {
     toast(`All shards are already hosted on prime newer devices (${rep.youth_targets_available} fresh targets ready).`);
   }
@@ -2637,41 +2648,68 @@ async function triggerYouthMigration() {
 function openSearch() {
   document.getElementById('modal-search').classList.add('open');
   const inp = document.getElementById('search-input');
+  inp.placeholder = isEveryday()
+    ? 'Search files, folders, and spaces…'
+    : 'Search files, folders, spaces, or Swarm Groups…';
   inp.value = ''; inp.focus();
   runSearch('');
 }
 async function runSearch(q) {
   const res = await apiGet(`/_fly/search?q=${encodeURIComponent(q)}`);
+  const ev = isEveryday();
+  const files = ev ? res.files.filter(f => !f.name.endsWith('.shard')) : res.files;
   let html = '';
-  if (res.files.length) {
-    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:4px 8px">FILES (${res.files.length})</div>`;
-    html += res.files.slice(0,12).map(f => `<div class="search-hit" onclick="closeModals();S.scope='${esc(f.storage_scope)}';selectBucket('${esc(f.bucket)}','${esc(f.folder)}').then(()=>selectFile('${esc(f.key)}'))">
-      <div class="row"><span>📄</span><div><strong>${esc(f.name)}</strong><div style="font-size:11px;color:var(--ink-3)">${esc(f.bucket)}/${esc(f.folder)} · by ${esc(f.uploaded_by_name)}</div></div></div>
-      <div class="row">${scopeChip(f.storage_scope)}<span style="font-size:11px;color:var(--ink-3)">${fmtBytes(f.size)}</span></div>
-    </div>`).join('');
+  if (files.length) {
+    html += `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:var(--ink-3);padding:4px 8px">FILES (${files.length})</div>`;
+    html += files.slice(0,12).map(f => {
+      const [lbl, cls] = evFileKindClass(f.name);
+      const loc = ev ? humanizeName(f.bucket) + (f.folder ? '/' + f.folder : '') : f.bucket + '/' + f.folder;
+      return `<div class="search-hit" onclick="closeModals();S.scope='${esc(f.storage_scope)}';selectBucket('${esc(f.bucket)}','${esc(f.folder)}').then(()=>selectFile('${esc(f.key)}'))">
+        <div class="search-hit-left">
+          <div class="ev-icon-box ${cls}" style="width:30px;height:30px;border-radius:8px;font-size:9px">${esc(lbl)}</div>
+          <div class="search-hit-text">
+            <span class="search-hit-title">${esc(f.name)}</span>
+            <div class="search-hit-sub">${esc(loc)} · by ${esc(f.uploaded_by_name)}</div>
+          </div>
+        </div>
+        <div class="search-hit-right">${scopeChip(f.storage_scope)}<span class="tnum" style="font-size:11px;color:var(--ink-3);min-width:44px;text-align:right">${fmtBytes(f.size)}</span></div>
+      </div>`;
+    }).join('');
   }
   if (res.folders.length) {
-    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:6px 8px 4px">FOLDERS (${res.folders.length})</div>`;
+    html += `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:var(--ink-3);padding:6px 8px 4px">FOLDERS (${res.folders.length})</div>`;
     html += res.folders.slice(0,8).map(f => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(f.bucket)}','${esc(f.prefix)}')">
-      <div class="row"><span>📁</span><div><strong>${esc(f.name)}/</strong><div style="font-size:11px;color:var(--ink-3)">${esc(f.bucket)}/${esc(f.prefix)}</div></div></div>
-      <span class="chip">${f.file_count} files</span>
+      <div class="search-hit-left">
+        <div class="ev-icon-box" style="width:30px;height:30px;border-radius:8px;background:rgba(0,113,227,0.10);color:var(--blue)">${ico('folder')}</div>
+        <div class="search-hit-text">
+          <span class="search-hit-title">${esc(f.name)}</span>
+          <div class="search-hit-sub">${esc(ev ? humanizeName(f.bucket) : f.bucket)}/${esc(f.prefix)}</div>
+        </div>
+      </div>
+      <div class="search-hit-right"><span class="chip tnum">${f.file_count} item${f.file_count===1?'':'s'}</span></div>
     </div>`).join('');
   }
   if (res.buckets.length) {
-    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:6px 8px 4px">SPACES (${res.buckets.length})</div>`;
+    html += `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:var(--ink-3);padding:6px 8px 4px">SPACES (${res.buckets.length})</div>`;
     html += res.buckets.map(b => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(b.name)}','')">
-      <div class="row"><span>🧊</span><strong>${esc(b.name)}</strong></div>
-      <div class="row"><span class="chip">${b.object_count} files</span></div>
+      <div class="search-hit-left">
+        <div class="ev-icon-box" style="width:30px;height:30px;border-radius:8px;background:rgba(52,199,89,0.12);color:var(--emerald)">${ico('globe')}</div>
+        <div class="search-hit-text"><span class="search-hit-title">${esc(ev ? humanizeName(b.name) : b.name)}</span></div>
+      </div>
+      <div class="search-hit-right"><span class="chip tnum">${b.object_count} file${b.object_count===1?'':'s'}</span></div>
     </div>`).join('');
   }
   if (res.groups.length) {
-    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:6px 8px 4px">SWARM GROUPS (${res.groups.length})</div>`;
+    html += `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:var(--ink-3);padding:6px 8px 4px">${ev ? 'FAMILY GROUPS' : 'SWARM GROUPS'} (${res.groups.length})</div>`;
     html += res.groups.map(g => `<div class="search-hit" onclick="closeModals();setTab('groups')">
-      <div class="row"><span>🐝</span><strong>${esc(g.name)}</strong></div>
-      <span class="chip chip-gold">${g.device_count} devices</span>
+      <div class="search-hit-left">
+        <div class="ev-icon-box" style="width:30px;height:30px;border-radius:8px;background:rgba(255,149,0,0.12);color:var(--honey)">${ico('users')}</div>
+        <div class="search-hit-text"><span class="search-hit-title">${esc(g.name)}</span></div>
+      </div>
+      <div class="search-hit-right"><span class="chip chip-gold tnum">${g.device_count} device${g.device_count===1?'':'s'}</span></div>
     </div>`).join('');
   }
-  if (!html) html = `<div style="padding:24px;text-align:center;color:var(--ink-3)">No matching files, folders, spaces, or groups found.</div>`;
+  if (!html) html = `<div style="padding:28px;text-align:center;color:var(--ink-3)">No matching files, folders, or spaces found.</div>`;
   document.getElementById('search-results').innerHTML = html;
 }
 
@@ -2758,7 +2796,7 @@ async function revokeGroupMember(groupId, deviceId, deviceName) {
 async function triggerOrphanGc() {
   try {
     const rep = await apiPost('/_fly/gc?min_age=0', {});
-    toast(`🧹 Orphan GC scanned ${rep.shards_scanned} shards · reclaimed ${rep.shards_deleted} (${fmtBytes(rep.bytes_reclaimed)})`);
+    toast(`Orphan GC scanned ${rep.shards_scanned} shards · reclaimed ${rep.shards_deleted} (${fmtBytes(rep.bytes_reclaimed)})`);
     await refreshAll(false);
   } catch (e) { toast('GC failed: ' + e.message, true); }
 }
@@ -2766,7 +2804,7 @@ async function triggerRefreshTelemetry() {
   try {
     const info = await apiPost('/_fly/nodes/telemetry', {});
     const dp = info.device_profile || {};
-    toast(`📡 Refreshed OS telemetry: ${fmtBytes(dp.disk_free_bytes||0)} free · ${(dp.os_uptime_hours||0).toFixed(1)}h uptime`);
+    toast(`Refreshed OS telemetry: ${fmtBytes(dp.disk_free_bytes||0)} free · ${(dp.os_uptime_hours||0).toFixed(1)}h uptime`);
     await refreshAll(false);
   } catch (e) { toast('Telemetry refresh failed: ' + e.message, true); }
 }
@@ -2787,7 +2825,7 @@ async function submitAddSyncFolder() {
 async function runSyncFolderNow(id) {
   try {
     const rep = await apiPost(`/_fly/sync-folders/${encodeURIComponent(id)}/run`, {});
-    toast(`📁 Synced: ↑${rep.uploaded} uploaded · ↓${rep.downloaded} downloaded · ⚠${rep.conflicts_preserved} conflicts`);
+    toast(`Synced: ${rep.uploaded} uploaded · ${rep.downloaded} downloaded · ${rep.conflicts_preserved} conflicts`);
     await refreshAll(false);
   } catch (e) { toast('Sync error: ' + e.message, true); }
 }
@@ -2816,7 +2854,7 @@ async function submitAttachWitness() {
   try {
     await apiPost('/_fly/witnesses', { node_id, endpoint, bucket, region, zone, access_key, secret_key, prefix: '' });
     document.getElementById('cw-secret').value = '';
-    toast(`🛰 Attached encrypted S3 Cloud Witness '${node_id}' (credentials sealed on disk)`);
+    toast(`Attached encrypted S3 Cloud Witness '${node_id}' (credentials sealed on disk)`);
     await refreshAll(false);
   } catch (e) { toast('Attach witness failed: ' + e.message, true); }
 }
