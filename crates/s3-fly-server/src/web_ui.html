@@ -11,33 +11,33 @@
 <title>S3-Hive — Bio-Distributed Cloud</title>
 <style>
   :root {
-    --void: #0b0a12;
-    --rail: #100f1b;
-    --canvas: #12111f;
-    --card: #181728;
-    --elevated: #211f35;
-    --well: #0e0d18;
-    --glass-nav: rgba(31, 29, 52, 0.84);
-    --glass-pill: rgba(255, 255, 255, 0.13);
-    --glass-btn: rgba(255, 255, 255, 0.06);
-    --glass-btn-hover: rgba(255, 255, 255, 0.12);
-    --rim-subtle: rgba(255, 255, 255, 0.08);
-    --rim-medium: rgba(255, 255, 255, 0.15);
-    --ink-1: #f5f6fa;
-    --ink-2: #b2b4c8;
-    --ink-3: #7a7d99;
-    --blue: #4f7cff;
-    --blue-h: #3d68eb;
-    --honey: #fbbf24;
-    --emerald: #34d399;
-    --cyan: #38bdf8;
-    --violet: #c084fc;
-    --rose: #fb7185;
-    --amber: #f59e0b;
-    --shadow-card: 0 10px 26px rgba(0, 0, 0, 0.38);
-    --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.56);
+    --void: #09090d;
+    --rail: #0e0e14;
+    --canvas: #111118;
+    --card: #16161f;
+    --elevated: #1d1d28;
+    --well: #0c0c12;
+    --glass-nav: rgba(28, 28, 40, 0.88);
+    --glass-pill: rgba(255, 255, 255, 0.10);
+    --glass-btn: rgba(255, 255, 255, 0.045);
+    --glass-btn-hover: rgba(255, 255, 255, 0.09);
+    --rim-subtle: rgba(255, 255, 255, 0.07);
+    --rim-medium: rgba(255, 255, 255, 0.13);
+    --ink-1: #f4f5f8;
+    --ink-2: #a9adbf;
+    --ink-3: #6f7389;
+    --blue: #5b7cfa;
+    --blue-h: #4a6be8;
+    --honey: #f2b84b;
+    --emerald: #3ccf91;
+    --cyan: #4cb8f0;
+    --violet: #a98bf5;
+    --rose: #f2697f;
+    --amber: #f0a030;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 20px rgba(0, 0, 0, 0.18);
+    --shadow-float: 0 16px 44px rgba(0, 0, 0, 0.5);
     --radius-card: 14px;
-    --radius-btn: 9px;
+    --radius-btn: 8px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; background: var(--canvas); color: var(--ink-1); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; overflow: hidden; }
@@ -52,46 +52,64 @@
 
   /* Top Chrome with Smooth Velvet Aurora */
   .topbar {
-    position: relative; height: 64px; flex-shrink: 0;
+    position: relative; height: 58px; flex-shrink: 0;
     background: var(--rail); border-bottom: 1px solid var(--rim-subtle);
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0 18px; gap: 12px; overflow: hidden; z-index: 10;
+    padding: 0 20px; gap: 14px; overflow: hidden; z-index: 10;
   }
   .topbar::before {
     content: ""; position: absolute; inset: 0; pointer-events: none;
     background:
-      radial-gradient(ellipse 42% 170% at 24% 12%, rgba(109,40,217,0.28), transparent 72%),
-      radial-gradient(ellipse 36% 155% at 54% 6%, rgba(192,38,211,0.18), transparent 70%),
-      radial-gradient(ellipse 34% 150% at 82% 18%, rgba(245,158,11,0.16), transparent 72%);
+      radial-gradient(ellipse 38% 140% at 18% 0%, rgba(91,124,250,0.09), transparent 70%),
+      radial-gradient(ellipse 34% 130% at 84% 0%, rgba(242,184,75,0.05), transparent 72%);
   }
+  body.mode-everyday .topbar::before { opacity: 0.35; }
   .topbar > * { position: relative; z-index: 2; }
   .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-  .brand-cube { width: 30px; height: 30px; }
-  .brand-title { font-size: 14.5px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
-  .brand-sub { font-size: 11px; color: var(--ink-3); }
+  .brand-cube { width: 28px; height: 28px; }
+  .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+  .brand-sub { font-size: 11px; color: var(--ink-3); font-weight: 500; }
 
   .nav-pill {
-    display: flex; align-items: center; gap: 3px; padding: 4px;
-    border-radius: 999px; background: var(--glass-nav);
-    backdrop-filter: blur(16px); border: 1px solid var(--rim-medium);
-    box-shadow: var(--shadow-float); flex-shrink: 0;
+    display: flex; align-items: center; gap: 2px; padding: 3px;
+    border-radius: 10px; background: var(--well);
+    border: 1px solid var(--rim-subtle); flex-shrink: 0;
   }
   .nav-btn {
-    padding: 6px 13px; border-radius: 999px; font-size: 12px; font-weight: 500;
-    color: var(--ink-2); transition: 0.15s; white-space: nowrap;
+    padding: 6px 13px; border-radius: 7px; font-size: 12.5px; font-weight: 500;
+    color: var(--ink-2); transition: 0.14s; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px;
   }
   .nav-btn:hover { background: var(--glass-btn-hover); color: var(--ink-1); }
-  .nav-btn.active { background: var(--glass-pill); color: var(--ink-1); font-weight: 600; }
+  .nav-btn.active { background: var(--elevated); color: var(--ink-1); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.28); }
+
+  /* Crisp 3-Way Mode Segmented Switcher (Everyday | Standard | Pro) */
+  .mode-seg {
+    display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+    border-radius: 9px; background: var(--well); border: 1px solid var(--rim-subtle);
+    flex-shrink: 0;
+  }
+  .mode-seg-btn {
+    padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 500;
+    color: var(--ink-3); transition: 0.14s; white-space: nowrap;
+  }
+  .mode-seg-btn:hover { color: var(--ink-1); }
+  .mode-seg-btn.active { background: var(--elevated); color: var(--ink-1); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.3); }
 
   .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .search-trigger {
-    display: flex; align-items: center; gap: 8px;
-    padding: 6px 11px; border-radius: 999px; background: var(--glass-btn);
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 11px; border-radius: 8px; background: var(--glass-btn);
     border: 1px solid var(--rim-subtle); color: var(--ink-2); font-size: 12px;
-    transition: 0.15s; white-space: nowrap;
+    transition: 0.14s; white-space: nowrap;
   }
   .search-trigger:hover { background: var(--glass-btn-hover); border-color: var(--rim-medium); color: var(--ink-1); }
-  .kbd { font-size: 10px; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08); color: var(--ink-3); border: 1px solid var(--rim-subtle); }
+  .kbd { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,0.06); color: var(--ink-3); border: 1px solid var(--rim-subtle); }
+
+  /* Vector Icons & Tabular Numbers */
+  .ico { width: 14px; height: 14px; flex-shrink: 0; display: inline-block; vertical-align: -2px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ico-lg { width: 18px; height: 18px; }
+  .tnum { font-variant-numeric: tabular-nums; }
 
   .btn {
     padding: 7px 13px; border-radius: var(--radius-btn); font-size: 12px; font-weight: 600;
@@ -164,12 +182,76 @@
   }
 
   .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .stage { flex: 1; overflow-y: auto; padding: 20px 24px 44px; display: flex; flex-direction: column; gap: 16px; }
+  .stage { flex: 1; overflow-y: auto; padding: 22px 28px 48px; display: flex; flex-direction: column; gap: 16px; }
+  .stage > * { width: 100%; max-width: 1240px; margin-left: auto; margin-right: auto; flex-shrink: 0; }
+  body.mode-everyday .stage { padding: 26px 32px 52px; gap: 18px; }
+  body.mode-everyday .stage > * { max-width: 1060px; }
+  .mobile-only { display: none; }
+  @media (max-width: 980px) { .mobile-only { display: inline-block; } }
   .statusbar {
-    height: 34px; flex-shrink: 0; background: var(--void);
+    height: 32px; flex-shrink: 0; background: var(--void);
     border-top: 1px solid var(--rim-subtle); padding: 0 20px;
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    font-size: 11.5px; color: var(--ink-2);
+    font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums;
+  }
+
+  /* Everyday Non-Tech View Components */
+  .ev-hero {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding: 18px 22px; border-radius: 14px; background: var(--card);
+    border: 1px solid var(--rim-subtle); box-shadow: var(--shadow-card);
+  }
+  .ev-shield {
+    width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0;
+    background: rgba(60, 207, 145, 0.12); border: 1px solid rgba(60, 207, 145, 0.30);
+    color: var(--emerald); display: flex; align-items: center; justify-content: center;
+  }
+  .ev-shield.warn {
+    background: rgba(240, 160, 48, 0.12); border-color: rgba(240, 160, 48, 0.34); color: var(--amber);
+  }
+  .ev-table-hdr {
+    display: grid; grid-template-columns: minmax(0, 1fr) 150px 92px 156px; gap: 12px;
+    padding: 9px 18px; background: var(--well); border-bottom: 1px solid var(--rim-subtle);
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; color: var(--ink-3); text-transform: uppercase;
+  }
+  .ev-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) 150px 92px 156px; gap: 12px; align-items: center;
+    padding: 11px 18px; border-top: 1px solid var(--rim-subtle); transition: 0.12s; cursor: pointer;
+  }
+  .ev-row:first-child { border-top: none; }
+  .ev-row:hover { background: var(--elevated); }
+  .ev-row.selected { background: rgba(91, 124, 250, 0.10); }
+  .ev-icon-box {
+    width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+    background: var(--well); border: 1px solid var(--rim-subtle);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.02em; color: var(--ink-2);
+  }
+  .ev-icon-box.folder { background: rgba(242, 184, 75, 0.10); border-color: rgba(242, 184, 75, 0.28); color: var(--honey); }
+  .ev-icon-box.img { background: rgba(169, 139, 245, 0.12); border-color: rgba(169, 139, 245, 0.28); color: var(--violet); }
+  .ev-icon-box.vid { background: rgba(242, 105, 127, 0.12); border-color: rgba(242, 105, 127, 0.28); color: var(--rose); }
+  .ev-icon-box.doc { background: rgba(76, 184, 240, 0.12); border-color: rgba(76, 184, 240, 0.28); color: var(--cyan); }
+  .ev-icon-box.txt { background: rgba(60, 207, 145, 0.12); border-color: rgba(60, 207, 145, 0.28); color: var(--emerald); }
+  .ev-drop {
+    padding: 14px 18px; border-radius: 12px; background: var(--card);
+    border: 1px dashed var(--rim-medium); display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; cursor: pointer; transition: 0.14s;
+  }
+  .ev-drop:hover, .ev-drop.dragover { background: var(--elevated); border-color: var(--blue); border-style: solid; }
+  .ev-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+  .ev-shell.with-preview { grid-template-columns: minmax(0, 1fr) 320px; }
+  .ev-card-choice {
+    padding: 16px; border-radius: 12px; background: var(--well); border: 1px solid var(--rim-subtle);
+    text-align: left; display: flex; flex-direction: column; gap: 6px; transition: 0.14s; cursor: pointer;
+  }
+  .ev-card-choice:hover { background: var(--elevated); border-color: var(--rim-medium); }
+  .ev-card-choice.active { background: rgba(91, 124, 250, 0.11); border-color: rgba(91, 124, 250, 0.55); }
+  @media (max-width: 820px) {
+    .ev-table-hdr { display: none; }
+    .ev-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .ev-col-hide { display: none; }
+    .ev-shell.with-preview { grid-template-columns: 1fr; }
+    .mode-seg { display: none; }
   }
 
   /* Strict 3-Lane Privacy Switcher */
@@ -352,56 +434,65 @@
   <header class="topbar">
     <div class="brand">
       <svg class="brand-cube" viewBox="0 0 36 36" fill="none">
-        <circle cx="18" cy="18" r="16" fill="rgba(232,121,249,0.14)"/>
-        <polygon points="18,4 30,11 18,18 6,11" fill="#fbbf24"/>
-        <polygon points="6,11 18,18 18,32 6,25" fill="#e879f9"/>
-        <polygon points="18,18 30,11 30,25 18,32" fill="#19172c"/>
-        <polyline points="6,11 18,18 30,11" stroke="rgba(255,255,255,0.45)" stroke-width="1.2"/>
-        <line x1="18" y1="18" x2="18" y2="32" stroke="rgba(255,255,255,0.45)" stroke-width="1.2"/>
+        <rect x="2" y="2" width="32" height="32" rx="9" fill="rgba(91,124,250,0.12)" stroke="rgba(255,255,255,0.12)"/>
+        <polygon points="18,6 28,12 18,18 8,12" fill="#f2b84b"/>
+        <polygon points="8,12 18,18 18,30 8,24" fill="#5b7cfa"/>
+        <polygon points="18,18 28,12 28,24 18,30" fill="#1e2438"/>
+        <polyline points="8,12 18,18 28,12" stroke="rgba(255,255,255,0.45)" stroke-width="1.1"/>
+        <line x1="18" y1="18" x2="18" y2="30" stroke="rgba(255,255,255,0.45)" stroke-width="1.1"/>
       </svg>
       <div>
         <div class="brand-title">S3-Hive</div>
-        <div class="brand-sub" id="brand-sub">11-Nines Family Cloud</div>
+        <div class="brand-sub" id="brand-sub">Personal Cloud Drive</div>
       </div>
     </div>
 
     <nav class="nav-pill" id="nav-pill"></nav>
 
     <div class="top-right">
-      <button class="search-trigger" onclick="openSearch()" title="Global Search (Cmd+K)">
-        <span>🔍 Search</span>
+      <button class="search-trigger" onclick="openSearch()" title="Search (Cmd+K)">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>Search</span>
         <span class="kbd">⌘K</span>
       </button>
-      <button class="chip chip-gold" id="viewer-pill" onclick="openIdentityModal()" title="Switch between Owner Bee &amp; Pollinator Guest preview">🐝 Owner</button>
-      <button class="chip chip-blue" id="mode-pill" onclick="toggleMode()">Simple</button>
-      <button class="btn btn-primary" id="top-cta" onclick="handleTopCta()">↑ Upload</button>
+      <button class="chip chip-gold" id="viewer-pill" onclick="openIdentityModal()" title="Switch between Owner &amp; Guest preview">Owner</button>
+      <div class="mode-seg" id="mode-seg" role="tablist" aria-label="Interface complexity">
+        <button class="mode-seg-btn" id="mode-btn-everyday" onclick="setMode('everyday')">Everyday</button>
+        <button class="mode-seg-btn" id="mode-btn-standard" onclick="setMode('standard')">Standard</button>
+        <button class="mode-seg-btn" id="mode-btn-pro" onclick="setMode('pro')">Pro</button>
+      </div>
+      <button class="btn btn-primary" id="top-cta" onclick="handleTopCta()">Upload</button>
     </div>
   </header>
 
-  <!-- Active Pollinator Visitor Indicator Banner -->
+  <!-- Active Guest / Pollinator Visitor Indicator Banner -->
   <div class="pollinator-banner" id="pollinator-banner">
     <div class="row">
-      <span class="chip chip-cyan">🦋 Pollinator Guest Mode</span>
-      <span id="pollinator-banner-text">Browsing as visitor — Private Vault &amp; Local files are completely hidden &amp; inaccessible.</span>
+      <span class="chip chip-cyan">Guest Access</span>
+      <span id="pollinator-banner-text">Viewing shared files only — private and local files are completely hidden.</span>
     </div>
-    <button class="btn btn-sm btn-gold" id="exit-pollinator-btn" onclick="exitPollinatorMode()">Return to Owner Bee</button>
+    <button class="btn btn-sm btn-gold" id="exit-pollinator-btn" onclick="exitPollinatorMode()">Return to Owner</button>
   </div>
 
   <!-- Main Workspace -->
   <div class="body">
     <aside class="rail">
       <div class="rail-scroll">
+        <div id="rail-everyday-lanes" style="display:none">
+          <div class="rail-hdr"><span>MY DRIVE</span></div>
+          <div id="rail-everyday-list"></div>
+        </div>
         <div>
           <div class="rail-hdr">
             <span id="rail-spaces-label">SPACES</span>
-            <button id="rail-new-space-btn" style="color:var(--blue);font-weight:700;font-size:11px" onclick="openCreateSpaceModal()">+ New</button>
+            <button id="rail-new-space-btn" style="color:var(--blue);font-weight:600;font-size:11px" onclick="openCreateSpaceModal()">+ New</button>
           </div>
           <div id="rail-spaces"></div>
         </div>
         <div id="rail-groups-section">
           <div class="rail-hdr">
             <span>SWARM GROUPS</span>
-            <button style="color:var(--honey);font-weight:700;font-size:11px" onclick="openCreateGroupModal()">+ New</button>
+            <button style="color:var(--honey);font-weight:600;font-size:11px" onclick="openCreateGroupModal()">+ New</button>
           </div>
           <div id="rail-groups"></div>
         </div>
@@ -584,10 +675,13 @@
 
 <script>
 const urlPass = new URLSearchParams(location.search).get('pass') || '';
+const savedUiMode = localStorage.getItem('s3hive_ui_mode')
+  || (localStorage.getItem('s3fly_mode') === 'tech' ? 'pro' : 'everyday');
 
 const S = {
   tab: 'files',
-  tech: localStorage.getItem('s3fly_mode') === 'tech',
+  mode: ['everyday', 'standard', 'pro'].includes(savedUiMode) ? savedUiMode : 'everyday',
+  tech: savedUiMode === 'pro',
   bucket: '',
   prefix: '',
   scope: localStorage.getItem('s3hive_scope') || 'common', // 'common' | 'private_vault' | 'local_only'
@@ -619,6 +713,27 @@ const S = {
 };
 
 function isPollinator() { return S.viewer?.role === 'pollinator'; }
+function isEveryday() { return S.mode === 'everyday'; }
+
+function ico(name, cls = 'ico') {
+  const p = {
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    laptop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+    refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+    plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  };
+  return `<svg class="${cls}" viewBox="0 0 24 24">${p[name] || ''}</svg>`;
+}
 
 function apiHeaders(extra = {}) {
   const h = { ...extra };
@@ -673,9 +788,9 @@ function badgeHtml(lbl, c1, c2) {
   return `<div class="badge-3d"><div class="b-back" style="background:${c1}"></div><div class="b-mid" style="background:${c2}"></div><div class="b-front">${esc(lbl)}</div></div>`;
 }
 function scopeChip(v) {
-  if (v === 'private_vault') return '<span class="chip chip-violet">🔒 Private · Only Me</span>';
-  if (v === 'local_only') return '<span class="chip chip-cyan">💻 Local Only</span>';
-  return '<span class="chip chip-green">🌐 Common · Shared</span>';
+  if (v === 'private_vault') return `<span class="chip chip-violet">${ico('lock')} Private</span>`;
+  if (v === 'local_only') return `<span class="chip chip-cyan">${ico('laptop')} Local Only</span>`;
+  return `<span class="chip chip-green">${ico('globe')} Common</span>`;
 }
 function deviceIcon(cls) {
   return { mac_desktop:'🖥', mac_laptop:'💻', linux_server_nas:'🗄', cloud_witness:'🛰', windows_desktop:'🪟', phone:'📱', edge_virtual:'☁️' }[cls] || '💻';
@@ -787,28 +902,47 @@ async function refreshAll(isBackground = false) {
   }
 }
 
-function toggleMode() {
-  S.tech = !S.tech;
+function setMode(nextMode) {
+  if (!['everyday', 'standard', 'pro'].includes(nextMode)) return;
+  S.mode = nextMode;
+  S.tech = nextMode === 'pro';
+  localStorage.setItem('s3hive_ui_mode', nextMode);
   localStorage.setItem('s3fly_mode', S.tech ? 'tech' : 'simple');
-  if (!S.tech && ['cortex','immune','api'].includes(S.tab)) S.tab = 'files';
+  if (nextMode === 'everyday' && !['files', 'groups', 'settings'].includes(S.tab)) {
+    S.tab = 'files';
+  } else if (nextMode === 'standard' && ['cortex', 'immune', 'api'].includes(S.tab)) {
+    S.tab = 'files';
+  }
   renderChrome();
   renderStage(false);
-  toast(S.tech ? 'Pro / Tech mode unlocked — Swarm, Cortex, Immune & S3 API' : 'Simple mode — clean family cloud drive');
+  const stEl = document.getElementById('stage'); if (stEl) stEl.scrollTop = 0;
+  const msg = nextMode === 'everyday'
+    ? 'Everyday view — clean, distraction-free personal cloud drive'
+    : nextMode === 'pro'
+      ? 'Pro view — full S3 engineering workbench unlocked'
+      : 'Standard view — family cloud with live 3D Hive & device telemetry';
+  toast(msg);
+}
+
+function toggleMode() {
+  const order = ['everyday', 'standard', 'pro'];
+  setMode(order[(order.indexOf(S.mode) + 1) % order.length]);
 }
 
 function setTab(t) {
   if (isPollinator() && !['files','hive'].includes(t)) {
-    toast('Pollinator visitors can browse Common Files & Live 3D Hive', true);
+    toast('Guest links can browse Shared Files', true);
     return;
   }
   S.tab = t;
   renderChrome();
   renderStage(false);
+  const stEl = document.getElementById('stage'); if (stEl) stEl.scrollTop = 0;
 }
 
 async function setScope(nextScope) {
   if (isPollinator() && nextScope !== 'common') {
-    toast('Pollinator visitors can only view Common shared spaces — Private & Local are locked!', true);
+    toast('Guest links can only view Shared files — Private & Local folders are hidden', true);
     S.scope = nextScope;
     S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=&scope=${encodeURIComponent(nextScope)}`);
     renderStage(false);
@@ -821,15 +955,18 @@ async function setScope(nextScope) {
   if (S.bucket) {
     S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=&scope=${encodeURIComponent(nextScope)}`);
   }
+  renderChrome();
   renderStage(false);
-  const label = nextScope === 'private_vault' ? 'Private (Only Me · Zero-Knowledge)' : nextScope === 'local_only' ? 'Local (This Mac Only)' : 'Common (Shared with Group & Pollinators)';
-  toast(`Switched lane to ${label} — uploads go ONLY into this lane`);
+  const label = isEveryday()
+    ? (nextScope === 'private_vault' ? 'Private Lockbox' : nextScope === 'local_only' ? 'This Computer Only' : 'Shared Drive')
+    : (nextScope === 'private_vault' ? 'Private (Only Me · Zero-Knowledge)' : nextScope === 'local_only' ? 'Local (This Mac Only)' : 'Common (Shared with Group & Pollinators)');
+  toast(`Opened ${label}`);
 }
 
 function handleTopCta() {
   if (S.tab === 'files') {
     if (isPollinator() && (!S.viewer?.can_upload_common || S.scope !== 'common')) {
-      toast('Pollinator passes can only upload into Common shared spaces', true);
+      toast('Guest passes can only upload into Shared folders', true);
       return;
     }
     document.getElementById('hidden-file-input').click();
@@ -841,11 +978,17 @@ function handleTopCta() {
 
 function renderChrome() {
   const pol = isPollinator();
+  const ev = isEveryday();
+  document.body.classList.toggle('mode-everyday', ev);
+
   const tabs = pol
-    ? [['files','Common Files'],['hive','Hive 3D']]
-    : S.tech
-      ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
-      : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['settings','Settings']];
+    ? (ev ? [['files','Shared Files']] : [['files','Common Files'],['hive','Hive 3D']])
+    : ev
+      ? [['files','My Drive'],['groups','Sharing'],['settings','Backup & Safety']]
+      : S.tech
+        ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
+        : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['settings','Settings']];
+
   document.getElementById('nav-pill').innerHTML = tabs.map(([id, lbl]) =>
     `<button class="nav-btn ${S.tab===id?'active':''}" onclick="setTab('${id}')">${lbl}</button>`
   ).join('');
@@ -854,75 +997,126 @@ function renderChrome() {
   document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
     const t = btn.dataset.tab;
     btn.classList.toggle('active', S.tab === t);
-    btn.style.display = (pol && !['files','hive'].includes(t)) ? 'none' : 'flex';
+    const hideForPol = pol && !['files','hive'].includes(t);
+    const hideForEv = ev && t === 'hive';
+    btn.style.display = (hideForPol || hideForEv) ? 'none' : 'flex';
   });
 
   // Viewer Identity Pill & Pollinator Banner
   const vp = document.getElementById('viewer-pill');
   const pb = document.getElementById('pollinator-banner');
   if (pol) {
-    vp.textContent = '🦋 ' + (S.viewer?.display_name || 'Pollinator');
+    vp.style.display = 'inline-flex';
+    vp.textContent = S.viewer?.display_name || 'Guest';
     vp.className = 'chip chip-cyan';
     pb.classList.add('active');
     document.getElementById('pollinator-banner-text').textContent =
-      `Viewing as ${S.viewer.display_name} (${S.viewer.pass_id}) — ONLY Common shared files are visible; Private Vault & Local files are hidden.`;
+      `Viewing as ${S.viewer.display_name} — only shared files are visible; private and local files are hidden.`;
     document.getElementById('exit-pollinator-btn').style.display = S.urlLockedPass ? 'none' : 'inline-flex';
   } else {
-    vp.textContent = '🐝 ' + (S.viewer?.display_name || 'Owner Bee');
+    vp.style.display = ev ? 'none' : 'inline-flex';
+    vp.textContent = S.viewer?.display_name || 'Owner';
     vp.className = 'chip chip-gold';
     pb.classList.remove('active');
   }
 
-  const mp = document.getElementById('mode-pill');
-  mp.style.display = pol ? 'none' : 'inline-flex';
-  mp.textContent = S.tech ? 'Pro Mode' : 'Simple';
-  mp.className = S.tech ? 'chip chip-blue' : 'chip chip-gold';
+  // 3-Way Segmented Mode Control
+  const ms = document.getElementById('mode-seg');
+  ms.style.display = pol ? 'none' : 'inline-flex';
+  for (const m of ['everyday', 'standard', 'pro']) {
+    const btn = document.getElementById('mode-btn-' + m);
+    if (btn) btn.classList.toggle('active', S.mode === m);
+  }
 
   document.getElementById('brand-sub').textContent = pol
-    ? 'Pollinator Guest View'
-    : S.tech ? '11-Nines Bio-S3 Swarm' : 'Family Cloud · 11 Nines';
+    ? 'Shared Guest View'
+    : ev ? 'Personal Cloud Drive'
+    : S.tech ? 'Bio-Distributed S3 Workbench' : 'Family Cloud Drive';
 
   const cta = document.getElementById('top-cta');
-  if (S.tab === 'files') { cta.textContent = '↑ Upload'; cta.style.display = (pol && !S.viewer?.can_upload_common) ? 'none' : 'inline-flex'; }
-  else if (S.tab === 'groups') { cta.textContent = '+ Group'; cta.style.display = 'inline-flex'; }
-  else if (S.tab === 'hive' && !pol) { cta.textContent = '⚡ Move to Newer'; cta.style.display = 'inline-flex'; }
-  else if (S.tab === 'cortex') { cta.textContent = 'Evolve DNA'; cta.style.display = 'inline-flex'; }
-  else { cta.style.display = 'none'; }
+  if (S.tab === 'files') {
+    cta.innerHTML = `${ico('upload')} Upload`;
+    cta.style.display = (pol && !S.viewer?.can_upload_common) ? 'none' : 'inline-flex';
+  } else if (S.tab === 'groups') {
+    cta.innerHTML = `${ico('plus')} ${ev ? 'New Family Group' : 'New Group'}`;
+    cta.style.display = 'inline-flex';
+  } else if (S.tab === 'hive' && !pol) {
+    cta.textContent = 'Move to Newer';
+    cta.style.display = 'inline-flex';
+  } else if (S.tab === 'cortex') {
+    cta.textContent = 'Evolve DNA';
+    cta.style.display = 'inline-flex';
+  } else {
+    cta.style.display = 'none';
+  }
+
+  // Everyday Left Rail: Clean Drive Locations (Shared / Private / This Computer)
+  const evLanes = document.getElementById('rail-everyday-lanes');
+  evLanes.style.display = (ev && !pol) ? 'block' : 'none';
+  if (ev && !pol) {
+    const b = S.browse || { common_count: 0, private_count: 0, local_count: 0 };
+    const laneRows = [
+      ['common', 'Shared Drive', 'globe', 'var(--emerald)', b.common_count],
+      ['private_vault', 'Private Lockbox', 'lock', 'var(--violet)', b.private_count],
+      ['local_only', 'This Computer', 'laptop', 'var(--cyan)', b.local_count],
+    ];
+    document.getElementById('rail-everyday-list').innerHTML = laneRows.map(([sc, lbl, ic, col, cnt]) => {
+      const act = S.tab === 'files' && S.scope === sc;
+      return `<div class="rail-item ${act?'active':''}" onclick="S.tab='files';setScope('${sc}')">
+        <div class="rail-item-left"><span style="color:${col};display:flex">${ico(ic)}</span><span class="rail-name">${lbl}</span></div>
+        <span class="tnum" style="font-size:11px;color:var(--ink-3)">${cnt}</span>
+      </div>`;
+    }).join('');
+  }
 
   // Rail spaces
-  document.getElementById('rail-spaces-label').textContent = S.tech ? 'S3 BUCKETS' : 'SPACES';
+  document.getElementById('rail-spaces-label').textContent = S.tech ? 'S3 BUCKETS' : (ev ? 'FOLDERS' : 'SPACES');
   document.getElementById('rail-new-space-btn').style.display = pol ? 'none' : 'inline';
-  document.getElementById('rail-groups-section').style.display = pol ? 'none' : 'block';
+  document.getElementById('rail-groups-section').style.display = (pol || ev) ? 'none' : 'block';
   document.getElementById('rail-spaces').innerHTML = S.buckets.map(b => {
     const active = S.tab === 'files' && S.bucket === b.name;
     const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--cyan)' : 'var(--emerald)');
     return `<div class="rail-item ${active?'active':''}" onclick="selectBucket('${esc(b.name)}','')">
       <div class="rail-item-left"><span class="dot dot-sq" style="background:${dotCol}"></span><span class="rail-name">${esc(b.name)}</span></div>
-      <span style="font-size:11px;color:var(--ink-3)">${b.object_count}</span>
+      <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count}</span>
     </div>`;
   }).join('');
 
-  // Rail groups
+  // Rail groups (Standard / Pro)
   document.getElementById('rail-groups').innerHTML = S.groups.map(ov => `
     <div class="rail-item ${S.tab==='groups'?'active':''}" onclick="setTab('groups')">
       <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><span class="rail-name">${esc(ov.group.name)}</span></div>
-      <span style="font-size:11px;color:var(--ink-3)">${Object.keys(ov.group.devices).length}d</span>
+      <span class="tnum" style="font-size:11px;color:var(--ink-3)">${Object.keys(ov.group.devices).length}d</span>
     </div>
   `).join('');
 
   if (S.status) {
     const st = S.status;
     const effNines = (st.durability.effective_durability_nines || st.durability.durability_nines).toFixed(1);
-    document.getElementById('rail-status-card').innerHTML = `
-      <div class="row-between">
-        <div class="row-nowrap" style="gap:6px"><span class="dot" style="background:var(--emerald)"></span><strong style="font-size:11.5px">${st.alive_nodes}/${st.total_nodes} Devices Online</strong></div>
-        <span style="color:var(--emerald);font-weight:700;font-size:11px">${effNines}×9</span>
-      </div>
-      <div style="font-size:11px;color:var(--ink-3)">${st.durability.distinct_failure_domains || st.alive_nodes} zone(s) · ${S.witnesses.length ? S.witnesses.length + ' witness · ' : ''}${S.p2p?.iroh_online ? 'iroh P2P' : 'LAN'}</div>
-    `;
-    document.getElementById('status-right').textContent = S.tech
-      ? `${effNines} Eff Nines · p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_youth_migrations} youth moves`
-      : `S3-Hive · ${effNines} Effective Nines · E2E Encrypted`;
+    if (ev) {
+      const ok = st.alive_nodes > 0 && !st.durability.quorum_warning;
+      document.getElementById('rail-status-card').innerHTML = `
+        <div class="row-nowrap" style="gap:8px;cursor:pointer" onclick="setTab('settings')">
+          <span class="dot" style="background:${ok ? 'var(--emerald)' : 'var(--amber)'}"></span>
+          <div>
+            <div style="font-size:12px;font-weight:600;color:var(--ink-1)">${ok ? 'All Files Backed Up' : 'Backup Needs Attention'}</div>
+            <div style="font-size:11px;color:var(--ink-3);margin-top:1px">Protected across ${st.alive_nodes} device${st.alive_nodes===1?'':'s'}</div>
+          </div>
+        </div>
+      `;
+      document.getElementById('status-right').textContent = `Encrypted & backed up across ${st.alive_nodes} device${st.alive_nodes===1?'':'s'}`;
+    } else {
+      document.getElementById('rail-status-card').innerHTML = `
+        <div class="row-between">
+          <div class="row-nowrap" style="gap:6px"><span class="dot" style="background:var(--emerald)"></span><strong class="tnum" style="font-size:11.5px">${st.alive_nodes}/${st.total_nodes} Devices Online</strong></div>
+          <span class="tnum" style="color:var(--emerald);font-weight:700;font-size:11px">${effNines}×9</span>
+        </div>
+        <div style="font-size:11px;color:var(--ink-3)">${st.durability.distinct_failure_domains || st.alive_nodes} zone(s) · ${S.witnesses.length ? S.witnesses.length + ' witness · ' : ''}${S.p2p?.iroh_online ? 'iroh P2P' : 'LAN'}</div>
+      `;
+      document.getElementById('status-right').textContent = S.tech
+        ? `${effNines} Eff Nines · p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_youth_migrations} youth moves`
+        : `S3-Hive · ${effNines} Effective Nines · End-to-End Encrypted`;
+    }
   }
 }
 
@@ -1059,17 +1253,459 @@ function renderStage(isBackground = false) {
   }
   const scrollTop = el.scrollTop;
 
-  if (S.tab === 'files') el.innerHTML = renderFilesView();
-  else if (S.tab === 'groups') el.innerHTML = renderGroupsView();
-  else if (S.tab === 'hive') el.innerHTML = renderHiveView();
-  else if (S.tab === 'cortex') el.innerHTML = renderCortexView();
-  else if (S.tab === 'immune') el.innerHTML = renderImmuneView();
-  else if (S.tab === 'api') el.innerHTML = renderApiView();
-  else el.innerHTML = renderSettingsView();
+  if (isEveryday()) {
+    if (S.tab === 'groups') el.innerHTML = renderEverydaySharingView();
+    else if (S.tab === 'settings') el.innerHTML = renderEverydaySafetyView();
+    else el.innerHTML = renderEverydayFilesView();
+  } else {
+    if (S.tab === 'files') el.innerHTML = renderFilesView();
+    else if (S.tab === 'groups') el.innerHTML = renderGroupsView();
+    else if (S.tab === 'hive') el.innerHTML = renderHiveView();
+    else if (S.tab === 'cortex') el.innerHTML = renderCortexView();
+    else if (S.tab === 'immune') el.innerHTML = renderImmuneView();
+    else if (S.tab === 'api') el.innerHTML = renderApiView();
+    else el.innerHTML = renderSettingsView();
+  }
 
   mountLiveCanvas();
   wireDropzone();
   if (isBackground) el.scrollTop = scrollTop;
+}
+
+function evFileKindClass(name) {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  if (['png','jpg','jpeg','gif','webp','svg','heic'].includes(ext)) return ['IMG', 'img'];
+  if (['mp4','mov','mkv','webm','m4v'].includes(ext)) return ['VID', 'vid'];
+  if (['mp3','wav','flac','m4a','ogg'].includes(ext)) return ['AUD', 'vid'];
+  if (['pdf','doc','docx','xls','xlsx','ppt','pptx'].includes(ext)) return [ext.toUpperCase().slice(0,3), 'doc'];
+  if (['txt','md','json','csv','log','html','css'].includes(ext)) return [ext.toUpperCase().slice(0,3), 'txt'];
+  return [ext ? ext.toUpperCase().slice(0,3) : 'FILE', ''];
+}
+
+function renderEverydayFilesView() {
+  const b = S.browse;
+  const pol = isPollinator();
+  if (!b) return `<div class="panel panel-pad">Select or create a folder to get started.</div>`;
+
+  const laneLabel = S.scope === 'private_vault' ? 'Private Lockbox'
+    : S.scope === 'local_only' ? 'This Computer Only' : 'Shared Drive';
+  const laneSub = S.scope === 'private_vault'
+    ? 'Encrypted privately for you — nobody else can open or see these files.'
+    : S.scope === 'local_only'
+      ? 'Kept only on this computer and not synced to other devices.'
+      : 'Backed up automatically and shared with everyone in your family group.';
+
+  const canUploadHere = !pol || (S.viewer?.can_upload_common && S.scope === 'common');
+
+  const crumbsHtml = b.breadcrumbs.map((c, idx) => `
+    ${idx > 0 ? '<span style="color:var(--ink-3)">/</span>' : ''}
+    <span class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(c.label)}</span>
+  `).join('');
+
+  const spaceSelect = S.buckets.length > 1 ? `
+    <select class="select mobile-only" style="width:auto;padding:6px 10px;font-size:12px" onchange="selectBucket(this.value,'')">
+      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(bk.name)} (${bk.object_count})</option>`).join('')}
+    </select>` : '';
+
+  const uploadBanner = S.uploadPct !== null ? `
+    <div class="panel panel-pad" style="border-color:rgba(91,124,250,0.45)">
+      <div class="row-between" style="margin-bottom:8px">
+        <strong>Saving &amp; backing up ${esc(S.uploadName)}…</strong>
+        <span id="upload-progress-pct" class="tnum" style="color:var(--blue);font-weight:700">${S.uploadPct}%</span>
+      </div>
+      <div class="meter"><div id="upload-progress-fill" class="meter-fill" style="width:${S.uploadPct}%;background:var(--blue)"></div></div>
+    </div>` : '';
+
+  const shareBanner = S.shareLink ? `
+    <div class="panel panel-pad" style="border-color:rgba(76,184,240,0.4)">
+      <div class="row-between" style="margin-bottom:8px">
+        <div class="row"><span class="chip chip-cyan">Download Link Ready (5 min)</span><strong>${esc(S.shareLink.key)}</strong></div>
+        <div class="row">
+          <button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Link copied to clipboard')">${ico('link')} Copy Link</button>
+          <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
+          <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">✕</button>
+        </div>
+      </div>
+      <div class="code-well">${esc(S.shareLink.download_url)}</div>
+    </div>` : '';
+
+  let rowsHtml = '';
+  if (b.vault_locked) {
+    rowsHtml = `<div style="padding:44px 24px;text-align:center">
+      <div style="color:var(--violet);margin-bottom:10px">${ico('lock','ico ico-lg')}</div>
+      <div style="font-weight:600;font-size:15px">${pol ? 'Private files are hidden for guests' : 'Private Lockbox'}</div>
+      <div style="color:var(--ink-2);font-size:12.5px;margin-top:6px;max-width:420px;margin-inline:auto;line-height:1.5">
+        ${pol
+          ? 'Only files in the Shared Drive are visible with a guest link.'
+          : 'These files belong to another person’s Private Lockbox and cannot be opened on this computer.'}
+      </div>
+      ${pol ? `<button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="setScope('common')">Back to Shared Drive</button>` : ''}
+    </div>`;
+  } else {
+    if (b.prefix) {
+      const parent = b.prefix.replace(/\/$/,'').split('/').slice(0,-1).join('/');
+      const parentPref = parent ? parent + '/' : '';
+      rowsHtml += `<div class="ev-row" onclick="openFolder('${esc(parentPref)}')">
+        <div class="file-left">
+          <div class="ev-icon-box">..</div>
+          <div class="file-name" style="color:var(--ink-2)">Back up one folder</div>
+        </div>
+        <div class="ev-col-hide"></div><div class="ev-col-hide"></div><div></div>
+      </div>`;
+    }
+    for (const f of b.folders) {
+      rowsHtml += `<div class="ev-row" onclick="openFolder('${esc(f.prefix)}')">
+        <div class="file-left">
+          <div class="ev-icon-box folder">${ico('folder')}</div>
+          <div style="min-width:0"><div class="file-name">${esc(f.name)}</div><div class="file-meta">${f.file_count} item${f.file_count===1?'':'s'}</div></div>
+        </div>
+        <div class="ev-col-hide" style="font-size:12px;color:var(--ink-3)">Folder</div>
+        <div class="ev-col-hide tnum" style="font-size:12px;color:var(--ink-2)">${fmtBytes(f.total_bytes)}</div>
+        <div style="text-align:right"><span class="btn btn-sm">Open</span></div>
+      </div>`;
+    }
+    for (const f of b.files) {
+      const [lbl, cls] = evFileKindClass(f.name);
+      const sel = S.selectedFile === f.key;
+      const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
+      const dlUrl = `/${encodeURIComponent(b.bucket)}/${f.key.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+f.name+'"')}${passQ}`;
+      rowsHtml += `<div class="ev-row ${sel?'selected':''}" onclick="selectFile('${esc(f.key)}')">
+        <div class="file-left">
+          <div class="ev-icon-box ${cls}">${esc(lbl)}</div>
+          <div style="min-width:0">
+            <div class="file-name">${esc(f.name)}</div>
+            <div class="file-meta">${new Date(f.created_at).toLocaleDateString()}</div>
+          </div>
+        </div>
+        <div class="ev-col-hide" style="font-size:12px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.uploaded_by_name)}</div>
+        <div class="ev-col-hide tnum" style="font-size:12px;color:var(--ink-2)">${fmtBytes(f.size)}</div>
+        <div class="row" style="justify-content:flex-end" onclick="event.stopPropagation()">
+          <a class="btn btn-sm" href="${dlUrl}" download="${esc(f.name)}" title="Download">${ico('download')}</a>
+          ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')" title="Copy temporary link">${ico('link')}</button>` : ''}
+          ${!pol ? `<button class="btn btn-sm btn-red" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')" title="Delete">${ico('trash')}</button>` : ''}
+        </div>
+      </div>`;
+    }
+    if (!b.folders.length && !b.files.length) {
+      rowsHtml += `<div style="padding:46px 24px;text-align:center;color:var(--ink-3)">
+        <div style="color:var(--ink-1);font-weight:600;font-size:14px;margin-bottom:5px">This folder is empty</div>
+        <div style="font-size:12.5px">Drop files above or click <strong>Upload</strong> to save them safely into ${laneLabel}.</div>
+      </div>`;
+    }
+  }
+
+  let previewHtml = '';
+  if (S.selectedFile) {
+    const p = S.preview;
+    const fname = S.selectedFile.split('/').pop();
+    const ext = (fname.split('.').pop() || '').toLowerCase();
+    const isVideo = ['mp4','mov','webm','mkv','m4v'].includes(ext);
+    const isAudio = ['mp3','wav','flac','m4a','ogg'].includes(ext);
+    const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
+    const streamQ = S.passId ? `?pass=${encodeURIComponent(S.passId)}` : '';
+    const rawUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}`;
+    const dlUrl = `${rawUrl}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}${passQ}`;
+    previewHtml = `<div class="panel preview-panel">
+      <div class="row-between">
+        <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</strong>
+        <button class="btn btn-sm" onclick="S.selectedFile=null;S.preview=null;renderStage(false)">✕</button>
+      </div>
+      ${p ? `<div style="font-size:11.5px;color:var(--ink-3)">Added by ${esc(p.uploaded_by_name)} · ${fmtBytes(p.size)}</div>` : ''}
+      ${!p ? `<div class="preview-box">Loading preview…</div>` :
+        p.kind === 'image' ? `<div class="preview-box"><img src="${p.image_data_url}" alt="${esc(fname)}" /></div>` :
+        isVideo ? `<div class="preview-box"><video controls preload="metadata" style="width:100%;max-height:240px;border-radius:8px;background:#000" src="${rawUrl + streamQ}"></video></div>` :
+        isAudio ? `<div class="preview-box"><audio controls preload="metadata" style="width:100%" src="${rawUrl + streamQ}"></audio></div>` :
+        p.kind === 'text' ? `<div class="preview-box">${esc(p.text_preview)}${p.truncated ? '\n\n… (preview shortened)' : ''}</div>` :
+        `<div class="preview-box" style="text-align:center;padding:24px 12px">No inline preview available for this file type.\nClick Download below to open it on your computer.</div>`
+      }
+      <div class="row">
+        <a class="btn btn-primary btn-sm" href="${dlUrl}" download="${esc(fname)}">${ico('download')} Download</a>
+        ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">${ico('link')} Share Link</button>` : ''}
+      </div>
+    </div>`;
+  }
+
+  return `
+    <div class="page-hdr">
+      <div>
+        <div class="page-title">${esc(b.bucket)} <span class="chip">${laneLabel}</span></div>
+        <div class="page-sub">${laneSub}</div>
+      </div>
+      <div class="row">
+        ${spaceSelect}
+        ${canUploadHere ? `<button class="btn btn-sm" onclick="promptNewFolder()">${ico('plus')} New Folder</button>` : ''}
+        ${canUploadHere ? `<button class="btn btn-sm" onclick="document.getElementById('hidden-photo-input').click()">${ico('camera')} Add Photos</button>` : ''}
+      </div>
+    </div>
+
+    ${!pol ? `
+    <div class="row" style="gap:6px">
+      <button class="btn btn-sm ${S.scope==='common'?'btn-primary':''}" onclick="setScope('common')">${ico('globe')} Shared Drive (${b.common_count})</button>
+      <button class="btn btn-sm ${S.scope==='private_vault'?'btn-primary':''}" onclick="setScope('private_vault')">${ico('lock')} Private Lockbox (${b.private_count})</button>
+      <button class="btn btn-sm ${S.scope==='local_only'?'btn-primary':''}" onclick="setScope('local_only')">${ico('laptop')} This Computer (${b.local_count})</button>
+    </div>` : ''}
+
+    ${canUploadHere ? `
+    <div class="ev-drop" id="dropzone" onclick="document.getElementById('hidden-file-input').click()">
+      <div class="row-nowrap" style="gap:12px">
+        <div style="color:var(--blue);display:flex">${ico('upload','ico ico-lg')}</div>
+        <div>
+          <div style="font-weight:600;font-size:13px">Drop files here to save to ${laneLabel}</div>
+          <div style="color:var(--ink-3);font-size:11.5px;margin-top:2px">Files are encrypted automatically before backup.</div>
+        </div>
+      </div>
+      <span class="btn btn-sm">Browse Computer</span>
+    </div>` : ''}
+
+    ${uploadBanner}
+    ${shareBanner}
+
+    <div class="ev-shell ${S.selectedFile ? 'with-preview' : ''}">
+      <div class="panel" style="overflow:hidden">
+        <div class="crumb-bar">
+          <div class="crumbs">${crumbsHtml}</div>
+          <span class="tnum" style="font-size:11.5px;color:var(--ink-3)">${b.total_files} file${b.total_files===1?'':'s'} · ${fmtBytes(b.total_bytes)}</span>
+        </div>
+        ${!b.vault_locked ? `<div class="ev-table-hdr"><div>Name</div><div>Added By</div><div>Size</div><div style="text-align:right">Actions</div></div>` : ''}
+        <div>${rowsHtml}</div>
+      </div>
+      ${previewHtml}
+    </div>
+  `;
+}
+
+function renderEverydaySharingView() {
+  const p = S.p2p || {};
+  const baseWeb = (p.lan_web_ui_url || (location.origin + '/ui')).replace(/\/$/, '');
+  const activeGuests = S.pollinators.filter(g => !g.revoked);
+  return `
+    <div class="page-hdr">
+      <div>
+        <div class="page-title">Family &amp; Sharing</div>
+        <div class="page-sub">Share files safely with guests or connect another family computer or phone.</div>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="openCreateGroupModal('pass')">Connect Another Device</button>
+        <button class="btn btn-primary" onclick="openCreateGroupModal('create')">${ico('plus')} New Family Group</button>
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:14.5px">Invite a Guest to View Shared Files</strong>
+          <div class="page-sub">Guests can open or add to your Shared Drive using a private link. Your Private Lockbox is always completely hidden from guests.</div>
+        </div>
+        <span class="chip">${activeGuests.length} Active Guest${activeGuests.length===1?'':'s'}</span>
+      </div>
+      <div class="row">
+        <input class="input" id="pol-guest-name" style="flex:1;min-width:180px" placeholder="Guest's name (e.g. Mom, Alex)…" />
+        <select class="select" id="pol-can-upload" style="width:auto">
+          <option value="true">Can View &amp; Upload</option>
+          <option value="false">View Only</option>
+        </select>
+        <select class="select" id="pol-expires" style="width:auto">
+          <option value="24">Expires in 24 Hours</option>
+          <option value="168" selected>Expires in 7 Days</option>
+          <option value="0">Never Expires</option>
+        </select>
+        <button class="btn btn-primary" onclick="submitIssuePollinator()">${ico('link')} Create Guest Link</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${S.pollinators.length ? S.pollinators.map(pass => {
+          const link = `${baseWeb}?pass=${encodeURIComponent(pass.pass_id)}`;
+          return `<div class="row-between" style="padding:11px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
+            <div style="min-width:0">
+              <div class="row">
+                <strong>${esc(pass.guest_name)}</strong>
+                <span class="chip ${pass.revoked?'chip-red':'chip-green'}">${pass.revoked?'Removed':'Active'}</span>
+                <span class="chip">${pass.can_upload_common?'Can upload':'View only'}</span>
+              </div>
+              <div style="font-size:11px;color:var(--ink-3);margin-top:3px;word-break:break-all">${esc(link)}</div>
+            </div>
+            <div class="row">
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(link)}');toast('Guest link copied!')">Copy Link</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Remove</button>` : ''}
+            </div>
+          </div>`;
+        }).join('') : `<div style="font-size:12.5px;color:var(--ink-3);padding:4px 0">No guest links created yet.</div>`}
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:14.5px">Your Family Groups</strong>
+          <div class="page-sub">Everyone in a family group automatically syncs and backs up shared folders across their devices.</div>
+        </div>
+      </div>
+      ${S.groups.length ? S.groups.map(ov => {
+        const g = ov.group;
+        const devs = Object.values(g.devices);
+        return `<div style="padding:14px 16px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;flex-direction:column;gap:12px">
+          <div class="row-between">
+            <div>
+              <div class="row"><strong style="font-size:14.5px">${esc(g.name)}</strong><span class="chip chip-green">${devs.length} device${devs.length===1?'':'s'} connected</span></div>
+              <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">Shared folders: ${esc(g.buckets.join(', '))}</div>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" onclick="selectBucket('${esc(g.buckets[0]||S.bucket)}','')">Open Folder</button>
+              <button class="btn btn-sm btn-primary" onclick="navigator.clipboard?.writeText('${esc(ov.magnet_uri)}');toast('Invite link copied — send it to family!')">${ico('link')} Copy Invite</button>
+            </div>
+          </div>
+          <div class="row" style="gap:8px">
+            ${devs.map(d => `<span class="chip"><span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>${esc(d.device_name)}</span>`).join('')}
+          </div>
+        </div>`;
+      }).join('') : `<div style="font-size:12.5px;color:var(--ink-3)">No family groups yet — click <strong>New Family Group</strong> above to create one.</div>`}
+    </div>
+  `;
+}
+
+function renderEverydaySafetyView() {
+  const st = S.status;
+  const v = S.vault || {};
+  const alive = st?.alive_nodes || 0;
+  const total = st?.total_nodes || 0;
+  const losses = st?.durability?.max_simultaneous_losses || 0;
+  const warn = st?.durability?.quorum_warning;
+  const modeCards = [
+    ['everyday', 'Everyday', 'Clean, jargon-free drive for files, photos, and family sharing.'],
+    ['standard', 'Standard', 'Adds the interactive 3D Hive map, device weights & youth migration.'],
+    ['pro', 'Pro Workbench', 'Full S3 API, Reed-Solomon controls, AI Cortex & Immune tools.'],
+  ];
+  return `
+    <div class="page-hdr">
+      <div>
+        <div class="page-title">Backup &amp; Safety</div>
+        <div class="page-sub">Check backup status, sync folders from your computer, and safeguard your recovery words.</div>
+      </div>
+    </div>
+
+    <div class="ev-hero">
+      <div class="row-nowrap" style="gap:16px">
+        <div class="ev-shield ${warn?'warn':''}">${ico('shield','ico ico-lg')}</div>
+        <div>
+          <div style="font-size:16px;font-weight:700">${warn ? 'Your files are encrypted — one tip to strengthen backups' : 'Your files are safely backed up'}</div>
+          <div style="font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.45">
+            ${warn
+              ? 'Adding one more computer or an optional cloud backup keeps your files available even when laptops are turned off.'
+              : `Your files are encrypted and stored across ${alive} of ${total} connected devices. Even if ${losses} device${losses===1?'':'s'} stop working at once, your files remain completely safe.`}
+          </div>
+        </div>
+      </div>
+      <button class="btn btn-sm" onclick="triggerHeal()">${ico('refresh')} Check Files Now</button>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:14px">Connected Devices</strong>
+          <div class="page-sub">Computers and servers currently keeping encrypted backup copies of your files.</div>
+        </div>
+        <span class="chip">${alive} Online</span>
+      </div>
+      <div class="grid-2">
+        ${S.nodes.map(n => {
+          const up = n.state === 'Alive';
+          const dp = n.device_profile || {};
+          const aging = isAgingDevice(dp);
+          const clientOnly = dp.storage_eligible === false;
+          const statusLbl = !up ? 'Offline' : clientOnly ? 'Viewing Only' : aging ? 'Older Device' : 'Backed Up';
+          const statusCls = !up ? 'chip-red' : clientOnly ? '' : aging ? 'chip-gold' : 'chip-green';
+          return `<div class="row-between" style="padding:12px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
+            <div class="row-nowrap" style="gap:10px;min-width:0">
+              <span class="dot" style="background:${!up?'var(--rose)':aging?'var(--amber)':'var(--emerald)'}"></span>
+              <div style="min-width:0">
+                <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(dp.model_name || n.id)}</div>
+                <div style="font-size:11px;color:var(--ink-3);margin-top:2px">${clientOnly ? 'Does not store backup pieces' : fmtBytes(n.bytes_stored) + ' stored'}</div>
+              </div>
+            </div>
+            <span class="chip ${statusCls}">${statusLbl}</span>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:14px">Automatic Folder Backup</strong>
+          <div class="page-sub">Pick any folder on your computer to keep automatically synced with your drive.</div>
+        </div>
+        <span class="chip">${S.syncFolders.length} Folder${S.syncFolders.length===1?'':'s'}</span>
+      </div>
+      <div class="row">
+        <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilyPhotos" />
+        <select class="select" id="sf-bucket" style="width:auto">
+          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(bk.name)}</option>`).join('') || '<option value="hive-media">hive-media</option>'}
+        </select>
+        <select class="select" id="sf-scope" style="width:auto">
+          <option value="common">Shared Drive</option>
+          <option value="private_vault">Private Lockbox</option>
+          <option value="local_only">This Computer</option>
+        </select>
+        <input type="hidden" id="sf-prefix" value="" />
+        <button class="btn btn-primary" onclick="submitAddSyncFolder()">${ico('plus')} Back Up Folder</button>
+      </div>
+      ${S.syncFolders.length ? S.syncFolders.map(r => `
+        <div class="row-between" style="padding:10px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
+          <div style="min-width:0">
+            <div style="font-weight:600;font-size:12.5px">${esc(r.local_path)} → ${esc(r.bucket)}</div>
+            <div style="font-size:11px;color:var(--ink-3);margin-top:2px">${r.enabled ? 'Syncing automatically' : 'Paused'}${r.last_synced_at ? ' · Last checked ' + new Date(r.last_synced_at).toLocaleTimeString() : ''}</div>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" onclick="runSyncFolderNow('${esc(r.id)}')">Sync Now</button>
+            <button class="btn btn-sm btn-red" onclick="removeSyncFolder('${esc(r.id)}')">Stop</button>
+          </div>
+        </div>`).join('') : `<div style="font-size:12px;color:var(--ink-3)">No local folders added yet.</div>`}
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:14px">Your Private Recovery Words</strong>
+          <div class="page-sub">Write down these 16 words and keep them somewhere safe. You will need them to unlock your Private Lockbox on a new computer.</div>
+        </div>
+      </div>
+      <div class="code-well row-between">
+        <span>${esc(v.recovery_phrase || '')}</span>
+        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Recovery words copied')">Copy Words</button>
+      </div>
+      <div class="row">
+        <input class="input" id="recover-phrase-input" placeholder="Moving to a new computer? Paste your 16 recovery words here…" style="flex:1" />
+        <button class="btn" onclick="submitRecoverVault()">Restore Private Files</button>
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between">
+        <div>
+          <strong style="font-size:14px">Your Name</strong>
+          <div class="page-sub">Shown next to files you share with family.</div>
+        </div>
+      </div>
+      <div class="row">
+        <input class="input" id="bee-name-input" value="${esc(S.viewer?.display_name || '')}" placeholder="Your name…" style="flex:1" />
+        <button class="btn btn-primary" onclick="submitBeeName()">Save Name</button>
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div>
+        <strong style="font-size:14px">Interface View</strong>
+        <div class="page-sub">Choose how much detail you want to see. You can switch anytime from the top bar.</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
+        ${modeCards.map(([id, title, desc]) => `
+          <button class="ev-card-choice ${S.mode===id?'active':''}" onclick="setMode('${id}')">
+            <div class="row-between"><strong style="font-size:13.5px">${title}</strong>${S.mode===id?'<span class="chip chip-blue">Active</span>':''}</div>
+            <div style="font-size:11.5px;color:var(--ink-2);line-height:1.4">${desc}</div>
+          </button>`).join('')}
+      </div>
+    </div>
+  `;
 }
 
 function wireDropzone() {
@@ -1087,24 +1723,24 @@ function renderFilesView() {
 
   // Mobile space selector (visible when sidebar is collapsed)
   const spaceSelect = S.buckets.length > 1 ? `
-    <select class="select" style="width:auto;padding:6px 10px;font-size:12px" onchange="selectBucket(this.value,'')">
-      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>📦 ${esc(bk.name)} (${bk.object_count})</option>`).join('')}
+    <select class="select mobile-only" style="width:auto;padding:6px 10px;font-size:12px" onchange="selectBucket(this.value,'')">
+      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(bk.name)} (${bk.object_count})</option>`).join('')}
     </select>` : '';
 
   // Strict 3-Lane Privacy Switcher (Common != Private != Local!)
   const laneSwitcher = `
     <div class="lane-switcher">
       <button class="lane-card ${S.scope==='common'?'active-common':''}" onclick="setScope('common')">
-        <div class="lane-title"><span>🌐 Common · Shared</span><span class="chip chip-green">${b.common_count}</span></div>
-        <div class="lane-desc">Shared with your family/friend group &amp; Pollinator visitors. E2E encrypted &amp; RS-sharded.</div>
+        <div class="lane-title"><span class="row-nowrap" style="gap:7px"><span style="color:var(--emerald);display:flex">${ico('globe')}</span>Common · Shared</span><span class="chip chip-green tnum">${b.common_count}</span></div>
+        <div class="lane-desc">Shared with your group &amp; Pollinator visitors. End-to-end encrypted &amp; RS-sharded.</div>
       </button>
       <button class="lane-card ${S.scope==='private_vault'?'active-private':''} ${pol?'locked':''}" onclick="setScope('private_vault')">
-        <div class="lane-title"><span>🔒 Private · Only Me</span><span class="chip chip-violet">${pol ? 'Locked' : b.private_count}</span></div>
-        <div class="lane-desc">Zero-knowledge encrypted with YOUR personal key. Invisible to others, yet RS-sharded for 11-nines durability!</div>
+        <div class="lane-title"><span class="row-nowrap" style="gap:7px"><span style="color:var(--violet);display:flex">${ico('lock')}</span>Private · Only Me</span><span class="chip chip-violet tnum">${pol ? 'Locked' : b.private_count}</span></div>
+        <div class="lane-desc">Zero-knowledge encrypted with your personal 128-bit key before RS sharding.</div>
       </button>
       <button class="lane-card ${S.scope==='local_only'?'active-local':''} ${pol?'locked':''}" onclick="setScope('local_only')">
-        <div class="lane-title"><span>💻 Local Only</span><span class="chip chip-cyan">${pol ? 'Locked' : b.local_count}</span></div>
-        <div class="lane-desc">Stays strictly on this Mac's drives. Never synced to peers and never visible to visitors.</div>
+        <div class="lane-title"><span class="row-nowrap" style="gap:7px"><span style="color:var(--cyan);display:flex">${ico('laptop')}</span>Local Only</span><span class="chip chip-cyan tnum">${pol ? 'Locked' : b.local_count}</span></div>
+        <div class="lane-desc">Stored strictly on this device's drives. Never replicated to peers or visitors.</div>
       </button>
     </div>
   `;
@@ -1113,13 +1749,13 @@ function renderFilesView() {
     <div class="panel tree-card">
       <div class="row-between" style="padding:2px 6px 8px">
         <span class="tree-title" style="padding:0">FOLDERS</span>
-        ${(!pol || S.scope==='common') ? `<button style="color:var(--blue);font-size:11px;font-weight:700" onclick="promptNewFolder()">+ Folder</button>` : ''}
+        ${(!pol || S.scope==='common') ? `<button style="color:var(--blue);font-size:11px;font-weight:600" onclick="promptNewFolder()">+ Folder</button>` : ''}
       </div>
-      <div class="tree-node ${S.prefix===''?'active':''}" onclick="openFolder('')">📁 ${esc(b.bucket)} (root)</div>
+      <div class="tree-node ${S.prefix===''?'active':''}" onclick="openFolder('')">${ico('folder')} ${esc(b.bucket)} (root)</div>
       ${b.all_folder_paths.map(p => {
         const depth = p.split('/').filter(Boolean).length - 1;
         const name = p.replace(/\/$/,'').split('/').pop();
-        return `<div class="tree-node ${S.prefix===p?'active':''}" style="padding-left:${10 + depth*14}px" onclick="openFolder('${esc(p)}')">📂 ${esc(name)}</div>`;
+        return `<div class="tree-node ${S.prefix===p?'active':''}" style="padding-left:${10 + depth*14}px" onclick="openFolder('${esc(p)}')">${ico('folder')} ${esc(name)}</div>`;
       }).join('')}
       ${b.all_folder_paths.length === 0 ? `<div style="padding:8px 6px;font-size:11px;color:var(--ink-3)">No subfolders in this lane</div>` : ''}
     </div>
@@ -1499,14 +2135,14 @@ function renderHiveView() {
         const upBadge = dp.os_uptime_hours > 0 ? `⏱ ${dp.os_uptime_hours.toFixed(1)}h` : '';
         const smartBadge = dp.smart_wear_percent != null ? `<span class="chip ${dp.smart_wear_percent >= 75 ? 'chip-red' : ''}">SMART ${dp.smart_wear_percent}%</span>` : '';
         return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px;${aging&&up?'border-color:rgba(245,158,11,0.42)':''}">
-          <div class="row-between">
-            <div class="row">
+          <div class="row-between" style="flex-wrap:nowrap">
+            <div class="row" style="min-width:0;flex:1">
               <span class="dot" style="background:${!up?'var(--rose)':clientOnly?'var(--violet)':aging?'var(--amber)':'var(--emerald)'}"></span>
-              <strong>${deviceIcon(dp.device_class)} ${esc(dp.model_name || n.id)}</strong>
+              <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${deviceIcon(dp.device_class)} ${esc(dp.model_name || n.id)}</strong>
               <span class="chip ${badgeCls}">${badgeLbl}</span>
               ${smartBadge}
             </div>
-            ${!pol && S.tech ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3)">${esc(n.zone || n.id)}</span>`}
+            ${!pol && S.tech ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" style="flex-shrink:0" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3);flex-shrink:0">${esc(n.zone || n.id)}</span>`}
           </div>
           <div class="row-between" style="font-size:11.5px;color:var(--ink-2)">
             <span>Age: <strong>${ageTxt}</strong> · Weight: <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong>${diskUsedPct!==null?` · 💾 ${diskUsedPct}%`:''}${pwrBadge?` · ${pwrBadge}`:''}${upBadge?` · ${upBadge}`:''}</span>
@@ -1570,7 +2206,7 @@ function renderApiView() {
   return `
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between"><strong style="font-size:15px">S3-Hive REST XML &amp; Swarm API</strong><span class="chip chip-green">Listening · ${esc(ep)}</span></div>
-      ${snips.map(([t, cmd]) => `<div class="code-well row-between"><div><div style="font-size:11px;color:var(--ink-3);margin-bottom:3px">${esc(t)}</div><div style="color:var(--ink-1)">${esc(cmd)}</div></div><button class="btn btn-sm" onclick="navigator.clipboard?.writeText(${JSON.stringify(cmd)});toast('Copied command')">Copy</button></div>`).join('')}
+      ${snips.map(([t, cmd]) => `<div class="code-well row-between" style="flex-wrap:nowrap;align-items:flex-start;gap:12px"><div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--ink-3);margin-bottom:3px">${esc(t)}</div><div style="color:var(--ink-1)">${esc(cmd)}</div></div><button class="btn btn-sm" style="flex-shrink:0" onclick="navigator.clipboard?.writeText(${JSON.stringify(cmd)});toast('Copied command')">Copy</button></div>`).join('')}
     </div>
   `;
 }
@@ -1593,9 +2229,20 @@ function renderSettingsView() {
     </div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
-      <div class="row-between">
-        <div><strong>Interface Mode</strong><div class="page-sub">Switch anytime between everyday family drive and the full distributed S3 engineering workbench.</div></div>
-        <button class="btn ${S.tech?'btn-primary':'btn-gold'}" onclick="toggleMode()">Currently: ${S.tech?'Pro / Tech Mode':'Simple Mode'} (Switch)</button>
+      <div><strong>Interface View</strong><div class="page-sub">Choose the complexity level that fits how you use S3-Hive.</div></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
+        <button class="ev-card-choice ${S.mode==='everyday'?'active':''}" onclick="setMode('everyday')">
+          <div class="row-between"><strong>Everyday</strong>${S.mode==='everyday'?'<span class="chip chip-blue">Active</span>':''}</div>
+          <div style="font-size:11.5px;color:var(--ink-2);line-height:1.4">Clean, jargon-free personal cloud drive designed for everyday &amp; non-tech users.</div>
+        </button>
+        <button class="ev-card-choice ${S.mode==='standard'?'active':''}" onclick="setMode('standard')">
+          <div class="row-between"><strong>Standard</strong>${S.mode==='standard'?'<span class="chip chip-blue">Active</span>':''}</div>
+          <div style="font-size:11.5px;color:var(--ink-2);line-height:1.4">Family cloud drive with live 3D Hive visualization, Pollinator passes &amp; device telemetry.</div>
+        </button>
+        <button class="ev-card-choice ${S.mode==='pro'?'active':''}" onclick="setMode('pro')">
+          <div class="row-between"><strong>Pro Workbench</strong>${S.mode==='pro'?'<span class="chip chip-blue">Active</span>':''}</div>
+          <div style="font-size:11.5px;color:var(--ink-2);line-height:1.4">Full S3 engineering console with AI Cortex, Immune defense, Chaos &amp; CLI tools.</div>
+        </button>
       </div>
     </div>
 
