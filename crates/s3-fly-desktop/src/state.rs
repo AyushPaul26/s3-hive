@@ -5,8 +5,9 @@ use s3_fly_core::crypto::{
     generate_presigned_url, generate_presigned_url_with_params, SigV4Credentials,
 };
 use s3_fly_core::{
-    BucketConfig, EncryptionConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent,
-    StorageVisibility, VersioningState,
+    BucketConfig, DeviceClass, DeviceProfile, EncryptionConfig, NodeInfo, NodeState,
+    ObjectMetadata, OrganismEvent, PollinatorPass, StorageVisibility, VersioningState,
+    ViewerContext,
 };
 use s3_fly_server::{build_router_with_auth, WebUiAuth};
 use s3_fly_swarm::{
@@ -93,63 +94,92 @@ impl DesktopCore {
         if hive.list_buckets().is_empty() {
             let _ = hive.create_bucket_with_visibility("hive-media", StorageVisibility::Common, None);
             let _ = hive.set_bucket_versioning("hive-media", VersioningState::Enabled);
-            let _ = hive.create_bucket_with_visibility("my-private-vault", StorageVisibility::PrivateVault, None);
             let _ = hive.create_bucket_with_visibility("dna-backups", StorageVisibility::Common, None);
-            let _ = hive.create_bucket_with_visibility("local-scratch", StorageVisibility::LocalOnly, None);
 
             let h = Arc::clone(&hive);
             rt.block_on(async move {
+                let owner = h.local_viewer();
                 let mut m1 = BTreeMap::new();
-                m1.insert("organism".into(), "s3-fly".into());
+                m1.insert("organism".into(), "s3-hive".into());
                 let _ = h
-                    .put_object(
+                    .put_object_scoped(
                         "hive-media",
-                        "welcome-to-s3-fly.txt",
+                        "welcome-to-s3-hive.txt",
                         Bytes::from(
-                            "Welcome to S3-Fly!\n\nEvery file you drop or upload here is:\n1. Encrypted with AES-256-GCM (Group Key for Common spaces, Personal Vault Key for Private Vaults)\n2. Reed-Solomon erasure coded RS(6,4) across 10 independent failure domains (>15 nines durability)\n3. Replicated across joined Macs over NAT-traversing iroh QUIC P2P + BLAKE3 verified!\n",
+                            "Welcome to S3-Hive!\n\nEvery file you upload is:\n1. Strictly isolated into Common (shared), Private (only you can see/decrypt), or Local (this Mac only)\n2. End-to-end AES-256-GCM encrypted & Reed-Solomon RS(6,4) sharded (>11 nines durability)\n3. Placed with Device-Aware Weightage (newer Macs/phones carry higher weight, and S3-Hive automatically migrates shards off aging drives onto newer devices!)\n",
                         ),
                         "text/plain".into(),
                         m1,
                         None,
+                        Some(StorageVisibility::Common),
+                        Some(&owner),
                     )
                     .await;
 
                 let _ = h
-                    .put_object(
+                    .put_object_scoped(
                         "hive-media",
                         "docs/colony-config.json",
                         Bytes::from(
-                            "{\n  \"profile\": \"RS(6,4)\",\n  \"durability_nines\": 15.9,\n  \"availability_nines\": 7.5,\n  \"p2p_transport\": \"iroh-quic-nat\"\n}\n",
+                            "{\n  \"app\": \"S3-Hive\",\n  \"profile\": \"RS(6,4)\",\n  \"durability_nines\": 15.9,\n  \"device_aware_replication\": true,\n  \"youth_migration\": true,\n  \"p2p_transport\": \"iroh-quic-nat\"\n}\n",
                         ),
                         "application/json".into(),
                         BTreeMap::new(),
                         None,
+                        Some(StorageVisibility::Common),
+                        Some(&owner),
                     )
                     .await;
 
-                let _ = h.create_folder("hive-media", "photos/2026").await;
+                let _ = h
+                    .create_folder_scoped(
+                        "hive-media",
+                        "photos/2026",
+                        Some(StorageVisibility::Common),
+                        &owner,
+                    )
+                    .await;
 
                 let _ = h
-                    .put_object(
-                        "my-private-vault",
-                        "notes/private-recovery-note.txt",
+                    .put_object_scoped(
+                        "hive-media",
+                        "private-recovery-note.txt",
                         Bytes::from(
-                            "This file lives inside a Zero-Knowledge Private Vault!\n\nEncrypted client-side with your 8-word Personal Vault Recovery Phrase BEFORE Reed-Solomon sharding across your group's Macs. Other members help keep your shards durable, but can NEVER read your filenames or data.\n",
+                            "This file lives in your Zero-Knowledge Private lane!\n\nIt ONLY shows under Private (never Common or Local), is invisible to Pollinator guests and other group members, yet its encrypted Reed-Solomon shards still replicate across your family/friend group for 11-nines durability.\n",
                         ),
                         "text/plain".into(),
                         BTreeMap::new(),
                         None,
+                        Some(StorageVisibility::PrivateVault),
+                        Some(&owner),
                     )
                     .await;
 
                 let _ = h
-                    .put_object(
+                    .put_object_scoped(
+                        "hive-media",
+                        "local-mac-notes.txt",
+                        Bytes::from(
+                            "This file lives in your Local Only lane!\n\nIt stays strictly on this Mac and is never synced to remote peers or visible to visitors.\n",
+                        ),
+                        "text/plain".into(),
+                        BTreeMap::new(),
+                        None,
+                        Some(StorageVisibility::LocalOnly),
+                        Some(&owner),
+                    )
+                    .await;
+
+                let _ = h
+                    .put_object_scoped(
                         "dna-backups",
                         "snapshots/cluster-state-001.bin",
                         Bytes::from("REED-SOLOMON-PROTECTED-SNAPSHOT-PAYLOAD-".repeat(64)),
                         "application/octet-stream".into(),
                         BTreeMap::new(),
                         None,
+                        Some(StorageVisibility::Common),
+                        Some(&owner),
                     )
                     .await;
             });
@@ -157,8 +187,7 @@ impl DesktopCore {
 
         // Seed a default Swarm Group bound to `hive-media` if none exist yet
         if hive.list_groups().is_empty() {
-            if let Ok(ov) = hive.create_group("Personal Hive", Some("hive-media")) {
-                let _ = hive.attach_bucket_to_group(&ov.group.id, "my-private-vault");
+            if let Ok(ov) = hive.create_group("Family Hive", Some("hive-media")) {
                 let _ = hive.attach_bucket_to_group(&ov.group.id, "dna-backups");
             }
         }
@@ -272,12 +301,103 @@ impl DesktopCore {
         rx
     }
 
-    pub fn browse_bucket(&self, bucket: &str, prefix: &str) -> Option<BrowseResponse> {
-        self.hive.browse_bucket(bucket, prefix).ok()
+    pub fn browse_bucket_scoped(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        scope: StorageVisibility,
+        viewer: &ViewerContext,
+    ) -> Option<BrowseResponse> {
+        self.hive
+            .browse_bucket_for_viewer(bucket, prefix, Some(scope), viewer)
+            .ok()
     }
 
-    pub fn search_all(&self, query: &str) -> SearchResponse {
-        self.hive.search_all(query)
+    pub fn search_all_for_viewer(&self, query: &str, viewer: &ViewerContext) -> SearchResponse {
+        self.hive.search_all_for_viewer(query, viewer)
+    }
+
+    pub fn local_viewer(&self) -> ViewerContext {
+        self.hive.local_viewer()
+    }
+
+    pub fn resolve_pollinator_viewer(&self, pass_id: &str) -> Option<ViewerContext> {
+        self.hive.resolve_viewer_by_pass(pass_id)
+    }
+
+    pub fn list_pollinators(&self) -> Vec<PollinatorPass> {
+        self.hive.list_pollinator_passes()
+    }
+
+    pub fn issue_pollinator_pass(&self, guest_name: &str) -> Result<PollinatorPass, String> {
+        self.hive
+            .issue_pollinator_pass(guest_name, Vec::new(), true, Some(168))
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn revoke_pollinator_pass(&self, pass_id: &str) -> Result<String, String> {
+        self.hive
+            .revoke_pollinator_pass(pass_id)
+            .map(|p| format!("Revoked Pollinator Pass '{}' ({})", p.pass_id, p.guest_name))
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn spawn_youth_migration(&self) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: "Autonomous Youth Migration...".into(),
+                detail: "Moving Reed-Solomon shards off aging devices (>=4yr) onto newer Macs & phones...".into(),
+                fraction: 0.5,
+            });
+            let res = hive
+                .migrate_from_aging_devices()
+                .await
+                .map(|rep| {
+                    if rep.shards_migrated > 0 {
+                        format!(
+                            "Youth Migration moved {} shard(s) ({}) off aging hardware -> newer high-weight devices!",
+                            rep.shards_migrated,
+                            crate::theme::format_bytes(rep.bytes_migrated)
+                        )
+                    } else {
+                        format!(
+                            "All shards are already stored on prime newer devices ({} fresh targets ready)",
+                            rep.youth_targets_available
+                        )
+                    }
+                })
+                .map_err(|e| e.to_string());
+            *transfer.write() = None;
+            let _ = tx.send(res);
+        });
+        rx
+    }
+
+    pub fn hot_add_fresh_mac(&mut self) -> Result<String, String> {
+        let zones = ["az-alpha", "az-beta", "az-gamma", "az-delta", "az-epsilon"];
+        let id = format!("bee-mac-m4-{:02}", self.next_host_seq);
+        let zone = zones[self.next_host_seq % zones.len()];
+        let is_phone = self.next_host_seq % 3 == 0;
+        let profile = if is_phone {
+            DeviceProfile::preset(DeviceClass::Phone, format!("iPhone 16 Pro #{}", self.next_host_seq), 0.2)
+        } else {
+            DeviceProfile::preset(DeviceClass::MacLaptop, format!("MacBook Pro M4 #{}", self.next_host_seq), 0.2)
+        };
+        self.next_host_seq += 1;
+        self.hive
+            .add_typed_host(&id, zone, profile)
+            .map(|n| {
+                format!(
+                    "Joined {} ({:.1}yr, {:.0}% weight) — click 'Move to Newer Devices' to migrate shards!",
+                    n.device_profile.model_name,
+                    n.device_profile.age_years,
+                    n.device_profile.health_weight() * 100.0
+                )
+            })
+            .map_err(|e| e.to_string())
     }
 
     pub fn p2p_status(&self) -> P2pStatus {
@@ -336,14 +456,16 @@ impl DesktopCore {
         &self,
         bucket: String,
         folder_path: String,
+        scope: StorageVisibility,
+        viewer: ViewerContext,
     ) -> oneshot::Receiver<Result<String, String>> {
         let (tx, rx) = oneshot::channel();
         let hive = Arc::clone(&self.hive);
         self.rt.spawn(async move {
             let res = hive
-                .create_folder(&bucket, &folder_path)
+                .create_folder_scoped(&bucket, &folder_path, Some(scope), &viewer)
                 .await
-                .map(|p| format!("Created folder '{p}'"))
+                .map(|p| format!("Created folder '{p}' in {}", scope.short_label()))
                 .map_err(|e| e.to_string());
             let _ = tx.send(res);
         });
@@ -354,12 +476,13 @@ impl DesktopCore {
         &self,
         bucket: String,
         key: String,
+        viewer: ViewerContext,
     ) -> oneshot::Receiver<Result<ObjectPreview, String>> {
         let (tx, rx) = oneshot::channel();
         let hive = Arc::clone(&self.hive);
         self.rt.spawn(async move {
             let res = hive
-                .preview_object(&bucket, &key)
+                .preview_object_for_viewer(&bucket, &key, &viewer)
                 .await
                 .map_err(|e| e.to_string());
             let _ = tx.send(res);
@@ -484,9 +607,9 @@ impl DesktopCore {
             .unwrap_or_default()
     }
 
-    pub fn object_count(&self, bucket: &str) -> usize {
+    pub fn object_count_for_viewer(&self, bucket: &str, viewer: &ViewerContext) -> usize {
         self.hive
-            .browse_bucket(bucket, "")
+            .browse_bucket_for_viewer(bucket, "", None, viewer)
             .map(|r| r.total_files)
             .unwrap_or(0)
     }
@@ -498,6 +621,8 @@ impl DesktopCore {
         bucket: String,
         prefix: String,
         paths: Vec<PathBuf>,
+        scope: StorageVisibility,
+        viewer: ViewerContext,
         tech_labels: bool,
     ) -> oneshot::Receiver<Result<String, String>> {
         let (tx, rx) = oneshot::channel();
@@ -593,7 +718,16 @@ impl DesktopCore {
                 user_meta.insert("uploaded-via".into(), "s3-fly-desktop".into());
 
                 match hive
-                    .put_object(&bucket, &key, Bytes::from(raw), content_type, user_meta, None)
+                    .put_object_scoped(
+                        &bucket,
+                        &key,
+                        Bytes::from(raw),
+                        content_type,
+                        user_meta,
+                        None,
+                        Some(scope),
+                        Some(&viewer),
+                    )
                     .await
                 {
                     Ok(meta) => {
@@ -692,7 +826,12 @@ impl DesktopCore {
         rx
     }
 
-    pub fn spawn_upload_demo(&mut self, bucket: String) -> oneshot::Receiver<Result<String, String>> {
+    pub fn spawn_upload_demo(
+        &mut self,
+        bucket: String,
+        scope: StorageVisibility,
+        viewer: ViewerContext,
+    ) -> oneshot::Receiver<Result<String, String>> {
         let seq = self.next_obj_seq;
         self.next_obj_seq += 1;
         let key = format!("sample-{seq:03}.txt");
@@ -702,17 +841,27 @@ impl DesktopCore {
         self.rt.spawn(async move {
             let body = Bytes::from(
                 format!(
-                    "S3-Fly Sample Object #{seq} @ {}\nProtected by Reed-Solomon RS(6,4) + BLAKE3 + AES-256-GCM\n",
+                    "S3-Hive Sample Object #{seq} @ {}\nProtected by Reed-Solomon RS(6,4) + BLAKE3 + AES-256-GCM\n",
                     Utc::now().to_rfc3339()
                 )
                 .repeat(16),
             );
             let res = hive
-                .put_object(&bucket, &key, body, "text/plain".into(), BTreeMap::new(), None)
+                .put_object_scoped(
+                    &bucket,
+                    &key,
+                    body,
+                    "text/plain".into(),
+                    BTreeMap::new(),
+                    None,
+                    Some(scope),
+                    Some(&viewer),
+                )
                 .await
                 .map(|m| {
                     format!(
-                        "Created '{key}' ({}) — {} shards distributed",
+                        "Created '{key}' in {} ({}) — {} shards distributed",
+                        scope.short_label(),
                         crate::theme::format_bytes(m.size),
                         m.shards.len()
                     )

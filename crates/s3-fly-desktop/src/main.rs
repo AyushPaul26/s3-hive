@@ -14,7 +14,8 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use s3_fly_core::{
-    BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, StorageVisibility,
+    BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, PollinatorPass,
+    StorageVisibility, ViewerContext,
 };
 use s3_fly_swarm::{
     BrowseResponse, GroupOverview, ObjectPreview, OrganismStatus, P2pStatus, SearchResponse,
@@ -49,6 +50,7 @@ pub enum ActiveInput {
     GroupName,
     GroupPassphrase,
     GroupPeerHint,
+    PollinatorName,
     VaultRecover,
     WebPasscode,
 }
@@ -73,6 +75,10 @@ pub struct S3FlyDesktopApp {
     pub active_tab: NavTab,
     pub selected_bucket: String,
     pub current_prefix: String,
+    pub active_scope: StorageVisibility,
+    pub active_pollinator_pass: Option<String>,
+    pub pollinators: Vec<PollinatorPass>,
+    pub input_pollinator_name: String,
     pub browse: Option<BrowseResponse>,
     pub selected_preview_key: Option<String>,
     pub selected_preview: Option<ObjectPreview>,
@@ -118,9 +124,16 @@ impl S3FlyDesktopApp {
             .map(|b| b.name.clone())
             .unwrap_or_else(|| "hive-media".to_string());
         let objects = core.list_objects(&selected_bucket);
-        let browse = core.browse_bucket(&selected_bucket, "");
-        let search_results = core.search_all("");
+        let viewer = core.local_viewer();
+        let browse = core.browse_bucket_scoped(
+            &selected_bucket,
+            "",
+            StorageVisibility::Common,
+            &viewer,
+        );
+        let search_results = core.search_all_for_viewer("", &viewer);
         let groups = core.list_groups();
+        let pollinators = core.list_pollinators();
         let p2p_status = core.p2p_status();
         let vault_info = core.vault_info();
         let web_passcode_enabled = core.web_passcode_enabled();
@@ -132,6 +145,10 @@ impl S3FlyDesktopApp {
             active_tab: NavTab::Buckets,
             selected_bucket,
             current_prefix: String::new(),
+            active_scope: StorageVisibility::Common,
+            active_pollinator_pass: None,
+            pollinators,
+            input_pollinator_name: String::new(),
             browse,
             selected_preview_key: None,
             selected_preview: None,
@@ -160,7 +177,7 @@ impl S3FlyDesktopApp {
             objects,
             groups,
             events,
-            toast_message: "Aero Hive 3D online — Press Cmd+K to search or click Web UI".to_string(),
+            toast_message: "S3-Hive online — 11+ Nines Durability · Press Cmd+K to search or open Web UI".to_string(),
             toast_is_error: false,
             share_link: None,
             anim_start: Instant::now(),
@@ -214,6 +231,19 @@ impl S3FlyDesktopApp {
         self.set_mode(next, cx);
     }
 
+    pub fn current_viewer(&self) -> ViewerContext {
+        if let Some(pid) = &self.active_pollinator_pass {
+            if let Some(v) = self.core.resolve_pollinator_viewer(pid) {
+                return v;
+            }
+        }
+        self.core.local_viewer()
+    }
+
+    pub fn is_pollinator_preview(&self) -> bool {
+        self.current_viewer().role.is_pollinator()
+    }
+
     pub fn refresh(&mut self) {
         let (status, nodes, buckets, events) = self.core.snapshot();
         self.status = status;
@@ -225,14 +255,25 @@ impl S3FlyDesktopApp {
                 self.current_prefix.clear();
             }
         }
+        // Clear stale revoked pollinator preview automatically
+        if let Some(pid) = &self.active_pollinator_pass {
+            if self.core.resolve_pollinator_viewer(pid).is_none() {
+                self.active_pollinator_pass = None;
+            }
+        }
+        let viewer = self.current_viewer();
         self.objects = self.core.list_objects(&self.selected_bucket);
-        self.browse = self
-            .core
-            .browse_bucket(&self.selected_bucket, &self.current_prefix);
+        self.browse = self.core.browse_bucket_scoped(
+            &self.selected_bucket,
+            &self.current_prefix,
+            self.active_scope,
+            &viewer,
+        );
         if self.search_open {
-            self.search_results = self.core.search_all(&self.search_query);
+            self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
         }
         self.groups = self.core.list_groups();
+        self.pollinators = self.core.list_pollinators();
         self.p2p_status = self.core.p2p_status();
         self.vault_info = self.core.vault_info();
         self.web_passcode_enabled = self.core.web_passcode_enabled();
@@ -254,6 +295,7 @@ impl S3FlyDesktopApp {
             ActiveInput::GroupName => Some(&mut self.input_group_name),
             ActiveInput::GroupPassphrase => Some(&mut self.input_group_pass),
             ActiveInput::GroupPeerHint => Some(&mut self.input_group_peer),
+            ActiveInput::PollinatorName => Some(&mut self.input_pollinator_name),
             ActiveInput::VaultRecover => Some(&mut self.input_vault_phrase),
             ActiveInput::WebPasscode => Some(&mut self.input_web_passcode),
         }
@@ -307,7 +349,8 @@ impl S3FlyDesktopApp {
                     buf.push_str(&clean);
                 }
                 if self.active_input == ActiveInput::Search {
-                    self.search_results = self.core.search_all(&self.search_query);
+                    let viewer = self.current_viewer();
+                    self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
                 }
                 cx.notify();
             }
@@ -319,7 +362,8 @@ impl S3FlyDesktopApp {
                 buf.pop();
             }
             if self.active_input == ActiveInput::Search {
-                self.search_results = self.core.search_all(&self.search_query);
+                let viewer = self.current_viewer();
+                self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
             }
             cx.notify();
             return;
@@ -330,6 +374,7 @@ impl S3FlyDesktopApp {
                 ActiveInput::Search => {
                     if let Some(first_file) = self.search_results.files.first().cloned() {
                         self.action_close_search(cx);
+                        self.active_scope = first_file.storage_scope;
                         self.action_select_bucket(&first_file.bucket, &first_file.folder, cx);
                         self.action_select_preview(&first_file.key, cx);
                     } else if let Some(first_dir) = self.search_results.folders.first().cloned() {
@@ -345,6 +390,7 @@ impl S3FlyDesktopApp {
                 ActiveInput::GroupName
                 | ActiveInput::GroupPassphrase
                 | ActiveInput::GroupPeerHint => self.action_submit_group_form(cx),
+                ActiveInput::PollinatorName => self.action_submit_pollinator_pass(cx),
                 ActiveInput::VaultRecover => self.action_submit_vault_recover(cx),
                 ActiveInput::WebPasscode => self.action_submit_web_passcode(cx),
                 ActiveInput::None => {}
@@ -359,7 +405,8 @@ impl S3FlyDesktopApp {
                         buf.push_str(ch);
                     }
                     if self.active_input == ActiveInput::Search {
-                        self.search_results = self.core.search_all(&self.search_query);
+                        let viewer = self.current_viewer();
+                        self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
                     }
                     cx.notify();
                 }
@@ -369,7 +416,8 @@ impl S3FlyDesktopApp {
 
     pub fn action_open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = true;
-        self.search_results = self.core.search_all(&self.search_query);
+        let viewer = self.current_viewer();
+        self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
         self.focus_input(ActiveInput::Search, window, cx);
     }
 
@@ -409,9 +457,12 @@ impl S3FlyDesktopApp {
         self.selected_preview_key = Some(key.to_string());
         self.selected_preview = None;
         cx.notify();
-        let rx = self
-            .core
-            .spawn_preview_object(self.selected_bucket.clone(), key.to_string());
+        let viewer = self.current_viewer();
+        let rx = self.core.spawn_preview_object(
+            self.selected_bucket.clone(),
+            key.to_string(),
+            viewer,
+        );
         let entity = cx.entity().downgrade();
         let target_key = key.to_string();
         cx.spawn(async move |_, cx| {
@@ -443,9 +494,13 @@ impl S3FlyDesktopApp {
         self.input_folder.clear();
         self.show_new_folder = false;
         self.active_input = ActiveInput::None;
-        let rx = self
-            .core
-            .spawn_create_folder(self.selected_bucket.clone(), full);
+        let viewer = self.current_viewer();
+        let rx = self.core.spawn_create_folder(
+            self.selected_bucket.clone(),
+            full,
+            self.active_scope,
+            viewer,
+        );
         let entity = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             if let Ok(res) = rx.await {
@@ -491,13 +546,132 @@ impl S3FlyDesktopApp {
         cx.notify();
     }
 
-    pub fn action_set_bucket_visibility(
-        &mut self,
-        vis: StorageVisibility,
-        cx: &mut Context<Self>,
-    ) {
-        let b = self.selected_bucket.clone();
-        match self.core.set_bucket_visibility(&b, vis) {
+    pub fn action_set_scope(&mut self, scope: StorageVisibility, cx: &mut Context<Self>) {
+        self.active_scope = scope;
+        self.current_prefix.clear();
+        self.selected_preview_key = None;
+        self.selected_preview = None;
+        let label = match scope {
+            StorageVisibility::Common => "Common (Shared with Group & Pollinators)",
+            StorageVisibility::PrivateVault => "Private (Only Me · Zero-Knowledge)",
+            StorageVisibility::LocalOnly => "Local Only (This Mac)",
+        };
+        if self.is_pollinator_preview() && scope != StorageVisibility::Common {
+            self.set_toast(
+                "Pollinator Guest mode: Private & Local files are hidden from visitors!",
+                true,
+            );
+        } else {
+            self.set_toast(
+                format!("Switched to {label} — uploads go strictly into this lane"),
+                false,
+            );
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_toggle_pollinator_preview(&mut self, cx: &mut Context<Self>) {
+        if self.active_pollinator_pass.is_some() {
+            self.active_pollinator_pass = None;
+            self.set_toast("Returned to Owner Bee — full access to Common, Private & Local", false);
+        } else {
+            let pass_id = self
+                .pollinators
+                .iter()
+                .find(|p| !p.revoked)
+                .map(|p| p.pass_id.clone())
+                .or_else(|| {
+                    self.core
+                        .issue_pollinator_pass("Guest Preview")
+                        .ok()
+                        .map(|p| p.pass_id)
+                });
+            if let Some(pid) = pass_id {
+                self.active_pollinator_pass = Some(pid.clone());
+                self.active_scope = StorageVisibility::Common;
+                self.active_tab = NavTab::Buckets;
+                self.set_toast(
+                    format!("Previewing as Pollinator ({pid}) — Private & Local files are now hidden!"),
+                    false,
+                );
+            }
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_preview_specific_pollinator(&mut self, pass_id: &str, cx: &mut Context<Self>) {
+        self.active_pollinator_pass = Some(pass_id.to_string());
+        self.active_scope = StorageVisibility::Common;
+        self.active_tab = NavTab::Buckets;
+        self.set_toast(
+            format!("Previewing as Pollinator ({pass_id}) — only Common files visible!"),
+            false,
+        );
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_submit_pollinator_pass(&mut self, cx: &mut Context<Self>) {
+        let name = self.input_pollinator_name.trim().to_string();
+        if name.is_empty() {
+            self.set_toast("Enter a visitor name (e.g. Alex) first", true);
+            cx.notify();
+            return;
+        }
+        match self.core.issue_pollinator_pass(&name) {
+            Ok(pass) => {
+                let base = self.p2p_status.lan_web_ui_url.trim_end_matches('/');
+                let link = format!("{base}?pass={}", pass.pass_id);
+                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                self.input_pollinator_name.clear();
+                self.active_input = ActiveInput::None;
+                self.set_toast(
+                    format!(
+                        "Issued Pollinator Pass '{}' for {} & copied guest URL!",
+                        pass.pass_id, pass.guest_name
+                    ),
+                    false,
+                );
+            }
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_revoke_pollinator(&mut self, pass_id: &str, cx: &mut Context<Self>) {
+        match self.core.revoke_pollinator_pass(pass_id) {
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_youth_migration(&mut self, cx: &mut Context<Self>) {
+        let rx = self.core.spawn_youth_migration();
+        self.set_toast("Migrating shards off aging hardware -> newer high-weight devices...", false);
+        cx.notify();
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn action_hot_add_fresh_mac(&mut self, cx: &mut Context<Self>) {
+        match self.core.hot_add_fresh_mac() {
             Ok(msg) => self.set_toast(msg, false),
             Err(e) => self.set_toast(e, true),
         }
@@ -679,10 +853,23 @@ impl S3FlyDesktopApp {
         }
         let bucket = self.selected_bucket.clone();
         let prefix = self.current_prefix.clone();
+        let scope = self.active_scope;
+        let viewer = self.current_viewer();
+        if viewer.role.is_pollinator() && scope != StorageVisibility::Common {
+            self.set_toast("Pollinator visitors can only upload into Common shared spaces!", true);
+            cx.notify();
+            return;
+        }
         let rx = self
             .core
-            .spawn_upload_local_paths(bucket, prefix, paths, self.is_tech());
-        self.set_toast("Uploading in background — hive bees distributing shards...", false);
+            .spawn_upload_local_paths(bucket, prefix, paths, scope, viewer, self.is_tech());
+        self.set_toast(
+            format!(
+                "Uploading into {} — hive bees distributing shards...",
+                scope.short_label()
+            ),
+            false,
+        );
         cx.notify();
 
         let entity = cx.entity().downgrade();
@@ -779,7 +966,10 @@ impl S3FlyDesktopApp {
     }
 
     pub(crate) fn action_upload_demo(&mut self, bucket: &str, cx: &mut Context<Self>) {
-        let rx = self.core.spawn_upload_demo(bucket.to_string());
+        let viewer = self.current_viewer();
+        let rx = self
+            .core
+            .spawn_upload_demo(bucket.to_string(), self.active_scope, viewer);
         let entity = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             if let Ok(res) = rx.await {
@@ -1141,6 +1331,19 @@ impl S3FlyDesktopApp {
             )
             .child(
                 div()
+                    .id("top-pollinator-pill")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.action_toggle_pollinator_preview(cx);
+                    }))
+                    .child(if self.is_pollinator_preview() {
+                        soft_chip("Pollinator Guest", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN)
+                    } else {
+                        soft_chip("Owner Bee", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                    }),
+            )
+            .child(
+                div()
                     .id("top-mode-pill")
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1297,16 +1500,16 @@ impl S3FlyDesktopApp {
                                             .text_sm()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(INK_PRIMARY))
-                                            .child("S3-Fly"),
+                                            .child("S3-Hive"),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(rgb(INK_MUTED))
                                             .child(if self.is_tech() {
-                                                "Bio-S3 Swarm"
+                                                "11-Nines Bio-S3"
                                             } else {
-                                                "Hive Drive"
+                                                "Family Hive Cloud"
                                             }),
                                     ),
                             ),
@@ -1322,10 +1525,11 @@ impl S3FlyDesktopApp {
 
     fn render_left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut spaces_list = div().flex().flex_col().gap(px(3.0));
+        let viewer = self.current_viewer();
         for (idx, b) in self.buckets.iter().enumerate() {
             let active = self.active_tab == NavTab::Buckets && self.selected_bucket == b.name;
             let bname = b.name.clone();
-            let count = self.core.object_count(&b.name);
+            let count = self.core.object_count_for_viewer(&b.name, &viewer);
 
             spaces_list = spaces_list.child(
                 div()
@@ -1800,11 +2004,12 @@ impl S3FlyDesktopApp {
                 let b = f.bucket.clone();
                 let folder = f.folder.clone();
                 let key = f.key.clone();
-                let (v_lbl, v_bg, v_bd, v_ink) = match f.visibility {
+                let f_scope = f.storage_scope;
+                let (v_lbl, v_bg, v_bd, v_ink) = match f.storage_scope {
                     StorageVisibility::PrivateVault => {
-                        ("Private Vault", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
+                        ("Private · Only Me", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
                     }
-                    StorageVisibility::LocalOnly => ("Local", GLASS_BTN_BG, RIM_SUBTLE, INK_SECONDARY),
+                    StorageVisibility::LocalOnly => ("Local", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN),
                     StorageVisibility::Common => {
                         ("Common", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
                     }
@@ -1825,6 +2030,7 @@ impl S3FlyDesktopApp {
                         .gap_3()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_close_search(cx);
+                            this.active_scope = f_scope;
                             this.action_select_bucket(&b, &folder, cx);
                             this.action_select_preview(&key, cx);
                         }))
@@ -2236,7 +2442,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(SharedString::from("S3-Fly")),
+                    title: Some(SharedString::from("S3-Hive")),
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(16.0), px(22.0))),
                 }),

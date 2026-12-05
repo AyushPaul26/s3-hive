@@ -95,21 +95,22 @@ impl S3FlyDesktopApp {
             .as_ref()
             .map(|b| b.erasure_profile.label())
             .unwrap_or_else(|| "RS(6,4)".into());
-        let visibility = bucket_cfg
-            .as_ref()
-            .map(|b| b.visibility)
-            .unwrap_or(StorageVisibility::Common);
+        let active_scope = self.active_scope;
+        let is_pol = self.is_pollinator_preview();
+        let common_cnt = self.browse.as_ref().map(|b| b.common_count).unwrap_or(0);
+        let priv_cnt = self.browse.as_ref().map(|b| b.private_count).unwrap_or(0);
+        let local_cnt = self.browse.as_ref().map(|b| b.local_count).unwrap_or(0);
 
         let total_files = self
             .browse
             .as_ref()
             .map(|b| b.total_files)
-            .unwrap_or(self.objects.len());
+            .unwrap_or(0);
         let total_space_bytes: u64 = self
             .browse
             .as_ref()
             .map(|b| b.total_bytes)
-            .unwrap_or_else(|| self.objects.iter().map(|o| o.size).sum());
+            .unwrap_or(0);
 
         let mut page = div()
             .flex()
@@ -122,7 +123,63 @@ impl S3FlyDesktopApp {
                 this.action_upload_paths(paths.paths().to_vec(), cx);
             }));
 
-        // Storage Tier 3-Pill Switcher + New Folder + Optional Bucket Rules
+        if is_pol {
+            let v_name = self.current_viewer().display_name;
+            page = page.child(
+                glass_panel()
+                    .px_4()
+                    .py_3()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .border_color(rgba(TINT_CYAN_BD))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .min_w_0()
+                            .child(soft_chip("Pollinator Guest", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child(format!(
+                                        "Viewing as {v_name} — ONLY Common shared files are visible; Private & Local are hidden!"
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("exit-pollinator-preview")
+                            .cursor_pointer()
+                            .px_3()
+                            .py(px(5.0))
+                            .rounded(px(7.0))
+                            .bg(rgba(TINT_GOLD_BG))
+                            .hover(|s| s.bg(rgba(TINT_GOLD_BD)))
+                            .border_1()
+                            .border_color(rgba(TINT_GOLD_BD))
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(ACCENT_HONEY))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_toggle_pollinator_preview(cx);
+                            }))
+                            .child("Return to Owner Bee"),
+                    ),
+            );
+        }
+
+        // Strict 3-Lane Privacy Filter & Upload Switcher (Common != Private != Local!)
         let mut hdr_right = div()
             .flex()
             .flex_row()
@@ -144,10 +201,10 @@ impl S3FlyDesktopApp {
                         div()
                             .id("vis-common")
                             .cursor_pointer()
-                            .px(px(8.0))
+                            .px(px(9.0))
                             .py(px(4.0))
                             .rounded(px(6.0))
-                            .bg(if visibility == StorageVisibility::Common {
+                            .bg(if active_scope == StorageVisibility::Common {
                                 rgba(TINT_GREEN_BG)
                             } else {
                                 rgba(0x00000000)
@@ -155,24 +212,24 @@ impl S3FlyDesktopApp {
                             .text_xs()
                             .whitespace_nowrap()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(if visibility == StorageVisibility::Common {
+                            .text_color(rgb(if active_scope == StorageVisibility::Common {
                                 ACCENT_EMERALD
                             } else {
                                 INK_MUTED
                             }))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.action_set_bucket_visibility(StorageVisibility::Common, cx);
+                                this.action_set_scope(StorageVisibility::Common, cx);
                             }))
-                            .child("Common"),
+                            .child(format!("Common ({common_cnt})")),
                     )
                     .child(
                         div()
                             .id("vis-vault")
                             .cursor_pointer()
-                            .px(px(8.0))
+                            .px(px(9.0))
                             .py(px(4.0))
                             .rounded(px(6.0))
-                            .bg(if visibility == StorageVisibility::PrivateVault {
+                            .bg(if active_scope == StorageVisibility::PrivateVault {
                                 rgba(TINT_VIOLET_BG)
                             } else {
                                 rgba(0x00000000)
@@ -180,43 +237,48 @@ impl S3FlyDesktopApp {
                             .text_xs()
                             .whitespace_nowrap()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(if visibility == StorageVisibility::PrivateVault {
+                            .text_color(rgb(if active_scope == StorageVisibility::PrivateVault {
                                 ACCENT_VIOLET
                             } else {
                                 INK_MUTED
                             }))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.action_set_bucket_visibility(
-                                    StorageVisibility::PrivateVault,
-                                    cx,
-                                );
+                                this.action_set_scope(StorageVisibility::PrivateVault, cx);
                             }))
-                            .child("Private Vault"),
+                            .child(if is_pol {
+                                "Private (Locked)".to_string()
+                            } else {
+                                format!("Private · Only Me ({priv_cnt})")
+                            }),
                     )
                     .child(
                         div()
                             .id("vis-local")
                             .cursor_pointer()
-                            .px(px(8.0))
+                            .px(px(9.0))
                             .py(px(4.0))
                             .rounded(px(6.0))
-                            .bg(if visibility == StorageVisibility::LocalOnly {
-                                rgba(GLASS_BTN_HOVER)
+                            .bg(if active_scope == StorageVisibility::LocalOnly {
+                                rgba(TINT_CYAN_BG)
                             } else {
                                 rgba(0x00000000)
                             })
                             .text_xs()
                             .whitespace_nowrap()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(if visibility == StorageVisibility::LocalOnly {
-                                INK_PRIMARY
+                            .text_color(rgb(if active_scope == StorageVisibility::LocalOnly {
+                                ACCENT_CYAN
                             } else {
                                 INK_MUTED
                             }))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.action_set_bucket_visibility(StorageVisibility::LocalOnly, cx);
+                                this.action_set_scope(StorageVisibility::LocalOnly, cx);
                             }))
-                            .child("Local"),
+                            .child(if is_pol {
+                                "Local (Locked)".to_string()
+                            } else {
+                                format!("Local ({local_cnt})")
+                            }),
                     ),
             )
             .child(
@@ -277,10 +339,10 @@ impl S3FlyDesktopApp {
             );
         }
 
-        let (v_bg, v_bd, v_ink) = match visibility {
+        let (v_bg, v_bd, v_ink) = match active_scope {
             StorageVisibility::Common => (TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD),
             StorageVisibility::PrivateVault => (TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET),
-            StorageVisibility::LocalOnly => (GLASS_BTN_BG, RIM_SUBTLE, INK_SECONDARY),
+            StorageVisibility::LocalOnly => (TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN),
         };
 
         page = page.child(
@@ -313,7 +375,7 @@ impl S3FlyDesktopApp {
                                         .whitespace_nowrap()
                                         .child(bucket_name.clone()),
                                 )
-                                .child(soft_chip(visibility.label(), v_bg, v_bd, v_ink)),
+                                .child(soft_chip(active_scope.label(), v_bg, v_bd, v_ink)),
                         )
                         .child(
                             div()
@@ -321,16 +383,16 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .text_color(rgb(INK_SECONDARY))
                                 .child(format!(
-                                    "{} {} · {} stored · {}",
+                                    "{} {} in this lane · {} stored · {}",
                                     total_files,
                                     if tech { "objects" } else { "files" },
                                     format_bytes(total_space_bytes),
-                                    if visibility.is_private_vault() {
-                                        "Zero-knowledge encrypted with your Personal Vault key · RS shards replicated on group"
-                                    } else if visibility == StorageVisibility::Common {
-                                        "Shared & chunked across group devices"
+                                    if active_scope.is_private_vault() {
+                                        "Only visible & decryptable by YOU · RS shards replicated across newer devices"
+                                    } else if active_scope == StorageVisibility::Common {
+                                        "Shared with family/friend group & Pollinator guests · 11+ nines durability"
                                     } else {
-                                        "Stored strictly on this Mac only"
+                                        "Stored strictly on this Mac only · never synced or shown to guests"
                                     }
                                 )),
                         ),
@@ -1231,11 +1293,12 @@ impl S3FlyDesktopApp {
                         let modified = obj.created_at.format("%b %d, %H:%M").to_string();
                         let meta_line = if tech {
                             format!(
-                                "{modified} · blake3:{short_hash} · {} reads",
+                                "by {} · {modified} · blake3:{short_hash} · {} reads",
+                                obj.uploaded_by_name,
                                 obj.access_count
                             )
                         } else {
-                            format!("Added {modified}")
+                            format!("by {} · Added {modified}", obj.uploaded_by_name)
                         };
                         let selected = self.selected_preview_key.as_deref() == Some(obj.key.as_str());
 
@@ -1879,6 +1942,205 @@ impl S3FlyDesktopApp {
                 ),
         );
 
+        // Pollinator Guest Passes Card (Invite friends/family to Common spaces ONLY)
+        let mut pol_card = glass_panel()
+            .p_5()
+            .gap_3()
+            .border_color(rgba(TINT_CYAN_BD))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(soft_chip(
+                                        "Pollinator Passes",
+                                        TINT_CYAN_BG,
+                                        TINT_CYAN_BD,
+                                        ACCENT_CYAN,
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .child("Guest Visitor Access (Common Spaces Only)"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child("Mint a revocable Pollinator Pass link for any friend or phone. Visitors see Common files only — Private Vault & Local files stay 100% invisible."),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .child(self.render_input_field(
+                        "inp-pollinator-name",
+                        ActiveInput::PollinatorName,
+                        &self.input_pollinator_name,
+                        "Visitor name (e.g. Alex or Mom's iPhone) & press Enter...",
+                        false,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .id("btn-issue-pollinator")
+                            .cursor_pointer()
+                            .px_4()
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(rgba(TINT_CYAN_BG))
+                            .hover(|s| s.bg(rgba(TINT_CYAN_BD)))
+                            .border_1()
+                            .border_color(rgba(TINT_CYAN_BD))
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(ACCENT_CYAN))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_submit_pollinator_pass(cx);
+                            }))
+                            .child("+ Issue Pollinator Pass"),
+                    ),
+            );
+
+        for (pidx, pass) in self.pollinators.iter().take(6).enumerate() {
+            let pid_prev = pass.pass_id.clone();
+            let pid_rev = pass.pass_id.clone();
+            let link = format!(
+                "{}?pass={}",
+                self.p2p_status.lan_web_ui_url.trim_end_matches('/'),
+                pass.pass_id
+            );
+            let mut prow = div()
+                .px_3()
+                .py_2()
+                .flex_shrink_0()
+                .rounded(px(9.0))
+                .bg(rgb(SURFACE_WELL))
+                .border_1()
+                .border_color(rgba(RIM_SUBTLE))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .whitespace_nowrap()
+                                .child(pass.guest_name.clone()),
+                        )
+                        .child(if pass.revoked {
+                            soft_chip("Revoked", TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE)
+                        } else {
+                            soft_chip(pass.pass_id.clone(), TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN)
+                        }),
+                );
+
+            if !pass.revoked {
+                prow = prow.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pol-prev-{pidx}")))
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(rgba(TINT_CYAN_BG))
+                                .hover(|s| s.bg(rgba(TINT_CYAN_BD)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .text_color(rgb(ACCENT_CYAN))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_preview_specific_pollinator(&pid_prev, cx);
+                                }))
+                                .child("Preview As"),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pol-copy-{pidx}")))
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(rgba(GLASS_BTN_BG))
+                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .text_color(rgb(INK_SECONDARY))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_copy_text(
+                                        link.clone(),
+                                        "Copied Pollinator Pass guest URL!",
+                                        cx,
+                                    );
+                                }))
+                                .child("Copy URL"),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pol-rev-{pidx}")))
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(rgba(TINT_RED_BG))
+                                .hover(|s| s.bg(rgba(TINT_RED_BD)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .text_color(rgb(ACCENT_ROSE))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_revoke_pollinator(&pid_rev, cx);
+                                }))
+                                .child("Revoke"),
+                        ),
+                );
+            }
+            pol_card = pol_card.child(prow);
+        }
+        page = page.child(pol_card);
+
         // Create Group OR Join by Group Name + Passphrase (+ optional Internet Peer ID)
         let is_create = self.group_form_mode == GroupFormMode::Create;
         let mut form_card = glass_panel()
@@ -2431,42 +2693,37 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        if !tech {
-            return page.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_shrink_0()
-                    .gap_4()
-                    .w_full()
-                    .child(stat_tile(
-                        "FILE SAFETY",
-                        "99.999999999%+".into(),
-                        format!(
-                            "Survives up to {} cells going offline simultaneously",
-                            self.status.durability.max_simultaneous_losses
-                        ),
-                        ACCENT_EMERALD,
-                    ))
-                    .child(stat_tile(
-                        "ACTIVE CELLS",
-                        format!("{} of {}", self.status.alive_nodes, self.status.total_nodes),
-                        "3D prism cells humming across independent zones".into(),
-                        ACCENT_HONEY,
-                    ))
-                    .child(stat_tile(
-                        "SELF-HEALING",
-                        "Always Active".into(),
-                        format!(
-                            "{} automatic repairs completed",
-                            self.status.total_heals
-                        ),
-                        ACCENT_CYAN,
-                    )),
-            );
-        }
+        // Device-Aware Weightage & Autonomous Youth Migration Control Strip (available in BOTH Simple & Pro!)
+        page = page.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_shrink_0()
+                .gap_4()
+                .w_full()
+                .child(stat_tile(
+                    "DURABILITY",
+                    format!("{:.1} Nines", self.status.durability.durability_nines),
+                    format!(
+                        "Survives {} simultaneous device losses",
+                        self.status.durability.max_simultaneous_losses
+                    ),
+                    ACCENT_EMERALD,
+                ))
+                .child(stat_tile(
+                    "ACTIVE DEVICES",
+                    format!("{} of {}", self.status.alive_nodes, self.status.total_nodes),
+                    format!("{} aging device(s) flagged (>=4 yr)", self.status.aging_nodes),
+                    ACCENT_HONEY,
+                ))
+                .child(stat_tile(
+                    "YOUTH MIGRATIONS",
+                    format!("{} Shards", self.status.total_youth_migrations),
+                    format!("{} automatic heals completed", self.status.total_heals),
+                    ACCENT_CYAN,
+                )),
+        );
 
-        // Pro / Tech Chaos Lab & Interactive Host Grid (strictly min_w_0!)
         page = page.child(
             glass_panel()
                 .px_5()
@@ -2475,6 +2732,7 @@ impl S3FlyDesktopApp {
                 .items_center()
                 .justify_between()
                 .gap_4()
+                .border_color(rgba(TINT_GOLD_BD))
                 .child(
                     div()
                         .flex()
@@ -2487,13 +2745,14 @@ impl S3FlyDesktopApp {
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(INK_PRIMARY))
-                                .child("Chaos Engineering & Self-Repair Lab"),
+                                .child("Device-Aware Weightage & Autonomous Youth Migration"),
                         )
                         .child(
                             div()
+                                .w_full()
                                 .text_xs()
                                 .text_color(rgb(INK_SECONDARY))
-                                .child("Take hosts offline or corrupt shards on disk — watch sunken red prisms, cyan Macrophage bees, and zero-downtime RS(6,4) healing."),
+                                .child("Reliable Macs & newer phones receive higher replication weightage; S3-Hive automatically moves shards off aging drives (>=4 yr) onto newer hardware."),
                         ),
                 )
                 .child(
@@ -2504,52 +2763,142 @@ impl S3FlyDesktopApp {
                         .flex_shrink_0()
                         .child(
                             div()
-                                .id("btn-inject-rot")
+                                .id("btn-add-fresh-mac")
                                 .cursor_pointer()
                                 .px_3()
                                 .py(px(6.0))
                                 .rounded(px(8.0))
-                                .bg(rgba(TINT_RED_BG))
-                                .hover(|s| s.bg(rgba(TINT_RED_BD)))
+                                .bg(rgba(GLASS_BTN_BG))
+                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
                                 .border_1()
-                                .border_color(rgba(TINT_RED_BD))
+                                .border_color(rgba(RIM_SUBTLE))
                                 .text_xs()
+                                .whitespace_nowrap()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(ACCENT_ROSE))
+                                .text_color(rgb(INK_PRIMARY))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.action_inject_bit_rot(cx);
+                                    this.action_hot_add_fresh_mac(cx);
                                 }))
-                                .child("Inject Bit-Rot"),
+                                .child("+ Add Fresh Mac/iPhone"),
                         )
                         .child(
                             div()
-                                .id("btn-heal-swarm")
+                                .id("btn-youth-migrate")
                                 .cursor_pointer()
                                 .px_3()
                                 .py(px(6.0))
                                 .rounded(px(8.0))
-                                .bg(rgba(TINT_GREEN_BG))
-                                .hover(|s| s.bg(rgba(TINT_GREEN_BD)))
+                                .bg(rgba(TINT_GOLD_BG))
+                                .hover(|s| s.bg(rgba(TINT_GOLD_BD)))
                                 .border_1()
-                                .border_color(rgba(TINT_GREEN_BD))
+                                .border_color(rgba(TINT_GOLD_BD))
                                 .text_xs()
+                                .whitespace_nowrap()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(ACCENT_EMERALD))
+                                .text_color(rgb(ACCENT_HONEY))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.action_heal_swarm(cx);
+                                    this.action_youth_migration(cx);
                                 }))
-                                .child("Heal Swarm"),
+                                .child("Move Data to Newer Devices"),
                         ),
                 ),
         );
+
+        if tech {
+            page = page.child(
+                glass_panel()
+                    .px_5()
+                    .py_4()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child("Chaos Engineering & Self-Repair Lab"),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child("Take hosts offline or corrupt shards on disk — watch sunken red prisms, cyan Macrophage bees, and zero-downtime RS(6,4) healing."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .id("btn-inject-rot")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .rounded(px(8.0))
+                                    .bg(rgba(TINT_RED_BG))
+                                    .hover(|s| s.bg(rgba(TINT_RED_BD)))
+                                    .border_1()
+                                    .border_color(rgba(TINT_RED_BD))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(ACCENT_ROSE))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_inject_bit_rot(cx);
+                                    }))
+                                    .child("Inject Bit-Rot"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-heal-swarm")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .rounded(px(8.0))
+                                    .bg(rgba(TINT_GREEN_BG))
+                                    .hover(|s| s.bg(rgba(TINT_GREEN_BD)))
+                                    .border_1()
+                                    .border_color(rgba(TINT_GREEN_BD))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(ACCENT_EMERALD))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_heal_swarm(cx);
+                                    }))
+                                    .child("Heal Swarm"),
+                            ),
+                    ),
+            );
+        }
 
         let mut grid = div().flex().flex_col().flex_shrink_0().gap_3().w_full();
         for pair in self.nodes.chunks(2) {
             let mut row = div().flex().flex_row().flex_shrink_0().gap_3().w_full();
             for node in pair {
+                let dp = &node.device_profile;
+                let wt = dp.health_weight();
+                let aging = dp.is_aging();
                 let (chip, dot_color) = match node.state {
+                    NodeState::Alive if aging => (
+                        soft_chip("Aging · Migrate", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY),
+                        ACCENT_HONEY,
+                    ),
                     NodeState::Alive => (
-                        soft_chip("Online", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD),
+                        soft_chip(dp.lifecycle_badge(), TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD),
                         ACCENT_EMERALD,
                     ),
                     NodeState::Suspect => (
@@ -2601,13 +2950,15 @@ impl S3FlyDesktopApp {
                                         )
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
                                                 .text_sm()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(rgb(INK_PRIMARY))
-                                                .whitespace_nowrap()
-                                                .child(node.id.clone()),
+                                                .child(dp.model_name.clone()),
                                         )
-                                        .child(neutral_chip(node.zone.clone()))
+                                        .child(neutral_chip(format!("{:.1}yr", dp.age_years)))
                                         .child(chip),
                                 )
                                 .child(
@@ -2634,7 +2985,7 @@ impl S3FlyDesktopApp {
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.action_toggle_node(&nid, cur_state, cx);
                                         }))
-                                        .child(if is_up { "Take Offline" } else { "Bring Online" }),
+                                        .child(if is_up { "Offline" } else { "Online" }),
                                 ),
                         )
                         .child(
@@ -2645,14 +2996,14 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .text_color(rgb(INK_MUTED))
                                 .child(format!(
-                                    "{:.2}ms RTT · {} shards ({})",
-                                    node.ewma_rtt_ms,
+                                    "{} · {} shards ({})",
+                                    dp.device_class.label(),
                                     node.shard_count,
                                     format_bytes(node.bytes_stored)
                                 ))
-                                .child(format!("Trust {:.0}%", node.trust_score * 100.0)),
+                                .child(format!("Weight {:.0}%", wt * 100.0)),
                         )
-                        .child(progress_meter(node.trust_score, dot_color)),
+                        .child(progress_meter(wt, dot_color)),
                 );
             }
             grid = grid.child(row);
@@ -2676,7 +3027,9 @@ impl S3FlyDesktopApp {
                     (TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN)
                 }
                 OrganismEventKind::CortexMutation => (TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET),
-                OrganismEventKind::CortexRollback | OrganismEventKind::NodeSuspected => {
+                OrganismEventKind::CortexRollback
+                | OrganismEventKind::NodeSuspected
+                | OrganismEventKind::YouthMigration => {
                     (TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
                 }
                 _ => (TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE),
