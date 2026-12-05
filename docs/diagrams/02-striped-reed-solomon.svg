@@ -1,0 +1,248 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+
+  <defs>
+    <style>
+      .t-title { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #1d1d1f; }
+      .t-sub   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 400; fill: #6e6e73; }
+      .t-lbl   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #1d1d1f; }
+      .t-mono  { font-family: "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
+      .t-pill  { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-weight: 600; }
+    </style>
+    <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.09"/>
+    </filter>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#d97706" flood-opacity="0.28"/>
+    </filter>
+    <linearGradient id="aluGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f1f3f7"/>
+      <stop offset="50%" stop-color="#dde1e8"/>
+      <stop offset="100%" stop-color="#c3c9d4"/>
+    </linearGradient>
+    <linearGradient id="copperGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e3b087"/>
+      <stop offset="55%" stop-color="#c78352"/>
+      <stop offset="100%" stop-color="#9e5d33"/>
+    </linearGradient>
+    <linearGradient id="nasGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5a6577"/>
+      <stop offset="100%" stop-color="#2e3748"/>
+    </linearGradient>
+    <linearGradient id="screenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1c2438"/>
+      <stop offset="100%" stop-color="#0f1422"/>
+    </linearGradient>
+    <linearGradient id="amberShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="blueShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#bfdbfe"/>
+      <stop offset="55%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="violetShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e9d5ff"/>
+      <stop offset="55%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#5b21b6"/>
+    </linearGradient>
+    <linearGradient id="redShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fecaca"/>
+      <stop offset="55%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#991b1b"/>
+    </linearGradient>
+    <linearGradient id="cloudGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="100%" stop-color="#fde68a"/>
+    </linearGradient>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0071e3"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#b45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803d"/>
+    </marker>
+    <marker id="arrViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#6d28d9"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+<rect x="0" y="0" width="1240" height="680" rx="16" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
+<rect x="20" y="16" width="1200" height="64" rx="10" fill="#fbfbfd" stroke="#ebedf2" stroke-width="1"/>
+<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#b83b28"/>
+<text x="40" y="42" class="t-title" font-size="19">2. Fixed 4 MiB Striped Reed-Solomon RS(6,4) &amp; O(1) Video Range Seeking</text>
+<text x="40" y="65" class="t-sub" font-size="12.5">Independent AEAD-encrypted stripes enable instant HTTP 206 video seeking without buffering full multi-GB objects</text>
+<rect x="24" y="96" width="244" height="488" rx="14" fill="#f4f9ff" stroke="#0071e3" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
+<text x="38" y="118" class="t-pill" font-size="11" fill="#0071e3" letter-spacing="0.06em">1. INPUT OBJECT (16 MIB)</text>
+<g filter="url(#cardShadow)"><rect x="40" y="138" width="212" height="90" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="40" y="138" width="212" height="4" rx="2" fill="#94a3b8"/></g>
+<text x="54" y="163" class="t-lbl" font-size="12.5" fill="#94a3b8">Stripe #0 · 4 MiB</text>
+<text x="54" y="183" class="t-mono" font-size="10.0" fill="#374151">Offset: 0 MiB → 4 MiB</text>
+<text x="54" y="200" class="t-mono" font-size="10.0" fill="#374151">Independent nonce + RS(6,4)</text>
+<text x="54" y="217" class="t-mono" font-size="10.0" fill="#374151">Skipped on seek</text>
+<g filter="url(#cardShadow)"><rect x="40" y="244" width="212" height="90" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="40" y="244" width="212" height="4" rx="2" fill="#94a3b8"/></g>
+<text x="54" y="269" class="t-lbl" font-size="12.5" fill="#94a3b8">Stripe #1 · 4 MiB</text>
+<text x="54" y="289" class="t-mono" font-size="10.0" fill="#374151">Offset: 4 MiB → 8 MiB</text>
+<text x="54" y="306" class="t-mono" font-size="10.0" fill="#374151">Independent nonce + RS(6,4)</text>
+<text x="54" y="323" class="t-mono" font-size="10.0" fill="#374151">Skipped on seek</text>
+<g filter="url(#cardShadow)"><rect x="40" y="350" width="212" height="90" rx="12" fill="#fffbeb" stroke="#e5e7eb" stroke-width="1.2"/><rect x="40" y="350" width="212" height="4" rx="2" fill="#b45309"/></g>
+<text x="54" y="375" class="t-lbl" font-size="12.5" fill="#b45309">Stripe #2 · 4 MiB  ◀ SEEK HIT</text>
+<text x="54" y="395" class="t-mono" font-size="10.0" fill="#374151">Offset: 8 MiB → 12 MiB</text>
+<text x="54" y="412" class="t-mono" font-size="10.0" fill="#374151">Independent nonce + RS(6,4)</text>
+<text x="54" y="429" class="t-mono" font-size="10.0" fill="#374151">Fetched on Range 9..11 MiB</text>
+<g filter="url(#cardShadow)"><rect x="40" y="456" width="212" height="90" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="40" y="456" width="212" height="4" rx="2" fill="#94a3b8"/></g>
+<text x="54" y="481" class="t-lbl" font-size="12.5" fill="#94a3b8">Stripe #3 · 4 MiB</text>
+<text x="54" y="501" class="t-mono" font-size="10.0" fill="#374151">Offset: 12 MiB → 16 MiB</text>
+<text x="54" y="518" class="t-mono" font-size="10.0" fill="#374151">Independent nonce + RS(6,4)</text>
+<text x="54" y="535" class="t-mono" font-size="10.0" fill="#374151">Skipped on seek</text>
+<rect x="306" y="96" width="268" height="488" rx="14" fill="#faf5ff" stroke="#7d4cdb" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
+<text x="320" y="118" class="t-pill" font-size="11" fill="#7d4cdb" letter-spacing="0.06em">2. ENCRYPT BEFORE SHARDING</text>
+<g transform="translate(392,148)" filter="url(#cardShadow)">
+<rect x="0" y="0" width="96" height="88" rx="14" fill="#2e1065" stroke="#7d4cdb" stroke-width="2"/>
+<rect x="9" y="9" width="78" height="70" rx="9" fill="#4c1d95" stroke="#a78bfa" stroke-width="1.2"/>
+<rect x="-3" y="18" width="6" height="14" rx="2" fill="#94a3b8"/>
+<rect x="-3" y="56" width="6" height="14" rx="2" fill="#94a3b8"/>
+<circle cx="48" cy="44" r="22" fill="#1e1b4b" stroke="#c4b5fd" stroke-width="2"/>
+<line x1="48" y1="44" x2="63.0" y2="44.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="58.6" y2="54.6" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="48.0" y2="59.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="37.4" y2="54.6" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="33.0" y2="44.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="37.4" y2="33.4" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="48.0" y2="29.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="58.6" y2="33.4" stroke="#a78bfa" stroke-width="1.5"/>
+<circle cx="48" cy="44" r="8" fill="url(#amberShard)" stroke="#fef3c7" stroke-width="1.2"/>
+</g>
+<text x="440" y="254" text-anchor="middle" class="t-lbl" font-size="13">AES-256-GCM AEAD</text>
+<text x="440" y="270" text-anchor="middle" class="t-mono" font-size="10" fill="#6e6e73">Per-stripe 96-bit CSPRNG nonce</text>
+<g filter="url(#cardShadow)"><rect x="324" y="292" width="232" height="118" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="324" y="292" width="232" height="4" rx="2" fill="#7d4cdb"/></g>
+<text x="338" y="317" class="t-lbl" font-size="12.5" fill="#7d4cdb">Authenticated AAD Binding</text>
+<text x="338" y="337" class="t-mono" font-size="10.0" fill="#374151">{bucket}/{key}/{version_id}</text>
+<text x="338" y="354" class="t-mono" font-size="10.0" fill="#374151">  #s={stripe_index}</text>
+<text x="338" y="371" class="t-mono" font-size="10.0" fill="#374151">Prevents stripe swapping,</text>
+<text x="338" y="388" class="t-mono" font-size="10.0" fill="#374151">replay &amp; cross-key splicing</text>
+<g filter="url(#cardShadow)"><rect x="324" y="434" width="232" height="130" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="324" y="434" width="232" height="4" rx="2" fill="#b45309"/></g>
+<text x="338" y="459" class="t-lbl" font-size="12.5" fill="#b45309">Vandermonde Matrix GF(2⁸)</text>
+<text x="338" y="479" class="t-mono" font-size="10.0" fill="#374151">Irreducible poly: x⁸+x⁴+x³+x²+1</text>
+<text x="338" y="496" class="t-mono" font-size="10.0" fill="#374151">k = 6 data · m = 4 parity</text>
+<text x="338" y="513" class="t-mono" font-size="10.0" fill="#374151">Pad to k-multiple, compute</text>
+<text x="338" y="530" class="t-mono" font-size="10.0" fill="#374151">BLAKE3-256 hash per shard</text>
+<rect x="612" y="96" width="260" height="488" rx="14" fill="#fffdf5" stroke="#b45309" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
+<text x="626" y="118" class="t-pill" font-size="11" fill="#b45309" letter-spacing="0.06em">3. 10 CONTENT-ADDRESSED SHARDS</text>
+<text x="742" y="146" text-anchor="middle" class="t-pill" font-size="11" fill="#b45309">6 DATA SHARDS (D0–D5)</text>
+<g filter="url(#softGlow)"><polygon points="689.7,185.5 689.7,210.5 668.0,223.0 646.3,210.5 646.3,185.5 668.0,173.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="683.6,189.0 683.6,207.0 668.0,216.0 652.4,207.0 652.4,189.0 668.0,180.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="668" y="202" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D0</text>
+<g filter="url(#softGlow)"><polygon points="763.7,185.5 763.7,210.5 742.0,223.0 720.3,210.5 720.3,185.5 742.0,173.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="757.6,189.0 757.6,207.0 742.0,216.0 726.4,207.0 726.4,189.0 742.0,180.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="742" y="202" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D1</text>
+<g filter="url(#softGlow)"><polygon points="837.7,185.5 837.7,210.5 816.0,223.0 794.3,210.5 794.3,185.5 816.0,173.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="831.6,189.0 831.6,207.0 816.0,216.0 800.4,207.0 800.4,189.0 816.0,180.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="816" y="202" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D2</text>
+<g filter="url(#softGlow)"><polygon points="689.7,261.5 689.7,286.5 668.0,299.0 646.3,286.5 646.3,261.5 668.0,249.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="683.6,265.0 683.6,283.0 668.0,292.0 652.4,283.0 652.4,265.0 668.0,256.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="668" y="278" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D3</text>
+<g filter="url(#softGlow)"><polygon points="763.7,261.5 763.7,286.5 742.0,299.0 720.3,286.5 720.3,261.5 742.0,249.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="757.6,265.0 757.6,283.0 742.0,292.0 726.4,283.0 726.4,265.0 742.0,256.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="742" y="278" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D4</text>
+<g filter="url(#softGlow)"><polygon points="837.7,261.5 837.7,286.5 816.0,299.0 794.3,286.5 794.3,261.5 816.0,249.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="831.6,265.0 831.6,283.0 816.0,292.0 800.4,283.0 800.4,265.0 816.0,256.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="816" y="278" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D5</text>
+<text x="742" y="366" text-anchor="middle" class="t-pill" font-size="11" fill="#1d4ed8">4 PARITY SHARDS (P0–P3)</text>
+<g filter="url(#softGlow)"><polygon points="717.7,405.5 717.7,430.5 696.0,443.0 674.3,430.5 674.3,405.5 696.0,393.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="711.6,409.0 711.6,427.0 696.0,436.0 680.4,427.0 680.4,409.0 696.0,400.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="696" y="422" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P0</text>
+<g filter="url(#softGlow)"><polygon points="809.7,405.5 809.7,430.5 788.0,443.0 766.3,430.5 766.3,405.5 788.0,393.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="803.6,409.0 803.6,427.0 788.0,436.0 772.4,427.0 772.4,409.0 788.0,400.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="788" y="422" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P1</text>
+<g filter="url(#softGlow)"><polygon points="717.7,481.5 717.7,506.5 696.0,519.0 674.3,506.5 674.3,481.5 696.0,469.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="711.6,485.0 711.6,503.0 696.0,512.0 680.4,503.0 680.4,485.0 696.0,476.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="696" y="498" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P2</text>
+<g filter="url(#softGlow)"><polygon points="809.7,481.5 809.7,506.5 788.0,519.0 766.3,506.5 766.3,481.5 788.0,469.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="803.6,485.0 803.6,503.0 788.0,512.0 772.4,503.0 772.4,485.0 788.0,476.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="788" y="498" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P3</text>
+<text x="742" y="556" text-anchor="middle" class="t-mono" font-size="10.5" fill="#475569">Any 6 shards → exact 4 MiB stripe</text>
+<rect x="910" y="96" width="306" height="488" rx="14" fill="#f4fdf7" stroke="#15803d" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
+<text x="924" y="118" class="t-pill" font-size="11" fill="#15803d" letter-spacing="0.06em">4. ZONE-DIVERSE PLACEMENT</text>
+<g transform="translate(992,136)" filter="url(#cardShadow)">
+<polygon points="14,0 116,0 130,18 0,18" fill="#f3f5f8" stroke="#9aa3b2" stroke-width="1.4" stroke-linejoin="round"/>
+<rect x="0" y="18" width="130" height="56" rx="9" fill="url(#aluGrad)" stroke="#8b94a3" stroke-width="1.5"/>
+<line x1="8" y1="20" x2="122" y2="20" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.2"/>
+<rect x="18" y="45" width="12" height="4.5" rx="2" fill="#1e2430"/>
+<rect x="36" y="45" width="12" height="4.5" rx="2" fill="#1e2430"/>
+<rect x="56" y="44.5" width="22" height="5.5" rx="1.5" fill="#1e2430"/>
+<circle cx="110" cy="56" r="3.5" fill="#22c55e"/>
+<circle cx="110" cy="56" r="6" fill="#22c55e" fill-opacity="0.22"/>
+<rect x="14" y="74" width="102" height="8" rx="3" fill="#272c36"/>
+</g>
+<text x="1057" y="235" text-anchor="middle" class="t-lbl" font-size="13">Mac Studio · Zone A</text>
+<text x="1057" y="251" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">D0, D3 · 1.8ms RTT</text>
+<rect x="1048" y="122" width="58.8" height="21" rx="10.5" fill="#dcfce7" stroke="#15803d" stroke-opacity="0.3" stroke-width="1"/>
+<text x="1077.4" y="136.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#15803d">Zone A</text>
+<g transform="translate(1002,286)" filter="url(#cardShadow)">
+<polygon points="10,-10 124,-10 116,0 0,0" fill="#64748b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
+<polygon points="116,0 124,-10 124,96 116,106" fill="#1e293b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
+<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#334155" stroke-width="1.5"/>
+<rect x="10" y="10" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
+<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#334155"/>
+<circle cx="52" cy="18" r="1.2" fill="#475569"/>
+<circle cx="59" cy="18" r="1.2" fill="#475569"/>
+<circle cx="66" cy="18" r="1.2" fill="#475569"/>
+<circle cx="73" cy="18" r="1.2" fill="#475569"/>
+<circle cx="100" cy="18" r="3.5" fill="#22c55e"/>
+<circle cx="100" cy="18" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+<rect x="10" y="32" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
+<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#334155"/>
+<circle cx="52" cy="40" r="1.2" fill="#475569"/>
+<circle cx="59" cy="40" r="1.2" fill="#475569"/>
+<circle cx="66" cy="40" r="1.2" fill="#475569"/>
+<circle cx="73" cy="40" r="1.2" fill="#475569"/>
+<circle cx="100" cy="40" r="3.5" fill="#22c55e"/>
+<circle cx="100" cy="40" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+<rect x="10" y="54" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
+<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#334155"/>
+<circle cx="52" cy="62" r="1.2" fill="#475569"/>
+<circle cx="59" cy="62" r="1.2" fill="#475569"/>
+<circle cx="66" cy="62" r="1.2" fill="#475569"/>
+<circle cx="73" cy="62" r="1.2" fill="#475569"/>
+<circle cx="100" cy="62" r="3.5" fill="#22c55e"/>
+<circle cx="100" cy="62" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+<rect x="10" y="76" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
+<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#334155"/>
+<circle cx="52" cy="84" r="1.2" fill="#475569"/>
+<circle cx="59" cy="84" r="1.2" fill="#475569"/>
+<circle cx="66" cy="84" r="1.2" fill="#475569"/>
+<circle cx="73" cy="84" r="1.2" fill="#475569"/>
+<circle cx="100" cy="84" r="3.5" fill="#22c55e"/>
+<circle cx="100" cy="84" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+</g>
+<text x="1062" y="409" text-anchor="middle" class="t-lbl" font-size="13">4-Bay NAS · Zone B</text>
+<text x="1062" y="425" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">D1, D4, P0 · 2.2ms</text>
+<rect x="1044" y="262" width="58.8" height="21" rx="10.5" fill="#dcfce7" stroke="#15803d" stroke-opacity="0.3" stroke-width="1"/>
+<text x="1073.4" y="276.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#15803d">Zone B</text>
+<g transform="translate(990,456)" filter="url(#cardShadow)">
+<path d="M 34 76 C 14 76 4 64 4 50 C 4 38 14 28 26 27 C 31 11 47 2 66 2 C 87 2 104 14 108 32 C 122 33 134 43 134 56 C 134 68 123 76 108 76 Z" fill="url(#cloudGrad)" stroke="#d97706" stroke-width="1.8"/>
+<rect x="42" y="25" width="54" height="42" rx="7" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<path d="M 61 42 V 36 A 8 8 0 0 1 77 36 V 42" fill="none" stroke="#b45309" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="57" y="42" width="24" height="18" rx="4" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.3"/>
+<circle cx="69" cy="50" r="2.2" fill="#ffffff"/>
+</g>
+<text x="1059" y="551" text-anchor="middle" class="t-lbl" font-size="13">Cloud Witness · Offsite</text>
+<text x="1059" y="567" text-anchor="middle" class="t-mono" font-size="10.5" fill="#92400e">P2, P3 · SigV4 opaque</text>
+<rect x="1018" y="440" width="99.6" height="21" rx="10.5" fill="#fef3c7" stroke="#b45309" stroke-opacity="0.3" stroke-width="1"/>
+<text x="1067.8" y="454.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#b45309">Zone Offsite</text>
+<rect x="24" y="602" width="1192" height="58" rx="12" fill="#f0f7ff" stroke="#93c5fd" stroke-width="1.2"/>
+<text x="44" y="627" class="t-lbl" font-size="13" fill="#0071e3">O(1) Video Scrubbing Math:</text>
+<text x="234" y="627" class="t-mono" font-size="12" fill="#1e3a8a">GET /media/4k.mp4  Range: bytes=9437184-11534335  ⇒  first = ⌊start / 4 MiB⌋ = 2, last = 2  (reads ONLY Stripe #2!)</text>
+<text x="44" y="648" class="t-sub" font-size="11.5">Zero full-object buffering · 75% bandwidth saved on 16 MiB file (99.6% saved on a 1 GiB movie) · exact HTTP 206 Partial Content slice.</text>
+<path d="M 254 395 C 282 395, 290 218, 388 218" fill="none" stroke="#7d4cdb" stroke-width="2.2" marker-end="url(#arrViolet)" stroke-linecap="round"/>
+<rect x="270.0" y="289.0" width="48.0" height="20" rx="10" fill="#ffffff" stroke="#7d4cdb" stroke-opacity="0.35" stroke-width="1"/>
+<text x="294.0" y="303.0" text-anchor="middle" class="t-mono" font-size="10" fill="#7d4cdb">4 MiB</text>
+<path d="M 440 412 L 440 432" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#arrAmber)" stroke-linecap="round"/>
+<path d="M 558 498 C 588 498, 594 316, 636 316" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#arrAmber)" stroke-linecap="round"/>
+<rect x="567.0" y="403.0" width="58.1" height="20" rx="10" fill="#ffffff" stroke="#b45309" stroke-opacity="0.35" stroke-width="1"/>
+<text x="596.0" y="417.0" text-anchor="middle" class="t-mono" font-size="10" fill="#b45309">RS(6,4)</text>
+<path d="M 848 228 C 908 228, 922 192, 986 192" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
+<path d="M 848 308 C 908 308, 926 346, 996 346" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
+<path d="M 822 496 C 892 496, 920 500, 986 500" fill="none" stroke="#b45309" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrAmber)" stroke-linecap="round"/>
+<rect x="880.0" y="473.0" width="48.0" height="20" rx="10" fill="#ffffff" stroke="#b45309" stroke-opacity="0.35" stroke-width="1"/>
+<text x="904.0" y="487.0" text-anchor="middle" class="t-mono" font-size="10" fill="#b45309">SigV4</text>
+</svg>

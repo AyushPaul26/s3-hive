@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+
+  <defs>
+    <style>
+      .t-title { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #1d1d1f; }
+      .t-sub   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 400; fill: #6e6e73; }
+      .t-lbl   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #1d1d1f; }
+      .t-mono  { font-family: "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
+      .t-pill  { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-weight: 600; }
+    </style>
+    <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.09"/>
+    </filter>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#d97706" flood-opacity="0.28"/>
+    </filter>
+    <linearGradient id="aluGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f1f3f7"/>
+      <stop offset="50%" stop-color="#dde1e8"/>
+      <stop offset="100%" stop-color="#c3c9d4"/>
+    </linearGradient>
+    <linearGradient id="copperGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e3b087"/>
+      <stop offset="55%" stop-color="#c78352"/>
+      <stop offset="100%" stop-color="#9e5d33"/>
+    </linearGradient>
+    <linearGradient id="nasGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5a6577"/>
+      <stop offset="100%" stop-color="#2e3748"/>
+    </linearGradient>
+    <linearGradient id="screenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1c2438"/>
+      <stop offset="100%" stop-color="#0f1422"/>
+    </linearGradient>
+    <linearGradient id="amberShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="blueShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#bfdbfe"/>
+      <stop offset="55%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="violetShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e9d5ff"/>
+      <stop offset="55%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#5b21b6"/>
+    </linearGradient>
+    <linearGradient id="redShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fecaca"/>
+      <stop offset="55%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#991b1b"/>
+    </linearGradient>
+    <linearGradient id="cloudGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="100%" stop-color="#fde68a"/>
+    </linearGradient>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0071e3"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#b45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803d"/>
+    </marker>
+    <marker id="arrViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#6d28d9"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+<rect x="0" y="0" width="1240" height="680" rx="16" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
+<rect x="20" y="16" width="1200" height="64" rx="10" fill="#fbfbfd" stroke="#ebedf2" stroke-width="1"/>
+<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#b83b28"/>
+<text x="40" y="42" class="t-title" font-size="19">4. S3-Hive Cryptographic Key Hierarchy &amp; Sealed Keystore (v2)</text>
+<text x="40" y="65" class="t-sub" font-size="12.5">128-bit 16-word Mnemonics · Argon2id KDF · Forward-Secret Epoch Rotation · 0600 Sealed Disk Secrets · BLAKE3 Mesh MAC</text>
+<rect x="24" y="98" width="1192" height="266" rx="14" fill="#fbf7ff" stroke="#7d4cdb" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
+<text x="38" y="120" class="t-pill" font-size="11" fill="#7d4cdb" letter-spacing="0.06em">DATA-PLANE ENCRYPTION &amp; FORWARD KEY ROTATION</text>
+<g transform="translate(58,152)" filter="url(#cardShadow)">
+<rect x="0" y="0" width="96" height="88" rx="14" fill="#2e1065" stroke="#7d4cdb" stroke-width="2"/>
+<rect x="9" y="9" width="78" height="70" rx="9" fill="#4c1d95" stroke="#a78bfa" stroke-width="1.2"/>
+<rect x="-3" y="18" width="6" height="14" rx="2" fill="#94a3b8"/>
+<rect x="-3" y="56" width="6" height="14" rx="2" fill="#94a3b8"/>
+<circle cx="48" cy="44" r="22" fill="#1e1b4b" stroke="#c4b5fd" stroke-width="2"/>
+<line x1="48" y1="44" x2="63.0" y2="44.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="58.6" y2="54.6" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="48.0" y2="59.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="37.4" y2="54.6" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="33.0" y2="44.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="37.4" y2="33.4" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="48.0" y2="29.0" stroke="#a78bfa" stroke-width="1.5"/>
+<line x1="48" y1="44" x2="58.6" y2="33.4" stroke="#a78bfa" stroke-width="1.5"/>
+<circle cx="48" cy="44" r="8" fill="url(#amberShard)" stroke="#fef3c7" stroke-width="1.2"/>
+</g>
+<text x="106" y="258" text-anchor="middle" class="t-lbl" font-size="13">16-Word Mnemonic</text>
+<text x="106" y="274" text-anchor="middle" class="t-mono" font-size="10" fill="#6e6e73">128-bit entropy</text>
+<g filter="url(#cardShadow)"><rect x="218" y="146" width="250" height="144" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="218" y="146" width="250" height="4" rx="2" fill="#7d4cdb"/></g>
+<text x="232" y="171" class="t-lbl" font-size="12.5" fill="#7d4cdb">Argon2id Hardened KDF</text>
+<text x="232" y="191" class="t-mono" font-size="10.0" fill="#374151">Memory: 16 MiB (GPU-hard)</text>
+<text x="232" y="208" class="t-mono" font-size="10.0" fill="#374151">Iterations: t = 2, p = 1</text>
+<text x="232" y="225" class="t-mono" font-size="10.0" fill="#374151">Salt: s3-hive-vault-v2:</text>
+<text x="232" y="242" class="t-mono" font-size="10.0" fill="#374151">Salt: s3-hive-group-v2:</text>
+<text x="232" y="259" class="t-mono" font-size="10.0" fill="#374151">Output: 256-bit AEAD key</text>
+<g filter="url(#cardShadow)"><rect x="528" y="146" width="280" height="144" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="528" y="146" width="280" height="4" rx="2" fill="#0071e3"/></g>
+<text x="542" y="171" class="t-lbl" font-size="12.5" fill="#0071e3">Epoch Chain &amp; AEAD Seal</text>
+<text x="542" y="191" class="t-mono" font-size="10.0" fill="#374151">Revoke ⇒ new 32B OsRng epoch key</text>
+<text x="542" y="208" class="t-mono" font-size="10.0" fill="#374151">Nonce: 96-bit OS CSPRNG</text>
+<text x="542" y="225" class="t-mono" font-size="10.0" fill="#374151">AAD: {bucket}/{key}/{ver}#s={i}</text>
+<text x="542" y="242" class="t-mono" font-size="10.0" fill="#374151">Auth Tag: 128-bit GHASH</text>
+<text x="542" y="259" class="t-mono" font-size="10.0" fill="#374151">Tampering rejected in O(1)</text>
+<g filter="url(#cardShadow)"><rect x="866" y="146" width="324" height="144" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="866" y="146" width="324" height="4" rx="2" fill="#b45309"/></g>
+<text x="880" y="171" class="t-lbl" font-size="12.5" fill="#b45309">Opaque RS(6,4) Shard Output</text>
+<text x="880" y="191" class="t-mono" font-size="10.0" fill="#374151">Ciphertext split AFTER encryption</text>
+<text x="880" y="208" class="t-mono" font-size="10.0" fill="#374151">Each shard addressed by BLAKE3-256</text>
+<text x="880" y="225" class="t-mono" font-size="10.0" fill="#374151">Stored as shards/{hh}/{hash}.shard</text>
+<text x="880" y="242" class="t-mono" font-size="10.0" fill="#374151">Even 3 compromised nodes learn 0 bits</text>
+<g filter="url(#softGlow)"><polygon points="1167.1,237.0 1167.1,259.0 1148.0,270.0 1128.9,259.0 1128.9,237.0 1148.0,226.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="1161.7,240.1 1161.7,255.9 1148.0,263.8 1134.3,255.9 1134.3,240.1 1148.0,232.2" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
+<text x="1148" y="252" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">SHD</text>
+<path d="M 158 206 L 214 206" fill="none" stroke="#7d4cdb" stroke-width="2.2" marker-end="url(#arrViolet)" stroke-linecap="round"/>
+<path d="M 472 216 L 524 216" fill="none" stroke="#0071e3" stroke-width="2.2" marker-end="url(#arrBlue)" stroke-linecap="round"/>
+<path d="M 812 216 L 862 216" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#arrAmber)" stroke-linecap="round"/>
+<rect x="24" y="386" width="1192" height="272" rx="14" fill="#f4fdf7" stroke="#15803d" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
+<text x="38" y="408" class="t-pill" font-size="11" fill="#15803d" letter-spacing="0.06em">CONTROL-PLANE SEALING, HOST IDENTITY &amp; WIRE AUTHENTICATION</text>
+<g transform="translate(48,444)" filter="url(#cardShadow)">
+<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5"/>
+<rect x="18" y="6" width="114" height="69" rx="4" fill="url(#screenGrad)"/>
+<rect x="65" y="6" width="20" height="4" rx="2" fill="#0b0d14"/>
+<rect x="24" y="15" width="26" height="53" rx="3" fill="#ffffff" fill-opacity="0.12"/>
+<rect x="55" y="15" width="71" height="20" rx="3" fill="#15803d" fill-opacity="0.32"/>
+<rect x="55" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
+<rect x="93" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
+<circle cx="31" cy="24" r="2.5" fill="#34d399"/>
+<circle cx="31" cy="34" r="2.5" fill="#a78bfa"/>
+<circle cx="31" cy="44" r="2.5" fill="#38bdf8"/>
+<polygon points="10,83 140,83 154,104 -4,104" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="20,86 130,86 136,95 14,95" fill="#2d3340"/>
+<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#aeb6c4"/>
+<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#8e96a4"/>
+</g>
+<text x="123" y="568" text-anchor="middle" class="t-lbl" font-size="13">Host OS Keystore</text>
+<text x="123" y="584" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">machine_key.bin (0600)</text>
+<g filter="url(#cardShadow)"><rect x="244" y="440" width="278" height="168" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="244" y="440" width="278" height="4" rx="2" fill="#15803d"/></g>
+<text x="258" y="465" class="t-lbl" font-size="12.5" fill="#15803d">S3HIVE-SEALED-V2 Envelope</text>
+<text x="258" y="485" class="t-mono" font-size="10.0" fill="#374151">Wraps vault.json &amp; witnesses.json</text>
+<text x="258" y="502" class="t-mono" font-size="10.0" fill="#374151">Random 96-bit nonce per save</text>
+<text x="258" y="519" class="t-mono" font-size="10.0" fill="#374151">AES-256-GCM keyed by machine_key</text>
+<text x="258" y="536" class="t-mono" font-size="10.0" fill="#374151">Prevents plaintext AWS/B2 secret</text>
+<text x="258" y="553" class="t-mono" font-size="10.0" fill="#374151">leaks from backups or disk dumps</text>
+<g filter="url(#cardShadow)"><rect x="566" y="440" width="294" height="168" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="566" y="440" width="294" height="4" rx="2" fill="#b45309"/></g>
+<text x="580" y="465" class="t-lbl" font-size="12.5" fill="#b45309">Mutual Mesh &amp; AWS SigV4</text>
+<text x="580" y="485" class="t-mono" font-size="10.0" fill="#374151">HTTP Mesh: X-Hive-Auth: v1:ts:mac</text>
+<text x="580" y="502" class="t-mono" font-size="10.0" fill="#374151">  covers METHOD|PATH|TS|BLAKE3(body)</text>
+<text x="580" y="519" class="t-mono" font-size="10.0" fill="#374151">  strict ±120s anti-replay window</text>
+<text x="580" y="536" class="t-mono" font-size="10.0" fill="#374151">iroh QUIC: Mutual Ed25519 TLS + MAC</text>
+<text x="580" y="553" class="t-mono" font-size="10.0" fill="#374151">S3 Clients: AWS4-HMAC-SHA256</text>
+<g transform="translate(932,464)" filter="url(#cardShadow)">
+<path d="M 34 76 C 14 76 4 64 4 50 C 4 38 14 28 26 27 C 31 11 47 2 66 2 C 87 2 104 14 108 32 C 122 33 134 43 134 56 C 134 68 123 76 108 76 Z" fill="url(#cloudGrad)" stroke="#d97706" stroke-width="1.8"/>
+<rect x="42" y="25" width="54" height="42" rx="7" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<path d="M 61 42 V 36 A 8 8 0 0 1 77 36 V 42" fill="none" stroke="#b45309" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="57" y="42" width="24" height="18" rx="4" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.3"/>
+<circle cx="69" cy="50" r="2.2" fill="#ffffff"/>
+</g>
+<text x="1001" y="559" text-anchor="middle" class="t-lbl" font-size="13">Cloud Witness &amp; Peers</text>
+<text x="1001" y="575" text-anchor="middle" class="t-mono" font-size="10.5" fill="#92400e">Verified · Zero-Knowledge</text>
+<rect x="960" y="448" width="86.0" height="21" rx="10.5" fill="#fef3c7" stroke="#b45309" stroke-opacity="0.3" stroke-width="1"/>
+<text x="1003.0" y="462.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#b45309">SigV4 Auth</text>
+<path d="M 206 502 L 240 502" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
+<path d="M 526 516 L 562 516" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#arrAmber)" stroke-linecap="round"/>
+<path d="M 864 516 L 928 516" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#arrAmber)" stroke-linecap="round"/>
+</svg>

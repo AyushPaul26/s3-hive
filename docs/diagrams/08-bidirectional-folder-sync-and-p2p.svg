@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+
+  <defs>
+    <style>
+      .t-title { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #1d1d1f; }
+      .t-sub   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 400; fill: #6e6e73; }
+      .t-lbl   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #1d1d1f; }
+      .t-mono  { font-family: "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
+      .t-pill  { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-weight: 600; }
+    </style>
+    <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.09"/>
+    </filter>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#d97706" flood-opacity="0.28"/>
+    </filter>
+    <linearGradient id="aluGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f1f3f7"/>
+      <stop offset="50%" stop-color="#dde1e8"/>
+      <stop offset="100%" stop-color="#c3c9d4"/>
+    </linearGradient>
+    <linearGradient id="copperGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e3b087"/>
+      <stop offset="55%" stop-color="#c78352"/>
+      <stop offset="100%" stop-color="#9e5d33"/>
+    </linearGradient>
+    <linearGradient id="nasGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5a6577"/>
+      <stop offset="100%" stop-color="#2e3748"/>
+    </linearGradient>
+    <linearGradient id="screenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1c2438"/>
+      <stop offset="100%" stop-color="#0f1422"/>
+    </linearGradient>
+    <linearGradient id="amberShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="blueShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#bfdbfe"/>
+      <stop offset="55%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="violetShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e9d5ff"/>
+      <stop offset="55%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#5b21b6"/>
+    </linearGradient>
+    <linearGradient id="redShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fecaca"/>
+      <stop offset="55%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#991b1b"/>
+    </linearGradient>
+    <linearGradient id="cloudGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="100%" stop-color="#fde68a"/>
+    </linearGradient>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0071e3"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#b45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803d"/>
+    </marker>
+    <marker id="arrViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#6d28d9"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+<rect x="0" y="0" width="1240" height="680" rx="16" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
+<rect x="20" y="16" width="1200" height="64" rx="10" fill="#fbfbfd" stroke="#ebedf2" stroke-width="1"/>
+<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#b83b28"/>
+<text x="40" y="42" class="t-title" font-size="19">8. Bidirectional 3-Way BLAKE3 Folder Sync &amp; iroh QUIC v2 Wire Protocol</text>
+<text x="40" y="65" class="t-sub" font-size="12.5">Dropbox-style Finder/Linux folder sync with zero-data-loss .sync-conflict preservation over NAT-traversing QUIC frames</text>
+<rect x="24" y="98" width="1192" height="316" rx="14" fill="#f4f9ff" stroke="#0071e3" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
+<text x="38" y="120" class="t-pill" font-size="11" fill="#0071e3" letter-spacing="0.06em">END-TO-END 3-WAY LOCAL SYNC &amp; IROH QUIC NAT-TRAVERSING TRANSPORT</text>
+<g transform="translate(48,178)" filter="url(#cardShadow)">
+<path d="M 4 14 Q 4 4 14 4 H 42 L 54 16 H 102 Q 112 16 112 26 V 76 Q 112 86 102 86 H 14 Q 4 86 4 76 Z" fill="#0071e3" fill-opacity="0.16" stroke="#0071e3" stroke-width="1.8"/>
+<rect x="6" y="26" width="104" height="58" rx="8" fill="#ffffff" stroke="#0071e3" stroke-opacity="0.45" stroke-width="1.2"/>
+<rect x="18" y="38" width="44" height="6" rx="3" fill="#0071e3" fill-opacity="0.35"/>
+<rect x="18" y="50" width="76" height="5" rx="2.5" fill="#cbd5e1"/>
+<rect x="18" y="61" width="60" height="5" rx="2.5" fill="#cbd5e1"/>
+</g>
+<text x="106" y="282" text-anchor="middle" class="t-lbl" font-size="13">macOS / Linux Folder</text>
+<text x="106" y="298" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">~/Documents/FamilySync</text>
+<g filter="url(#cardShadow)"><rect x="218" y="144" width="304" height="230" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="218" y="144" width="304" height="4" rx="2" fill="#0071e3"/></g>
+<text x="232" y="169" class="t-lbl" font-size="12.5" fill="#0071e3">FolderSyncManager (5s Loop)</text>
+<text x="232" y="189" class="t-mono" font-size="10.0" fill="#374151">Ledger: folder_sync.json</text>
+<text x="232" y="206" class="t-mono" font-size="10.0" fill="#374151">  last_local_blake3</text>
+<text x="232" y="223" class="t-mono" font-size="10.0" fill="#374151">  last_remote_blake3_root</text>
+<text x="232" y="240" class="t-mono" font-size="10.0" fill="#374151">  last_remote_version_id</text>
+<text x="232" y="257" class="t-mono" font-size="10.0" fill="#374151">───────────────────────────</text>
+<text x="232" y="274" class="t-mono" font-size="10.0" fill="#374151">Local Δ only  ⇒ PUT object</text>
+<text x="232" y="291" class="t-mono" font-size="10.0" fill="#374151">Remote Δ only ⇒ atomic .tmp</text>
+<text x="232" y="308" class="t-mono" font-size="10.0" fill="#374151">Clean delete  ⇒ mirror del</text>
+<text x="232" y="325" class="t-mono" font-size="10.0" fill="#374151">Both changed  ⇒ keep BOTH:</text>
+<text x="232" y="342" class="t-mono" font-size="10.0" fill="#374151">  stem.sync-conflict-&lt;node&gt;</text>
+<g filter="url(#cardShadow)"><rect x="596" y="144" width="326" height="230" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="596" y="144" width="326" height="4" rx="2" fill="#b45309"/></g>
+<text x="610" y="169" class="t-lbl" font-size="12.5" fill="#b45309">iroh QUIC v2 Binary Wire Frame</text>
+<text x="610" y="189" class="t-mono" font-size="10.0" fill="#374151">ALPN: s3-hive/p2p/2 (+ v1 JSON)</text>
+<text x="610" y="206" class="t-mono" font-size="10.0" fill="#374151">┌─────────┬────────┬──────────┐</text>
+<text x="610" y="223" class="t-mono" font-size="10.0" fill="#374151">│ SH 02 00│ u32 BE │ postcard │</text>
+<text x="610" y="240" class="t-mono" font-size="10.0" fill="#374151">│  4 B    │  4 B   │ ≤ 64 MiB │</text>
+<text x="610" y="257" class="t-mono" font-size="10.0" fill="#374151">└─────────┴────────┴──────────┘</text>
+<text x="610" y="274" class="t-mono" font-size="10.0" fill="#374151">Mutual Ed25519 TLS + PeerAuthKey</text>
+<text x="610" y="291" class="t-mono" font-size="10.0" fill="#374151">Hole-punching + DERP relay fallback</text>
+<text x="610" y="308" class="t-mono" font-size="10.0" fill="#374151">LAN UDP multicast LPD auto-discovery</text>
+<text x="610" y="325" class="t-mono" font-size="10.0" fill="#374151">Delta gossip via CatalogDigest</text>
+<g transform="translate(1018,186)" filter="url(#cardShadow)">
+<polygon points="14,0 116,0 130,18 0,18" fill="#f3f5f8" stroke="#9aa3b2" stroke-width="1.4" stroke-linejoin="round"/>
+<rect x="0" y="18" width="130" height="56" rx="9" fill="url(#aluGrad)" stroke="#8b94a3" stroke-width="1.5"/>
+<line x1="8" y1="20" x2="122" y2="20" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.2"/>
+<rect x="18" y="45" width="12" height="4.5" rx="2" fill="#1e2430"/>
+<rect x="36" y="45" width="12" height="4.5" rx="2" fill="#1e2430"/>
+<rect x="56" y="44.5" width="22" height="5.5" rx="1.5" fill="#1e2430"/>
+<circle cx="110" cy="56" r="3.5" fill="#22c55e"/>
+<circle cx="110" cy="56" r="6" fill="#22c55e" fill-opacity="0.22"/>
+<rect x="14" y="74" width="102" height="8" rx="3" fill="#272c36"/>
+</g>
+<text x="1083" y="285" text-anchor="middle" class="t-lbl" font-size="13">Remote Peer Mac</text>
+<text x="1083" y="301" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">Across Internet NAT</text>
+<rect x="1074" y="172" width="72.4" height="21" rx="10.5" fill="#dcfce7" stroke="#15803d" stroke-opacity="0.3" stroke-width="1"/>
+<text x="1110.2" y="186.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#15803d">iroh P2P</text>
+<path d="M 164 236 L 214 236" fill="none" stroke="#0071e3" stroke-width="2.2" marker-start="url(#arrBlue)" marker-end="url(#arrBlue)" stroke-linecap="round"/>
+<path d="M 526 246 L 592 246" fill="none" stroke="#b45309" stroke-width="2.2" marker-start="url(#arrAmber)" marker-end="url(#arrAmber)" stroke-linecap="round"/>
+<rect x="535.0" y="219.0" width="48.0" height="20" rx="10" fill="#ffffff" stroke="#b45309" stroke-opacity="0.35" stroke-width="1"/>
+<text x="559.0" y="233.0" text-anchor="middle" class="t-mono" font-size="10" fill="#b45309">Sync</text>
+<path d="M 926 246 L 1012 246" fill="none" stroke="#15803d" stroke-width="2.2" marker-start="url(#arrGreen)" marker-end="url(#arrGreen)" stroke-linecap="round"/>
+<rect x="945.0" y="219.0" width="48.0" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-opacity="0.35" stroke-width="1"/>
+<text x="969.0" y="233.0" text-anchor="middle" class="t-mono" font-size="10" fill="#15803d">QUIC</text>
+<rect x="24" y="436" width="1192" height="222" rx="14" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2" filter="url(#cardShadow)"/>
+<rect x="24" y="436" width="1192" height="36" rx="12" fill="#fbfbfd" stroke="#e5e7eb" stroke-width="1"/>
+<text x="44" y="459" class="t-lbl" font-size="12.5" fill="#1d1d1f">3-Way BLAKE3 Reconciliation Decision Matrix (Zero-Data-Loss Invariant)</text>
+<text x="44" y="496" class="t-lbl" font-size="11.2" fill="#6e6e73">Local State</text>
+<text x="320" y="496" class="t-lbl" font-size="11.2" fill="#6e6e73">Remote State</text>
+<text x="600" y="496" class="t-lbl" font-size="11.2" fill="#6e6e73">Action Taken by FolderSyncManager</text>
+<line x1="40" y1="507" x2="1200" y2="507" stroke="#f1f5f9" stroke-width="1"/>
+<text x="44" y="525" class="t-mono" font-size="11.2" fill="#6e6e73">Unchanged (= ledger)</text>
+<text x="320" y="525" class="t-mono" font-size="11.2" fill="#6e6e73">Unchanged (= ledger)</text>
+<text x="600" y="525" class="t-mono" font-size="11.2" fill="#6e6e73">No-op (0 bytes transferred, 0 disk writes)</text>
+<line x1="40" y1="536" x2="1200" y2="536" stroke="#f1f5f9" stroke-width="1"/>
+<text x="44" y="554" class="t-mono" font-size="11.2" fill="#0071e3">Modified (b3 ≠ ledger)</text>
+<text x="320" y="554" class="t-mono" font-size="11.2" fill="#0071e3">Unchanged (= ledger)</text>
+<text x="600" y="554" class="t-mono" font-size="11.2" fill="#0071e3">Upload local file via PutObject (new HLC version)</text>
+<line x1="40" y1="565" x2="1200" y2="565" stroke="#f1f5f9" stroke-width="1"/>
+<text x="44" y="583" class="t-mono" font-size="11.2" fill="#15803d">Unchanged (= ledger)</text>
+<text x="320" y="583" class="t-mono" font-size="11.2" fill="#15803d">Modified (b3 ≠ ledger)</text>
+<text x="600" y="583" class="t-mono" font-size="11.2" fill="#15803d">Download → .s3hive.tmp.* → fsync → atomic rename()</text>
+<line x1="40" y1="594" x2="1200" y2="594" stroke="#f1f5f9" stroke-width="1"/>
+<text x="44" y="612" class="t-mono" font-size="11.2" fill="#b45309">Deleted locally</text>
+<text x="320" y="612" class="t-mono" font-size="11.2" fill="#b45309">Unchanged (= ledger)</text>
+<text x="600" y="612" class="t-mono" font-size="11.2" fill="#b45309">Delete remote object (safe: remote wasn't edited)</text>
+<line x1="40" y1="623" x2="1200" y2="623" stroke="#f1f5f9" stroke-width="1"/>
+<text x="44" y="641" class="t-mono" font-size="11.2" fill="#dc2626">Modified (offline edit)</text>
+<text x="320" y="641" class="t-mono" font-size="11.2" fill="#dc2626">Modified (peer edited)</text>
+<text x="600" y="641" class="t-mono" font-size="11.2" fill="#dc2626">CONFLICT: Save &lt;stem&gt;.sync-conflict-&lt;node&gt;.&lt;ext&gt; + pull remote!</text>
+</svg>
