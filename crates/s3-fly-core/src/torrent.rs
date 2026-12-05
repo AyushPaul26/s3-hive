@@ -14,27 +14,73 @@ pub type GroupId = String;
 pub const METADATA_PIECE_SIZE: usize = 16 * 1024;
 
 /// A BitTorrent-style shareable Magnet Invite Link for joining an S3-Fly Group:
-/// `s3fly://join?xt=urn:s3fly:<group_id>&dn=<name>&sk=<secret_b64>&tr=<tracker_url>`
+/// `s3fly://join?xt=urn:s3fly:<group_id>&dn=<name>&sk=<secret_b64>&ir=<iroh_id>&tr=<tracker_url>`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupMagnet {
     pub group_id: GroupId,
     pub display_name: String,
     /// Base64url-encoded 256-bit group secret key (authenticates join + derives group AES-256-GCM key).
     pub secret_b64: String,
-    /// Seed / tracker peer URLs for initial handshake & PEX bootstrap.
+    /// Global NAT-traversing `iroh` P2P EndpointIds for internet hole-punching & DERP relay bootstrap.
+    #[serde(default)]
+    pub iroh_peers: Vec<String>,
+    /// Optional LAN/HTTP seed / tracker peer URLs for direct local-network bootstrap.
     pub trackers: Vec<String>,
 }
 
 impl GroupMagnet {
+    /// Deterministically derive a Group ID + 256-bit Group Secret from a human-memorable
+    /// `(group_name, passphrase)` pair so two Macs entering the same name & passphrase join
+    /// the exact same encrypted swarm!
+    pub fn from_name_and_passphrase(
+        name: &str,
+        passphrase: &str,
+        iroh_peers: Vec<String>,
+        trackers: Vec<String>,
+    ) -> Self {
+        let clean_name = name.trim();
+        let norm_name = clean_name.to_ascii_lowercase();
+        let norm_pass = passphrase.trim();
+        let material = format!("s3fly-group-passphrase-v1::{norm_name}::{norm_pass}");
+        let secret = blake3::derive_key("s3fly-group-secret-v1", material.as_bytes());
+        let secret_b64 = B64URL.encode(secret);
+
+        let mut id_hasher = blake3::Hasher::new();
+        id_hasher.update(b"s3fly-group-id::");
+        id_hasher.update(&secret);
+        id_hasher.update(norm_name.as_bytes());
+        let group_id = id_hasher.finalize().to_hex()[..32].to_string();
+
+        Self {
+            group_id,
+            display_name: if clean_name.is_empty() {
+                "Swarm Group".to_string()
+            } else {
+                clean_name.to_string()
+            },
+            secret_b64,
+            iroh_peers,
+            trackers,
+        }
+    }
+
     pub fn to_uri(&self) -> String {
         let dn = utf8_percent_encode(&self.display_name, NON_ALPHANUMERIC).to_string();
         let mut uri = format!(
             "s3fly://join?xt=urn:s3fly:{}&dn={dn}&sk={}",
             self.group_id, self.secret_b64
         );
+        for ir in &self.iroh_peers {
+            if !ir.trim().is_empty() {
+                let enc_ir = utf8_percent_encode(ir.trim(), NON_ALPHANUMERIC);
+                uri.push_str(&format!("&ir={enc_ir}"));
+            }
+        }
         for tr in &self.trackers {
-            let enc_tr = utf8_percent_encode(tr, NON_ALPHANUMERIC);
-            uri.push_str(&format!("&tr={enc_tr}"));
+            if !tr.trim().is_empty() {
+                let enc_tr = utf8_percent_encode(tr.trim(), NON_ALPHANUMERIC);
+                uri.push_str(&format!("&tr={enc_tr}"));
+            }
         }
         uri
     }
@@ -53,6 +99,7 @@ impl GroupMagnet {
         let mut group_id = None;
         let mut display_name = String::from("Unnamed Group");
         let mut secret_b64 = None;
+        let mut iroh_peers = Vec::new();
         let mut trackers = Vec::new();
 
         for pair in query.split('&') {
@@ -68,8 +115,13 @@ impl GroupMagnet {
                 }
                 "dn" => display_name = val,
                 "sk" => secret_b64 = Some(val),
+                "ir" => {
+                    if !val.is_empty() && !iroh_peers.contains(&val) {
+                        iroh_peers.push(val);
+                    }
+                }
                 "tr" => {
-                    if !val.is_empty() {
+                    if !val.is_empty() && !trackers.contains(&val) {
                         trackers.push(val);
                     }
                 }
@@ -88,6 +140,7 @@ impl GroupMagnet {
             group_id,
             display_name,
             secret_b64,
+            iroh_peers,
             trackers,
         })
     }
@@ -123,6 +176,12 @@ pub struct GroupDevice {
     pub device_id: String,
     pub device_name: String,
     pub addr: String,
+    /// Persistent NAT-traversing `iroh` P2P EndpointId for internet QUIC/DERP connectivity.
+    #[serde(default)]
+    pub iroh_node_id: Option<String>,
+    /// Active transport label (`local`, `iroh-quic`, `lan-http`).
+    #[serde(default)]
+    pub transport: String,
     pub is_local: bool,
     pub online: bool,
     pub joined_at: DateTime<Utc>,
@@ -182,20 +241,42 @@ impl SwarmGroup {
         owner_addr: impl Into<String>,
         default_bucket: impl Into<String>,
     ) -> Self {
+        Self::create_with_passphrase(name, None, owner_device_id, owner_addr, None, default_bucket)
+    }
+
+    /// Create a Swarm Group with an optional human passphrase (deterministic group_id + secret)
+    /// and optional persistent `iroh` P2P EndpointId for NAT-traversing internet connections!
+    pub fn create_with_passphrase(
+        name: impl Into<String>,
+        passphrase: Option<&str>,
+        owner_device_id: impl Into<String>,
+        owner_addr: impl Into<String>,
+        owner_iroh_id: Option<String>,
+        default_bucket: impl Into<String>,
+    ) -> Self {
         let name = name.into();
         let owner_device_id = owner_device_id.into();
         let owner_addr = owner_addr.into();
         let default_bucket = default_bucket.into();
 
-        let mut secret = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut secret);
-        let secret_b64 = B64URL.encode(secret);
+        let (id, secret_b64) = match passphrase.map(str::trim).filter(|p| !p.is_empty()) {
+            Some(pass) => {
+                let m = GroupMagnet::from_name_and_passphrase(&name, pass, Vec::new(), Vec::new());
+                (m.group_id, m.secret_b64)
+            }
+            None => {
+                let mut secret = [0u8; 32];
+                rand::thread_rng().fill_bytes(&mut secret);
+                let secret_b64 = B64URL.encode(secret);
 
-        let mut id_hasher = blake3::Hasher::new();
-        id_hasher.update(b"s3fly-group-id::");
-        id_hasher.update(&secret);
-        id_hasher.update(name.as_bytes());
-        let id = id_hasher.finalize().to_hex()[..32].to_string();
+                let mut id_hasher = blake3::Hasher::new();
+                id_hasher.update(b"s3fly-group-id::");
+                id_hasher.update(&secret);
+                id_hasher.update(name.as_bytes());
+                let id = id_hasher.finalize().to_hex()[..32].to_string();
+                (id, secret_b64)
+            }
+        };
 
         let now = Utc::now();
         let mut devices = BTreeMap::new();
@@ -205,6 +286,8 @@ impl SwarmGroup {
                 device_id: owner_device_id.clone(),
                 device_name: owner_device_id.clone(),
                 addr: owner_addr,
+                iroh_node_id: owner_iroh_id,
+                transport: "local".to_string(),
                 is_local: true,
                 online: true,
                 joined_at: now,
@@ -238,19 +321,43 @@ impl SwarmGroup {
     }
 
     pub fn magnet(&self, primary_tracker: &str) -> GroupMagnet {
-        let mut trackers = vec![primary_tracker.to_string()];
+        self.magnet_with_iroh(primary_tracker, None)
+    }
+
+    pub fn magnet_with_iroh(
+        &self,
+        primary_tracker: &str,
+        local_iroh_id: Option<&str>,
+    ) -> GroupMagnet {
+        let mut trackers = Vec::new();
+        if !primary_tracker.trim().is_empty() {
+            trackers.push(primary_tracker.to_string());
+        }
+        let mut iroh_peers = Vec::new();
+        if let Some(ir) = local_iroh_id {
+            if !ir.trim().is_empty() {
+                iroh_peers.push(ir.trim().to_string());
+            }
+        }
         for dev in self.devices.values() {
-            if dev.online
-                && (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
-                && !trackers.contains(&dev.addr)
-            {
-                trackers.push(dev.addr.clone());
+            if dev.online {
+                if (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
+                    && !trackers.contains(&dev.addr)
+                {
+                    trackers.push(dev.addr.clone());
+                }
+                if let Some(ir) = &dev.iroh_node_id {
+                    if !ir.trim().is_empty() && !iroh_peers.contains(ir) {
+                        iroh_peers.push(ir.clone());
+                    }
+                }
             }
         }
         GroupMagnet {
             group_id: self.id.clone(),
             display_name: self.name.clone(),
             secret_b64: self.secret_b64.clone(),
+            iroh_peers,
             trackers,
         }
     }
@@ -260,6 +367,7 @@ impl SwarmGroup {
             group_id: self.id.clone(),
             display_name: self.name.clone(),
             secret_b64: self.secret_b64.clone(),
+            iroh_peers: Vec::new(),
             trackers: Vec::new(),
         };
         magnet
@@ -431,6 +539,8 @@ mod tests {
                 device_id: "d1".into(),
                 device_name: "d1".into(),
                 addr: "http://127.0.0.1:9000".into(),
+                iroh_node_id: None,
+                transport: "local".into(),
                 is_local: true,
                 online: true,
                 joined_at: now,
@@ -446,6 +556,8 @@ mod tests {
                 device_id: "d2".into(),
                 device_name: "d2".into(),
                 addr: "http://127.0.0.1:9001".into(),
+                iroh_node_id: None,
+                transport: "lan-http".into(),
                 is_local: false,
                 online: true,
                 joined_at: now,
@@ -459,5 +571,46 @@ mod tests {
         let rarest = rarest_first_pieces(&torrent.piece_hashes, &devices);
         assert_eq!(rarest[0].1, 0); // piece[2] has 0 seeders -> highest priority!
         assert_eq!(rarest.last().unwrap().0, torrent.piece_hashes[0]); // piece[0] has 2 seeders
+    }
+
+    #[test]
+    fn passphrase_group_derivation_and_iroh_magnet_roundtrip() {
+        let g_a = SwarmGroup::create_with_passphrase(
+            "Family Cloud",
+            Some("golden-honey-2026"),
+            "mac-a",
+            "http://192.168.1.10:9000",
+            Some("iroh-peer-aaa111".into()),
+            "family-cloud",
+        );
+        let g_b = SwarmGroup::create_with_passphrase(
+            "  family cloud ",
+            Some("golden-honey-2026"),
+            "mac-b",
+            "http://10.0.0.5:9000",
+            Some("iroh-peer-bbb222".into()),
+            "family-cloud",
+        );
+        // Same group name + passphrase => exact same group_id & secret!
+        assert_eq!(g_a.id, g_b.id);
+        assert_eq!(g_a.secret_b64, g_b.secret_b64);
+
+        let uri = g_a
+            .magnet_with_iroh("http://192.168.1.10:9000", Some("iroh-peer-aaa111"))
+            .to_uri();
+        assert!(uri.contains("&ir=iroh%2Dpeer%2Daaa111"));
+        let parsed = GroupMagnet::parse(&uri).unwrap();
+        assert_eq!(parsed.iroh_peers, vec!["iroh-peer-aaa111"]);
+        assert_eq!(parsed.group_id, g_a.id);
+
+        // Zero-knowledge Personal Vault key roundtrip
+        let vault = crate::PersonalVaultKey::from_recovery_phrase("honey amber quartz prism cedar velvet falcon solar");
+        let (ct_key, nonce) = vault.encrypt_key("my-vault", "taxes/2026-return.pdf").unwrap();
+        let pt_key = vault.decrypt_key("my-vault", &ct_key, &nonce).unwrap();
+        assert_eq!(pt_key, "taxes/2026-return.pdf");
+
+        // Another user's vault key CANNOT decrypt the filename!
+        let other = crate::PersonalVaultKey::generate();
+        assert!(other.decrypt_key("my-vault", &ct_key, &nonce).is_err());
     }
 }

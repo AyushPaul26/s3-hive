@@ -144,6 +144,101 @@ impl SseKey {
     }
 }
 
+/// Curated 64-word phonetic vocabulary used to generate human-friendly Private Vault recovery phrases.
+const VAULT_WORDS: [&str; 64] = [
+    "amber", "apex", "aurora", "basalt", "birch", "bloom", "breeze", "cedar",
+    "cipher", "clover", "cobalt", "comet", "coral", "cosmos", "crest", "crystal",
+    "cypress", "dawn", "delta", "drift", "echo", "ember", "falcon", "fern",
+    "flint", "frost", "glacier", "grove", "harbor", "hazel", "honey", "indigo",
+    "ivory", "jasper", "kelp", "lagoon", "larch", "laurel", "lotus", "lunar",
+    "maple", "meadow", "mesa", "mist", "moss", "nectar", "nebula", "nimbus",
+    "obsidian", "onyx", "orchid", "orion", "pearl", "pine", "pollen", "prism",
+    "quartz", "river", "saffron", "sage", "solar", "spruce", "velvet", "zephyr",
+];
+
+/// Personal Zero-Knowledge Vault Key that never leaves the owner's own devices.
+/// Enables Private Vault spaces whose encrypted RS shards are safely backed up across
+/// group peers for multi-machine durability while remaining 100% unreadable to other members.
+#[derive(Clone)]
+pub struct PersonalVaultKey {
+    recovery_phrase: String,
+    owner_id: String,
+    sse_key: SseKey,
+}
+
+impl PersonalVaultKey {
+    /// Generate a fresh random 8-word recovery phrase (~48 bits of human words + 256-bit KDF).
+    pub fn generate() -> Self {
+        let mut raw = [0u8; 8];
+        rand::thread_rng().fill_bytes(&mut raw);
+        let words: Vec<&str> = raw
+            .iter()
+            .map(|b| VAULT_WORDS[(*b as usize) % VAULT_WORDS.len()])
+            .collect();
+        Self::from_recovery_phrase(&words.join("-"))
+    }
+
+    /// Deterministically reconstruct the Personal Vault Key from a recovery phrase or passphrase.
+    pub fn from_recovery_phrase(phrase: &str) -> Self {
+        let normalized = phrase
+            .trim()
+            .to_ascii_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("-");
+        let sse_key = SseKey::from_secret(&format!("s3fly-personal-vault-v1::{normalized}"));
+        let pub_fp = blake3::derive_key("s3fly-vault-owner-id-v1", normalized.as_bytes());
+        let owner_id = format!("vault-{}", hex::encode(&pub_fp[..8]));
+        Self {
+            recovery_phrase: normalized,
+            owner_id,
+            sse_key,
+        }
+    }
+
+    pub fn recovery_phrase(&self) -> &str {
+        &self.recovery_phrase
+    }
+
+    /// Public non-secret owner fingerprint (`vault-<16hex>`) safe to store in synced group metadata.
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+
+    pub fn sse_key(&self) -> &SseKey {
+        &self.sse_key
+    }
+
+    /// Encrypt a plaintext object key so peer devices never learn filenames inside a Private Vault.
+    pub fn encrypt_key(&self, bucket: &str, key: &str) -> Result<(String, String)> {
+        let aad = format!("vault-key:{}:{bucket}", self.owner_id);
+        let (ct, nonce) = self.sse_key.encrypt(aad.as_bytes(), key.as_bytes())?;
+        Ok((B64.encode(ct), nonce))
+    }
+
+    /// Decrypt an encrypted vault filename back to the readable path.
+    pub fn decrypt_key(&self, bucket: &str, cipher_b64: &str, nonce_b64: &str) -> Result<String> {
+        let aad = format!("vault-key:{}:{bucket}", self.owner_id);
+        let raw = B64
+            .decode(cipher_b64)
+            .map_err(|e| S3FlyError::Crypto(format!("invalid vault key b64: {e}")))?;
+        let pt = self.sse_key.decrypt(aad.as_bytes(), &raw, nonce_b64)?;
+        String::from_utf8(pt).map_err(|e| S3FlyError::Crypto(format!("vault key utf8: {e}")))
+    }
+
+    /// Compute an opaque storage alias safe to expose to untrusted group peers.
+    pub fn opaque_key_alias(&self, bucket: &str, key: &str) -> String {
+        let mut h = blake3::Hasher::new();
+        h.update(b"s3fly-opaque-alias-v1::");
+        h.update(self.owner_id.as_bytes());
+        h.update(b"::");
+        h.update(bucket.as_bytes());
+        h.update(b"::");
+        h.update(key.as_bytes());
+        format!("vault/{}.enc", &h.finalize().to_hex()[..24])
+    }
+}
+
 /// AWS SigV4 credentials for S3 authentication and presigned URLs.
 #[derive(Debug, Clone)]
 pub struct SigV4Credentials {

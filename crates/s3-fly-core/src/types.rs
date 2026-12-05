@@ -113,6 +113,57 @@ pub struct CorsRule {
     pub max_age_seconds: Option<u32>,
 }
 
+/// Per-space storage visibility & replication policy within a Swarm Group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageVisibility {
+    /// Shared within the group: encrypted with the Group Key, chunked via Reed-Solomon,
+    /// browsable by all group members, and replicated across group devices.
+    #[default]
+    Common,
+    /// Zero-Knowledge Private Vault: encrypted client-side with YOUR personal recovery key
+    /// (contents & filenames are opaque to other members), yet erasure-coded shards are
+    /// replicated across group peers for multi-device durability.
+    PrivateVault,
+    /// Strictly local to this Mac/device; never synced or replicated to remote group peers.
+    LocalOnly,
+}
+
+impl StorageVisibility {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Common => "Common · Group Shared",
+            Self::PrivateVault => "Private Vault · Zero-Knowledge",
+            Self::LocalOnly => "Local Only · This Device",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            Self::Common => "Common",
+            Self::PrivateVault => "Private Vault",
+            Self::LocalOnly => "Local Only",
+        }
+    }
+
+    pub fn replicates_to_group(&self) -> bool {
+        matches!(self, Self::Common | Self::PrivateVault)
+    }
+
+    pub fn is_private_vault(&self) -> bool {
+        matches!(self, Self::PrivateVault)
+    }
+
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "common" | "shared" | "group" => Some(Self::Common),
+            "private_vault" | "private-vault" | "private" | "vault" => Some(Self::PrivateVault),
+            "local_only" | "local-only" | "local" => Some(Self::LocalOnly),
+            _ => None,
+        }
+    }
+}
+
 /// Full S3 bucket metadata & bio-defense settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BucketConfig {
@@ -129,6 +180,15 @@ pub struct BucketConfig {
     /// When enabled, sudden mass-delete anomalies automatically flip versioning on
     /// and convert hard deletes into recoverable delete markers.
     pub ransomware_shield: bool,
+    /// Per-space replication & zero-knowledge privacy tier.
+    #[serde(default)]
+    pub visibility: StorageVisibility,
+    /// Optional Swarm Group ID owning this space for multi-device replication.
+    #[serde(default)]
+    pub owner_group_id: Option<String>,
+    /// Owner's Personal Vault fingerprint when `visibility == PrivateVault`.
+    #[serde(default)]
+    pub vault_owner_id: Option<String>,
 }
 
 impl BucketConfig {
@@ -145,6 +205,9 @@ impl BucketConfig {
             cors_rules: Vec::new(),
             erasure_profile,
             ransomware_shield: true,
+            visibility: StorageVisibility::Common,
+            owner_group_id: None,
+            vault_owner_id: None,
         }
     }
 }
@@ -189,6 +252,15 @@ pub struct ObjectMetadata {
     /// Access counter used by Viral Mitosis to clone hot objects to edge peers.
     pub access_count: u64,
     pub last_accessed: DateTime<Utc>,
+    /// Owner's Personal Vault fingerprint when stored in a Zero-Knowledge Private Vault.
+    #[serde(default)]
+    pub vault_owner_id: Option<String>,
+    /// AES-256-GCM encrypted original object key (base64) for zero-knowledge peer replication.
+    #[serde(default)]
+    pub encrypted_key_b64: Option<String>,
+    /// Base64 nonce for `encrypted_key_b64`.
+    #[serde(default)]
+    pub encrypted_key_nonce: Option<String>,
 }
 
 /// Multipart upload session state.

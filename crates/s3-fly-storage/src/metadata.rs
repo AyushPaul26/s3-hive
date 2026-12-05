@@ -2,7 +2,8 @@ use chrono::{DateTime, Duration, Utc};
 use parking_lot::RwLock;
 use s3_fly_core::{
     validate_bucket_name, BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, LifecycleRule,
-    MultipartPart, MultipartUpload, ObjectMetadata, Result, S3FlyError, VersioningState,
+    MultipartPart, MultipartUpload, ObjectMetadata, Result, S3FlyError, StorageVisibility,
+    VersioningState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,16 +80,56 @@ impl MetadataStore {
     // -------------------------------------------------------------------------
 
     pub fn create_bucket(&self, name: &str, erasure_profile: ErasureProfile) -> Result<BucketConfig> {
+        self.create_bucket_with_visibility(name, erasure_profile, StorageVisibility::Common, None, None)
+    }
+
+    pub fn create_bucket_with_visibility(
+        &self,
+        name: &str,
+        erasure_profile: ErasureProfile,
+        visibility: StorageVisibility,
+        owner_group_id: Option<String>,
+        vault_owner_id: Option<String>,
+    ) -> Result<BucketConfig> {
         validate_bucket_name(name)?;
         let mut guard = self.state.write();
         if guard.buckets.contains_key(name) {
             return Err(S3FlyError::BucketAlreadyOwnedByYou(name.to_string()));
         }
-        let cfg = BucketConfig::new(name, erasure_profile);
+        let mut cfg = BucketConfig::new(name, erasure_profile);
+        cfg.visibility = visibility;
+        cfg.owner_group_id = owner_group_id;
+        cfg.vault_owner_id = vault_owner_id;
         guard.buckets.insert(name.to_string(), cfg.clone());
         guard.objects.entry(name.to_string()).or_default();
         self.persist_locked(&guard)?;
         Ok(cfg)
+    }
+
+    pub fn set_bucket_visibility(
+        &self,
+        name: &str,
+        visibility: StorageVisibility,
+        owner_group_id: Option<String>,
+        vault_owner_id: Option<String>,
+    ) -> Result<BucketConfig> {
+        let mut guard = self.state.write();
+        let b = guard
+            .buckets
+            .get_mut(name)
+            .ok_or_else(|| S3FlyError::NoSuchBucket(name.to_string()))?;
+        b.visibility = visibility;
+        if owner_group_id.is_some() {
+            b.owner_group_id = owner_group_id;
+        }
+        if visibility.is_private_vault() {
+            b.vault_owner_id = vault_owner_id;
+        } else {
+            b.vault_owner_id = None;
+        }
+        let out = b.clone();
+        self.persist_locked(&guard)?;
+        Ok(out)
     }
 
     pub fn delete_bucket(&self, name: &str) -> Result<()> {
@@ -405,6 +446,9 @@ impl MetadataStore {
                     shards: Vec::new(),
                     access_count: 0,
                     last_accessed: now,
+                    vault_owner_id: None,
+                    encrypted_key_b64: None,
+                    encrypted_key_nonce: None,
                 });
                 self.persist_locked(&guard)?;
                 Ok((true, Some(dm_id)))
@@ -823,6 +867,9 @@ mod tests {
             shards: Vec::new(),
             access_count: 0,
             last_accessed: created,
+            vault_owner_id: None,
+            encrypted_key_b64: None,
+            encrypted_key_nonce: None,
         };
 
         meta.put_object_meta(make_obj("v1", now - Duration::days(40)))
