@@ -16,6 +16,15 @@ use s3_fly_swarm::OrganismStatus;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// Experience mode controlled by the Settings knob:
+/// - `Simple`: Calm, jargon-free everyday cloud drive + living bee hive
+/// - `Tech`: Full distributed S3, RS(k,m) telemetry, Chaos Lab, AI Cortex, Immune & REST API workbench
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserMode {
+    Simple,
+    Tech,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
     Buckets,
@@ -23,10 +32,12 @@ pub enum NavTab {
     Cortex,
     Immune,
     Api,
+    Settings,
 }
 
 pub struct S3FlyDesktopApp {
     pub core: DesktopCore,
+    pub mode: UserMode,
     pub active_tab: NavTab,
     pub selected_bucket: String,
     pub show_bucket_settings: bool,
@@ -51,9 +62,9 @@ impl S3FlyDesktopApp {
             .unwrap_or_else(|| "hive-media".to_string());
         let objects = core.list_objects(&selected_bucket);
 
-        let endpoint = core.endpoint_url.clone();
         let app = Self {
             core,
+            mode: UserMode::Simple,
             active_tab: NavTab::Buckets,
             selected_bucket,
             show_bucket_settings: false,
@@ -62,7 +73,7 @@ impl S3FlyDesktopApp {
             buckets,
             objects,
             events,
-            toast_message: format!("Ready · S3 endpoint listening on {endpoint}"),
+            toast_message: "Your hive is online and protecting your files".to_string(),
             toast_is_error: false,
             anim_start: Instant::now(),
             burst_until: Some(Instant::now() + Duration::from_secs(3)),
@@ -83,6 +94,37 @@ impl S3FlyDesktopApp {
         .detach();
 
         app
+    }
+
+    pub fn is_tech(&self) -> bool {
+        self.mode == UserMode::Tech
+    }
+
+    pub fn set_mode(&mut self, mode: UserMode, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        if mode == UserMode::Simple
+            && matches!(self.active_tab, NavTab::Cortex | NavTab::Immune | NavTab::Api)
+        {
+            self.active_tab = NavTab::Buckets;
+        }
+        let msg = match mode {
+            UserMode::Simple => "Switched to Simple mode — clean everyday file storage",
+            UserMode::Tech => "Switched to Pro / Tech mode — Swarm, AI Cortex, Immune & S3 API unlocked",
+        };
+        self.set_toast(msg, false);
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
+        let next = match self.mode {
+            UserMode::Simple => UserMode::Tech,
+            UserMode::Tech => UserMode::Simple,
+        };
+        self.set_mode(next, cx);
     }
 
     pub fn refresh(&mut self) {
@@ -162,7 +204,25 @@ impl S3FlyDesktopApp {
         }
         let bucket = self.selected_bucket.clone();
         match self.core.upload_local_paths(&bucket, &paths) {
-            Ok(msg) => self.set_toast(msg, false),
+            Ok(msg) => {
+                if self.is_tech() {
+                    self.set_toast(msg, false);
+                } else {
+                    let count = paths.len();
+                    let label = if count == 1 {
+                        format!(
+                            "Saved '{}' safely across your hive",
+                            paths[0]
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "file".into())
+                        )
+                    } else {
+                        format!("Saved {count} items safely across your hive")
+                    };
+                    self.set_toast(label, false);
+                }
+            }
             Err(e) => self.set_toast(e, true),
         }
         self.refresh();
@@ -207,10 +267,12 @@ impl S3FlyDesktopApp {
     ) {
         let url = self.core.presign_object(bucket, key);
         cx.write_to_clipboard(ClipboardItem::new_string(url));
-        self.set_toast(
-            format!("Copied 5-minute AWS SigV4 presigned URL for '{key}' to clipboard"),
-            false,
-        );
+        let msg = if self.is_tech() {
+            format!("Copied 5-minute AWS SigV4 presigned URL for '{key}' to clipboard")
+        } else {
+            format!("Share link for '{key}' copied to clipboard (valid 5 min)")
+        };
+        self.set_toast(msg, false);
         cx.notify();
     }
 
@@ -234,7 +296,12 @@ impl S3FlyDesktopApp {
             Ok(name) => {
                 self.selected_bucket = name.clone();
                 self.active_tab = NavTab::Buckets;
-                self.set_toast(format!("Created bucket '{name}'"), false);
+                let msg = if self.is_tech() {
+                    format!("Created S3 bucket '{name}'")
+                } else {
+                    format!("Created new space '{name}'")
+                };
+                self.set_toast(msg, false);
             }
             Err(e) => self.set_toast(e, true),
         }
@@ -321,7 +388,13 @@ impl S3FlyDesktopApp {
 
     pub(crate) fn action_heal_swarm(&mut self, cx: &mut Context<Self>) {
         match self.core.heal_swarm() {
-            Ok(msg) => self.set_toast(msg, false),
+            Ok(msg) => {
+                if self.is_tech() {
+                    self.set_toast(msg, false);
+                } else {
+                    self.set_toast("Hive health check complete — all files verified intact", false);
+                }
+            }
             Err(e) => self.set_toast(e, true),
         }
         self.refresh();
@@ -343,29 +416,42 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
-    // Unified Sleek macOS Sidebar (248px — Linear / Zed / Raycast Rhythm)
+    // Unified Sleek macOS Sidebar (adapts cleanly between Simple & Tech modes)
     // =========================================================================
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let nav_items = [
-            (NavTab::Buckets, "Files & Buckets", format!("{}", self.status.object_count)),
-            (
-                NavTab::Hive,
-                "Swarm Colony",
-                format!("{}/{}", self.status.alive_nodes, self.status.total_nodes),
-            ),
-            (
-                NavTab::Cortex,
-                "AI Cortex",
-                format!("G{}", self.status.cortex.generation),
-            ),
-            (
-                NavTab::Immune,
-                "Immune Defense",
-                format!("{}", self.status.immune.bit_rot_neutralized),
-            ),
-            (NavTab::Api, "S3 & REST API", "9000".into()),
-        ];
+        let nav_items: Vec<(NavTab, &'static str, String)> = if self.is_tech() {
+            vec![
+                (NavTab::Buckets, "Files & Buckets", format!("{}", self.status.object_count)),
+                (
+                    NavTab::Hive,
+                    "Swarm Colony",
+                    format!("{}/{}", self.status.alive_nodes, self.status.total_nodes),
+                ),
+                (
+                    NavTab::Cortex,
+                    "AI Cortex",
+                    format!("G{}", self.status.cortex.generation),
+                ),
+                (
+                    NavTab::Immune,
+                    "Immune Defense",
+                    format!("{}", self.status.immune.bit_rot_neutralized),
+                ),
+                (NavTab::Api, "S3 & REST API", "9000".into()),
+                (NavTab::Settings, "Settings", "Pro".into()),
+            ]
+        } else {
+            vec![
+                (NavTab::Buckets, "My Files", format!("{}", self.status.object_count)),
+                (
+                    NavTab::Hive,
+                    "Live Hive",
+                    format!("{}/{}", self.status.alive_nodes, self.status.total_nodes),
+                ),
+                (NavTab::Settings, "Settings", "Simple".into()),
+            ]
+        };
 
         let mut nav_group = div().flex().flex_col().gap(px(2.0));
         for (tab, label, count) in nav_items {
@@ -474,6 +560,12 @@ impl S3FlyDesktopApp {
             );
         }
 
+        let mode_badge = if self.is_tech() {
+            soft_chip("Pro / Tech", TINT_INDIGO_BG, TINT_INDIGO_BD, 0x818cf8)
+        } else {
+            soft_chip("Simple", TINT_AMBER_BG, TINT_AMBER_BD, SEM_AMBER)
+        };
+
         div()
             .flex()
             .flex_col()
@@ -489,11 +581,10 @@ impl S3FlyDesktopApp {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    // Native macOS traffic-light clearance (42px)
                     .pt(px(42.0))
                     .px_3()
                     .gap_5()
-                    // Brand Lockup
+                    // Brand Lockup with Animated Bee Emblem
                     .child(
                         div()
                             .px_2()
@@ -516,14 +607,18 @@ impl S3FlyDesktopApp {
                                             .child("S3-Fly"),
                                     ),
                             )
-                            .child(soft_chip(
-                                format!("{:.1} Nines", self.status.durability.durability_nines),
-                                TINT_GREEN_BG,
-                                TINT_GREEN_BD,
-                                SEM_GREEN,
-                            )),
+                            .child(if self.is_tech() {
+                                soft_chip(
+                                    format!("{:.1} Nines", self.status.durability.durability_nines),
+                                    TINT_GREEN_BG,
+                                    TINT_GREEN_BD,
+                                    SEM_GREEN,
+                                )
+                            } else {
+                                soft_chip("Protected", TINT_GREEN_BG, TINT_GREEN_BD, SEM_GREEN)
+                            }),
                     )
-                    // Workspace Navigation + Buckets
+                    // Navigation + Buckets/Spaces
                     .child(
                         div()
                             .id("sidebar-scroll")
@@ -544,7 +639,7 @@ impl S3FlyDesktopApp {
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(INK_MUTED))
-                                            .child("WORKSPACE"),
+                                            .child(if self.is_tech() { "WORKBENCH" } else { "MENU" }),
                                     )
                                     .child(nav_group),
                             )
@@ -566,7 +661,11 @@ impl S3FlyDesktopApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(rgb(INK_MUTED))
-                                                    .child("BUCKETS"),
+                                                    .child(if self.is_tech() {
+                                                        "S3 BUCKETS"
+                                                    } else {
+                                                        "SPACES"
+                                                    }),
                                             )
                                             .child(
                                                 div()
@@ -588,17 +687,23 @@ impl S3FlyDesktopApp {
                             ),
                     ),
             )
-            // Quiet Compact Node Footer
+            // Compact Bottom Mode Switcher & Node Health Strip
             .child(
                 div()
+                    .id("sidebar-mode-footer")
+                    .cursor_pointer()
                     .px_4()
                     .py_3()
                     .border_t_1()
                     .border_color(rgb(BORDER_SUBTLE))
+                    .hover(|s| s.bg(rgb(SURFACE_CARD)))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_mode(cx);
+                    }))
                     .child(
                         div()
                             .flex()
@@ -610,20 +715,22 @@ impl S3FlyDesktopApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(INK_SECONDARY))
-                                    .child(
+                                    .child(if self.is_tech() {
                                         self.core
                                             .endpoint_url
                                             .trim_start_matches("http://")
-                                            .to_string(),
-                                    ),
+                                            .to_string()
+                                    } else {
+                                        "Switch View Mode".to_string()
+                                    }),
                             ),
                     )
-                    .child(neutral_chip(self.status.durability.profile.label())),
+                    .child(mode_badge),
             )
     }
 
     // =========================================================================
-    // Clean Single-Purpose Top Header (56px)
+    // Clean Single-Purpose Top Header (64px)
     // =========================================================================
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -631,18 +738,31 @@ impl S3FlyDesktopApp {
             NavTab::Buckets => (
                 self.selected_bucket.clone(),
                 format!(
-                    "{} objects · {}",
+                    "{} {} · {}",
                     self.objects.len(),
+                    if self.is_tech() { "objects" } else { "files" },
                     format_bytes(self.objects.iter().map(|o| o.size).sum())
                 ),
             ),
-            NavTab::Hive => (
-                "Swarm Colony".into(),
-                format!(
-                    "{}/{} hosts online across 5 failure domains",
-                    self.status.alive_nodes, self.status.total_nodes
-                ),
-            ),
+            NavTab::Hive => {
+                if self.is_tech() {
+                    (
+                        "Swarm Colony".into(),
+                        format!(
+                            "{}/{} hosts online across 5 failure domains",
+                            self.status.alive_nodes, self.status.total_nodes
+                        ),
+                    )
+                } else {
+                    (
+                        "Live Hive".into(),
+                        format!(
+                            "{} active bee cells keeping your files safe and self-healing",
+                            self.status.alive_nodes
+                        ),
+                    )
+                }
+            }
             NavTab::Cortex => (
                 "AI Cortex".into(),
                 format!(
@@ -657,7 +777,18 @@ impl S3FlyDesktopApp {
             ),
             NavTab::Api => (
                 "S3 & REST API".into(),
-                format!("Compatible with AWS CLI, SDKs & curl on {}", self.core.endpoint_url),
+                format!(
+                    "Compatible with AWS CLI, SDKs & curl on {}",
+                    self.core.endpoint_url
+                ),
+            ),
+            NavTab::Settings => (
+                "Settings".into(),
+                if self.is_tech() {
+                    "Pro / Tech workbench enabled · S3 engine & organism preferences".into()
+                } else {
+                    "Simple mode enabled · Switch to Pro / Tech anytime for engineering tools".into()
+                },
             ),
         };
 
@@ -665,8 +796,8 @@ impl S3FlyDesktopApp {
 
         match self.active_tab {
             NavTab::Buckets => {
-                right_actions = right_actions
-                    .child(
+                if self.is_tech() {
+                    right_actions = right_actions.child(
                         div()
                             .id("hdr-settings")
                             .cursor_pointer()
@@ -688,30 +819,12 @@ impl S3FlyDesktopApp {
                                 this.show_bucket_settings = !this.show_bucket_settings;
                                 cx.notify();
                             }))
-                            .child("Settings"),
-                    )
-                    .child(
-                        div()
-                            .id("hdr-upload-primary")
-                            .cursor_pointer()
-                            .px_4()
-                            .py(px(7.0))
-                            .rounded(px(8.0))
-                            .bg(rgb(ACCENT_PRIMARY))
-                            .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_PRIMARY))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.action_pick_and_upload_files(cx);
-                            }))
-                            .child("↑ Upload Files"),
+                            .child("Bucket Rules"),
                     );
-            }
-            NavTab::Hive => {
+                }
                 right_actions = right_actions.child(
                     div()
-                        .id("hdr-add-host")
+                        .id("hdr-upload-primary")
                         .cursor_pointer()
                         .px_4()
                         .py(px(7.0))
@@ -722,10 +835,49 @@ impl S3FlyDesktopApp {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_PRIMARY))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.action_hot_add_host(cx);
+                            this.action_pick_and_upload_files(cx);
                         }))
-                        .child("+ Add Host"),
+                        .child("↑ Upload Files"),
                 );
+            }
+            NavTab::Hive => {
+                if self.is_tech() {
+                    right_actions = right_actions.child(
+                        div()
+                            .id("hdr-add-host")
+                            .cursor_pointer()
+                            .px_4()
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(ACCENT_PRIMARY))
+                            .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_hot_add_host(cx);
+                            }))
+                            .child("+ Add Host"),
+                    );
+                } else {
+                    right_actions = right_actions.child(
+                        div()
+                            .id("hdr-simple-heal")
+                            .cursor_pointer()
+                            .px_4()
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(ACCENT_PRIMARY))
+                            .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_heal_swarm(cx);
+                            }))
+                            .child("Check Hive Health"),
+                    );
+                }
             }
             NavTab::Cortex => {
                 right_actions = right_actions.child(
@@ -828,10 +980,17 @@ impl S3FlyDesktopApp {
                 div()
                     .text_xs()
                     .text_color(rgb(INK_MUTED))
-                    .child(format!(
-                        "p99 {:.2}ms  ·  {} heals  ·  GPUI Metal",
-                        self.status.latency.p99_ms, self.status.total_heals
-                    )),
+                    .child(if self.is_tech() {
+                        format!(
+                            "p99 {:.2}ms  ·  {} heals  ·  GPUI Metal",
+                            self.status.latency.p99_ms, self.status.total_heals
+                        )
+                    } else {
+                        format!(
+                            "{} cells online  ·  Encrypted & Self-Healing",
+                            self.status.alive_nodes
+                        )
+                    }),
             )
     }
 }
@@ -860,6 +1019,7 @@ impl Render for S3FlyDesktopApp {
             NavTab::Cortex => stage.child(self.render_cortex_view(cx)),
             NavTab::Immune => stage.child(self.render_immune_view(cx)),
             NavTab::Api => stage.child(self.render_api_view(cx)),
+            NavTab::Settings => stage.child(self.render_settings_view(cx)),
         };
 
         div()
