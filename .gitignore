@@ -6,6 +6,7 @@
 # S3-Fly local runtime data & demo hive state
 /data
 /.s3-fly-data
+/.s3-fly-desktop-data
 *.db
 *.wal
 
