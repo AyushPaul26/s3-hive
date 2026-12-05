@@ -1,15 +1,78 @@
 use crate::hive_canvas::render_hive_canvas;
 use crate::icons_3d::{render_3d_layered_badge, render_3d_upload_prism};
 use crate::theme::*;
-use crate::{NavTab, S3FlyDesktopApp, UserMode};
+use crate::{ActiveInput, GroupFormMode, NavTab, S3FlyDesktopApp, UserMode};
 use gpui::{
     div, prelude::*, px, rgb, rgba, Context, ExternalPaths, FontWeight, IntoElement, SharedString,
 };
-use s3_fly_core::{NodeState, OrganismEventKind, VersioningState};
+use s3_fly_core::{NodeState, OrganismEventKind, StorageVisibility, VersioningState};
 
 impl S3FlyDesktopApp {
+    /// Clean Aero Hive 3D native keyboard input box with electric-blue focus ring & blinking cursor.
+    fn render_input_field(
+        &self,
+        id: &'static str,
+        target: ActiveInput,
+        value: &str,
+        placeholder: &str,
+        masked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.active_input == target;
+        let blink = ((self.anim_time() * 2.2) as i32) % 2 == 0;
+        let shown = if value.is_empty() {
+            if focused && blink {
+                "|".to_string()
+            } else {
+                placeholder.to_string()
+            }
+        } else {
+            let text = if masked {
+                "•".repeat(value.chars().count())
+            } else {
+                value.to_string()
+            };
+            if focused && blink {
+                format!("{text}|")
+            } else {
+                text
+            }
+        };
+
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex_1()
+            .min_w_0()
+            .px_3()
+            .py(px(7.0))
+            .rounded(px(9.0))
+            .bg(rgb(SURFACE_WELL))
+            .border_1()
+            .border_color(if focused {
+                rgb(ACCENT_BLUE).into()
+            } else {
+                rgba(RIM_MEDIUM)
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.focus_input(target, window, cx);
+            }))
+            .child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .text_xs()
+                    .text_color(rgb(if value.is_empty() && !focused {
+                        INK_MUTED
+                    } else {
+                        INK_PRIMARY
+                    }))
+                    .child(shown),
+            )
+    }
+
     // =========================================================================
-    // VIEW 1: Files & Buckets (Aero Hive 3D — 3D Upload Prism + 3D Layered File Icons)
+    // VIEW 1: Files & Folder Browser (Split-Pane Tree + Breadcrumbs + Preview + Storage Tiers)
     // =========================================================================
     pub(crate) fn render_buckets_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tech = self.is_tech();
@@ -32,8 +95,21 @@ impl S3FlyDesktopApp {
             .as_ref()
             .map(|b| b.erasure_profile.label())
             .unwrap_or_else(|| "RS(6,4)".into());
+        let visibility = bucket_cfg
+            .as_ref()
+            .map(|b| b.visibility)
+            .unwrap_or(StorageVisibility::Common);
 
-        let total_space_bytes: u64 = self.objects.iter().map(|o| o.size).sum();
+        let total_files = self
+            .browse
+            .as_ref()
+            .map(|b| b.total_files)
+            .unwrap_or(self.objects.len());
+        let total_space_bytes: u64 = self
+            .browse
+            .as_ref()
+            .map(|b| b.total_bytes)
+            .unwrap_or_else(|| self.objects.iter().map(|o| o.size).sum());
 
         let mut page = div()
             .flex()
@@ -46,8 +122,129 @@ impl S3FlyDesktopApp {
                 this.action_upload_paths(paths.paths().to_vec(), cx);
             }));
 
-        // Clean Section Header Row (Compass calm spatial clarity)
-        let mut hdr_right = div().flex().flex_row().items_center().gap_2().flex_shrink_0();
+        // Storage Tier 3-Pill Switcher + New Folder + Optional Bucket Rules
+        let mut hdr_right = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.0))
+                    .p(px(3.0))
+                    .rounded(px(9.0))
+                    .bg(rgb(SURFACE_WELL))
+                    .border_1()
+                    .border_color(rgba(RIM_SUBTLE))
+                    .child(
+                        div()
+                            .id("vis-common")
+                            .cursor_pointer()
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(if visibility == StorageVisibility::Common {
+                                rgba(TINT_GREEN_BG)
+                            } else {
+                                rgba(0x00000000)
+                            })
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(if visibility == StorageVisibility::Common {
+                                ACCENT_EMERALD
+                            } else {
+                                INK_MUTED
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_set_bucket_visibility(StorageVisibility::Common, cx);
+                            }))
+                            .child("Common"),
+                    )
+                    .child(
+                        div()
+                            .id("vis-vault")
+                            .cursor_pointer()
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(if visibility == StorageVisibility::PrivateVault {
+                                rgba(TINT_VIOLET_BG)
+                            } else {
+                                rgba(0x00000000)
+                            })
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(if visibility == StorageVisibility::PrivateVault {
+                                ACCENT_VIOLET
+                            } else {
+                                INK_MUTED
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_set_bucket_visibility(
+                                    StorageVisibility::PrivateVault,
+                                    cx,
+                                );
+                            }))
+                            .child("Private Vault"),
+                    )
+                    .child(
+                        div()
+                            .id("vis-local")
+                            .cursor_pointer()
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(if visibility == StorageVisibility::LocalOnly {
+                                rgba(GLASS_BTN_HOVER)
+                            } else {
+                                rgba(0x00000000)
+                            })
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(if visibility == StorageVisibility::LocalOnly {
+                                INK_PRIMARY
+                            } else {
+                                INK_MUTED
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_set_bucket_visibility(StorageVisibility::LocalOnly, cx);
+                            }))
+                            .child("Local"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("hdr-new-folder")
+                    .cursor_pointer()
+                    .px_3()
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .bg(rgba(GLASS_BTN_BG))
+                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                    .border_1()
+                    .border_color(rgba(RIM_SUBTLE))
+                    .text_xs()
+                    .whitespace_nowrap()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(INK_PRIMARY))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_new_folder = !this.show_new_folder;
+                        if this.show_new_folder {
+                            this.focus_input(ActiveInput::NewFolder, window, cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }))
+                    .child("+ Folder"),
+            );
+
         if tech {
             hdr_right = hdr_right.child(
                 div()
@@ -80,6 +277,12 @@ impl S3FlyDesktopApp {
             );
         }
 
+        let (v_bg, v_bd, v_ink) = match visibility {
+            StorageVisibility::Common => (TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD),
+            StorageVisibility::PrivateVault => (TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET),
+            StorageVisibility::LocalOnly => (GLASS_BTN_BG, RIM_SUBTLE, INK_SECONDARY),
+        };
+
         page = page.child(
             div()
                 .flex()
@@ -110,16 +313,7 @@ impl S3FlyDesktopApp {
                                         .whitespace_nowrap()
                                         .child(bucket_name.clone()),
                                 )
-                                .child(soft_chip(
-                                    if tech {
-                                        rs_label.clone()
-                                    } else {
-                                        "Encrypted".to_string()
-                                    },
-                                    TINT_GREEN_BG,
-                                    TINT_GREEN_BD,
-                                    ACCENT_EMERALD,
-                                )),
+                                .child(soft_chip(visibility.label(), v_bg, v_bd, v_ink)),
                         )
                         .child(
                             div()
@@ -127,15 +321,182 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .text_color(rgb(INK_SECONDARY))
                                 .child(format!(
-                                    "{} {}  ·  {} stored",
-                                    self.objects.len(),
+                                    "{} {} · {} stored · {}",
+                                    total_files,
                                     if tech { "objects" } else { "files" },
-                                    format_bytes(total_space_bytes)
+                                    format_bytes(total_space_bytes),
+                                    if visibility.is_private_vault() {
+                                        "Zero-knowledge encrypted with your Personal Vault key · RS shards replicated on group"
+                                    } else if visibility == StorageVisibility::Common {
+                                        "Shared & chunked across group devices"
+                                    } else {
+                                        "Stored strictly on this Mac only"
+                                    }
                                 )),
                         ),
                 )
                 .child(hdr_right),
         );
+
+        // Collapsible Create New Space bar (triggered by "+ New" in left rail)
+        if self.show_new_space {
+            page = page.child(
+                glass_panel()
+                    .px_5()
+                    .py_4()
+                    .gap_3()
+                    .border_color(rgba(TINT_BLUE_BD))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child("Create New Storage Space"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .flex_shrink_0()
+                                    .child(
+                                        div()
+                                            .id("ns-vis-common")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.new_space_vis = StorageVisibility::Common;
+                                                cx.notify();
+                                            }))
+                                            .child(if self.new_space_vis == StorageVisibility::Common {
+                                                soft_chip("Common (Group)", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
+                                            } else {
+                                                neutral_chip("Common (Group)")
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ns-vis-vault")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.new_space_vis = StorageVisibility::PrivateVault;
+                                                cx.notify();
+                                            }))
+                                            .child(if self.new_space_vis == StorageVisibility::PrivateVault {
+                                                soft_chip("Private Vault (ZK)", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
+                                            } else {
+                                                neutral_chip("Private Vault (ZK)")
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ns-vis-local")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.new_space_vis = StorageVisibility::LocalOnly;
+                                                cx.notify();
+                                            }))
+                                            .child(if self.new_space_vis == StorageVisibility::LocalOnly {
+                                                soft_chip("Local Only", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
+                                            } else {
+                                                neutral_chip("Local Only")
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .w_full()
+                            .child(self.render_input_field(
+                                "inp-new-space",
+                                ActiveInput::NewSpace,
+                                &self.input_space,
+                                "Type space name (e.g. family-photos or my-private-vault) & press Enter...",
+                                false,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .id("btn-submit-new-space")
+                                    .cursor_pointer()
+                                    .px_4()
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(rgb(ACCENT_BLUE))
+                                    .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .flex_shrink_0()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_submit_new_space(cx);
+                                    }))
+                                    .child("Create Space"),
+                            ),
+                    ),
+            );
+        }
+
+        // Collapsible Create Folder bar
+        if self.show_new_folder {
+            page = page.child(
+                glass_panel()
+                    .px_5()
+                    .py_3()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .border_color(rgba(TINT_GOLD_BD))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(ACCENT_HONEY))
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .child(format!("New folder in {}/{}:", bucket_name, self.current_prefix)),
+                    )
+                    .child(self.render_input_field(
+                        "inp-new-folder",
+                        ActiveInput::NewFolder,
+                        &self.input_folder,
+                        "e.g. photos/vacation-2026 (press Enter)",
+                        false,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .id("btn-submit-new-folder")
+                            .cursor_pointer()
+                            .px_3()
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(ACCENT_BLUE))
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_submit_new_folder(cx);
+                            }))
+                            .child("Create"),
+                    ),
+            );
+        }
 
         // Optional collapsible Bucket Rules strip (Tech mode)
         if tech && self.show_bucket_settings {
@@ -509,15 +870,14 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // JetBrains Toolbox–Inspired Spacious File List Card with 3D Stacked-Card Badges!
-        let mut table = glass_panel().overflow_hidden().child(
+        // =====================================================================
+        // Split-Pane Folder File Browser (Folder Tree + Breadcrumb List + Quick Preview!)
+        // =====================================================================
+        let browse_opt = self.browse.clone();
+        let mut tree_card = glass_panel().w(px(192.0)).p_3().gap_1().child(
             div()
-                .px_5()
-                .py_3()
-                .flex_shrink_0()
-                .bg(rgb(SURFACE_WELL))
-                .border_b_1()
-                .border_color(rgba(RIM_SUBTLE))
+                .px_2()
+                .pb_2()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -527,232 +887,697 @@ impl S3FlyDesktopApp {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_MUTED))
-                        .whitespace_nowrap()
-                        .child(format!(
-                            "STORED {} ({})",
-                            if tech { "OBJECTS" } else { "FILES" },
-                            self.objects.len()
-                        )),
+                        .child("FOLDERS"),
                 )
                 .child(
                     div()
+                        .id("tree-new-dir")
+                        .cursor_pointer()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK_MUTED))
-                        .whitespace_nowrap()
-                        .child("SIZE · STATUS · ACTIONS"),
+                        .text_color(rgb(ACCENT_BLUE))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_new_folder = true;
+                            this.focus_input(ActiveInput::NewFolder, window, cx);
+                        }))
+                        .child("+"),
                 ),
         );
 
-        if self.objects.is_empty() {
-            table = table.child(
-                div()
-                    .py_12()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_PRIMARY))
-                            .child("This space is ready for your files"),
-                    )
-                    .child(
+        let root_active = self.current_prefix.is_empty();
+        tree_card = tree_card.child(
+            div()
+                .id("tree-root")
+                .cursor_pointer()
+                .flex_shrink_0()
+                .px_2()
+                .py(px(6.0))
+                .rounded(px(7.0))
+                .bg(if root_active {
+                    rgba(TINT_BLUE_BG)
+                } else {
+                    rgba(0x00000000)
+                })
+                .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
+                .text_xs()
+                .font_weight(if root_active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(rgb(if root_active {
+                    INK_PRIMARY
+                } else {
+                    INK_SECONDARY
+                }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.action_open_folder("", cx);
+                }))
+                .child(format!("/ {}", bucket_name)),
+        );
+
+        if let Some(br) = &browse_opt {
+            for (fidx, fpath) in br.all_folder_paths.iter().enumerate() {
+                let active = self.current_prefix == *fpath;
+                let depth = fpath.split('/').filter(|s| !s.is_empty()).count().saturating_sub(1);
+                let label = fpath
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(fpath)
+                    .to_string();
+                let target_p = fpath.clone();
+                tree_card = tree_card.child(
+                    div()
+                        .id(SharedString::from(format!("tree-dir-{fidx}")))
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .pl(px(10.0 + (depth as f32) * 12.0))
+                        .pr_2()
+                        .py(px(5.0))
+                        .rounded(px(7.0))
+                        .bg(if active {
+                            rgba(TINT_BLUE_BG)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
+                        .w_full()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(rgb(if active {
+                            INK_PRIMARY
+                        } else {
+                            INK_SECONDARY
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_open_folder(&target_p, cx);
+                        }))
+                        .child(format!("▸ {label}")),
+                );
+            }
+        }
+
+        // Center File & Folder Table with Breadcrumb Header
+        let mut crumb_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .flex_1()
+            .min_w_0();
+
+        if let Some(br) = &browse_opt {
+            for (cidx, crumb) in br.breadcrumbs.iter().enumerate() {
+                if cidx > 0 {
+                    crumb_row = crumb_row.child(
                         div()
                             .text_xs()
                             .text_color(rgb(INK_MUTED))
-                            .child("Click 'Upload Files' or drop any file/folder from Finder onto this window."),
-                    ),
-            );
-        } else {
-            for (idx, obj) in self.objects.iter().enumerate() {
-                let (kind, back_c, mid_c) = file_badge_style(&obj.key);
-                let short_hash = &obj.blake3_root[..8.min(obj.blake3_root.len())];
-                let modified = obj.created_at.format("%b %d, %H:%M").to_string();
-                let meta_line = if tech {
-                    format!("{modified}  ·  blake3:{short_hash}  ·  {} reads", obj.access_count)
-                } else {
-                    format!("Added {modified}")
-                };
-
-                let b_dl = obj.bucket.clone();
-                let k_dl = obj.key.clone();
-                let b_ver = obj.bucket.clone();
-                let k_ver = obj.key.clone();
-                let b_share = obj.bucket.clone();
-                let k_share = obj.key.clone();
-                let b_del = obj.bucket.clone();
-                let k_del = obj.key.clone();
-
-                let mut actions = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("dl-{idx}")))
-                            .cursor_pointer()
-                            .px_3()
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(rgba(GLASS_BTN_BG))
-                            .hover(|s| s.bg(rgb(ACCENT_BLUE)))
-                            .border_1()
-                            .border_color(rgba(RIM_SUBTLE))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(INK_PRIMARY))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.action_download_object(&b_dl, &k_dl, cx);
-                            }))
-                            .child("Download"),
-                    );
-
-                if tech {
-                    actions = actions.child(
-                        div()
-                            .id(SharedString::from(format!("ver-{idx}")))
-                            .cursor_pointer()
-                            .px_3()
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(rgba(TINT_GREEN_BG))
-                            .hover(|s| s.bg(rgba(TINT_GREEN_BD)))
-                            .border_1()
-                            .border_color(rgba(TINT_GREEN_BD))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(ACCENT_EMERALD))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.action_verify_object(&b_ver, &k_ver, cx);
-                            }))
-                            .child("Verify"),
+                            .child("/"),
                     );
                 }
+                let is_last = cidx + 1 == br.breadcrumbs.len();
+                let target = crumb.prefix.clone();
+                crumb_row = crumb_row.child(
+                    div()
+                        .id(SharedString::from(format!("crumb-{cidx}")))
+                        .cursor_pointer()
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .font_weight(if is_last {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(rgb(if is_last {
+                            INK_PRIMARY
+                        } else {
+                            INK_SECONDARY
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_open_folder(&target, cx);
+                        }))
+                        .child(crumb.label.clone()),
+                );
+            }
+        }
 
-                actions = actions
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("share-{idx}")))
-                            .cursor_pointer()
-                            .px_3()
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(rgba(GLASS_BTN_BG))
-                            .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                            .border_1()
-                            .border_color(rgba(RIM_SUBTLE))
-                            .text_xs()
-                            .text_color(rgb(INK_SECONDARY))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.action_copy_presign(&b_share, &k_share, cx);
-                            }))
-                            .child("Share"),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("del-{idx}")))
-                            .cursor_pointer()
-                            .px_2()
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .hover(|s| s.bg(rgba(TINT_RED_BG)).text_color(rgb(ACCENT_ROSE)))
-                            .text_xs()
-                            .text_color(rgb(INK_MUTED))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.action_delete_object(&b_del, &k_del, cx);
-                            }))
-                            .child("×"),
-                    );
+        let folder_count = browse_opt.as_ref().map(|b| b.folders.len()).unwrap_or(0);
+        let file_count = browse_opt.as_ref().map(|b| b.files.len()).unwrap_or(0);
 
-                let mut row = div()
-                    .px_5()
+        let mut table = glass_panel()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .px_4()
                     .py_3()
                     .flex_shrink_0()
-                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                    .bg(rgb(SURFACE_WELL))
+                    .border_b_1()
+                    .border_color(rgba(RIM_SUBTLE))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap_4();
+                    .gap_3()
+                    .child(crumb_row)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_MUTED))
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .child(format!("{folder_count} folders · {file_count} files")),
+                    ),
+            );
 
-                if idx > 0 {
-                    row = row.border_t_1().border_color(rgba(RIM_SUBTLE));
+        if let Some(br) = browse_opt {
+            if br.vault_locked {
+                table = table.child(
+                    div()
+                        .p_8()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .child(soft_chip(
+                            "Zero-Knowledge Vault · Locked",
+                            TINT_VIOLET_BG,
+                            TINT_VIOLET_BD,
+                            ACCENT_VIOLET,
+                        ))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child("Private Vault Owned by Another Group Member"),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .text_center()
+                                .text_xs()
+                                .text_color(rgb(INK_SECONDARY))
+                                .child(format!(
+                                    "Your Mac is hosting {} opaque encrypted shards ({}) for group durability. Neither filenames nor contents are readable without the owner's recovery phrase.",
+                                    br.peer_vault_shards_hosted,
+                                    format_bytes(br.peer_vault_bytes_hosted)
+                                )),
+                        ),
+                );
+            } else {
+                // Up-one-folder row when inside a subfolder
+                if !br.prefix.is_empty() {
+                    let parent = br
+                        .prefix
+                        .trim_end_matches('/')
+                        .rsplit_once('/')
+                        .map(|(p, _)| format!("{p}/"))
+                        .unwrap_or_default();
+                    table = table.child(
+                        div()
+                            .id("dir-up-row")
+                            .cursor_pointer()
+                            .px_4()
+                            .py(px(10.0))
+                            .flex_shrink_0()
+                            .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                            .border_b_1()
+                            .border_color(rgba(RIM_SUBTLE))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_open_folder(&parent, cx);
+                            }))
+                            .child(render_3d_layered_badge("UP", 0x64748b, 0x334155))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child(".. (Up one folder)"),
+                            ),
+                    );
                 }
 
-                row = row
+                // Folder rows
+                for (didx, folder) in br.folders.iter().enumerate() {
+                    let target_p = folder.prefix.clone();
+                    table = table.child(
+                        div()
+                            .id(SharedString::from(format!("folder-row-{didx}")))
+                            .cursor_pointer()
+                            .px_4()
+                            .py_3()
+                            .flex_shrink_0()
+                            .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                            .border_b_1()
+                            .border_color(rgba(RIM_SUBTLE))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_open_folder(&target_p, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_3()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(render_3d_layered_badge("DIR", 0xfbbf24, 0xd97706))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .truncate()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(INK_PRIMARY))
+                                                    .child(format!("{}/", folder.name)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(rgb(INK_MUTED))
+                                                    .child(format!(
+                                                        "{} files · {}",
+                                                        folder.file_count,
+                                                        format_bytes(folder.total_bytes)
+                                                    )),
+                                            ),
+                                    ),
+                            )
+                            .child(neutral_chip("Open ->")),
+                    );
+                }
+
+                // File rows
+                if br.folders.is_empty() && br.files.is_empty() {
+                    table = table.child(
+                        div()
+                            .py_12()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child("This folder is ready for your files"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_MUTED))
+                                    .child("Drop files from Finder or click '+ Folder' to organize."),
+                            ),
+                    );
+                } else {
+                    for (idx, obj) in br.files.iter().enumerate() {
+                        let (kind, back_c, mid_c) = file_badge_style(&obj.name);
+                        let short_hash = &obj.blake3_root[..8.min(obj.blake3_root.len())];
+                        let modified = obj.created_at.format("%b %d, %H:%M").to_string();
+                        let meta_line = if tech {
+                            format!(
+                                "{modified} · blake3:{short_hash} · {} reads",
+                                obj.access_count
+                            )
+                        } else {
+                            format!("Added {modified}")
+                        };
+                        let selected = self.selected_preview_key.as_deref() == Some(obj.key.as_str());
+
+                        let k_prev = obj.key.clone();
+                        let b_dl = obj.bucket.clone();
+                        let k_dl = obj.key.clone();
+                        let b_ver = obj.bucket.clone();
+                        let k_ver = obj.key.clone();
+                        let b_share = obj.bucket.clone();
+                        let k_share = obj.key.clone();
+                        let b_del = obj.bucket.clone();
+                        let k_del = obj.key.clone();
+
+                        let mut actions = div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("dl-{idx}")))
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgba(GLASS_BTN_BG))
+                                    .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                    .border_1()
+                                    .border_color(rgba(RIM_SUBTLE))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_download_object(&b_dl, &k_dl, cx);
+                                    }))
+                                    .child("Download"),
+                            );
+
+                        if tech {
+                            actions = actions.child(
+                                div()
+                                    .id(SharedString::from(format!("ver-{idx}")))
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgba(TINT_GREEN_BG))
+                                    .hover(|s| s.bg(rgba(TINT_GREEN_BD)))
+                                    .border_1()
+                                    .border_color(rgba(TINT_GREEN_BD))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(ACCENT_EMERALD))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_verify_object(&b_ver, &k_ver, cx);
+                                    }))
+                                    .child("Verify"),
+                            );
+                        }
+
+                        actions = actions
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("share-{idx}")))
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgba(GLASS_BTN_BG))
+                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                    .border_1()
+                                    .border_color(rgba(RIM_SUBTLE))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_copy_presign(&b_share, &k_share, cx);
+                                    }))
+                                    .child("Share"),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("del-{idx}")))
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .hover(|s| s.bg(rgba(TINT_RED_BG)).text_color(rgb(ACCENT_ROSE)))
+                                    .text_xs()
+                                    .text_color(rgb(INK_MUTED))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_delete_object(&b_del, &k_del, cx);
+                                    }))
+                                    .child("×"),
+                            );
+
+                        let mut row = div()
+                            .id(SharedString::from(format!("file-row-{idx}")))
+                            .cursor_pointer()
+                            .px_4()
+                            .py_3()
+                            .flex_shrink_0()
+                            .bg(if selected {
+                                rgba(TINT_BLUE_BG)
+                            } else {
+                                rgba(0x00000000)
+                            })
+                            .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_select_preview(&k_prev, cx);
+                            }));
+
+                        if idx > 0 {
+                            row = row.border_t_1().border_color(rgba(RIM_SUBTLE));
+                        }
+
+                        row = row
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_3()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(render_3d_layered_badge(kind, back_c, mid_c))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .truncate()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(INK_PRIMARY))
+                                                    .child(obj.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(rgb(INK_MUTED))
+                                                    .child(meta_line),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_3()
+                                    .flex_shrink_0()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(INK_SECONDARY))
+                                            .child(format_bytes(obj.size)),
+                                    )
+                                    .child(if obj.is_private_vault {
+                                        soft_chip("Vault", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
+                                    } else {
+                                        soft_chip(
+                                            if tech {
+                                                format!("{}s", obj.shard_count)
+                                            } else {
+                                                "Safe".to_string()
+                                            },
+                                            TINT_GREEN_BG,
+                                            TINT_GREEN_BD,
+                                            ACCENT_EMERALD,
+                                        )
+                                    })
+                                    .child(actions),
+                            );
+
+                        table = table.child(row);
+                    }
+                }
+            }
+        }
+
+        // Assemble Split-Pane Browser Row (+ optional Quick Preview Inspector on the right!)
+        let mut browser_row = div()
+            .flex()
+            .flex_row()
+            .flex_shrink_0()
+            .items_start()
+            .gap_4()
+            .w_full()
+            .child(tree_card)
+            .child(table);
+
+        if let Some(prev_key) = self.selected_preview_key.clone() {
+            let short_name = prev_key.rsplit('/').next().unwrap_or(&prev_key).to_string();
+            let b_pdl = bucket_name.clone();
+            let k_pdl = prev_key.clone();
+            let b_psh = bucket_name.clone();
+            let k_psh = prev_key.clone();
+
+            let preview_body = match &self.selected_preview {
+                None => "Decrypting & verifying BLAKE3 preview...".to_string(),
+                Some(p) if p.kind == "text" => {
+                    let mut txt = p.text_preview.clone().unwrap_or_default();
+                    if txt.len() > 1400 {
+                        txt.truncate(1400);
+                        txt.push_str("\n\n… (open Web UI or Download for full file)");
+                    }
+                    txt
+                }
+                Some(p) if p.kind == "image" => format!(
+                    "Image: {}\nSize: {}\nBLAKE3: {}..\nShards: {} RS(k,m)\n\nTip: Click 'Web UI' in the top bar for full inline image zoom, or click Download below.",
+                    p.content_type,
+                    format_bytes(p.size),
+                    &p.blake3_root[..16.min(p.blake3_root.len())],
+                    p.shard_count
+                ),
+                Some(p) => format!(
+                    "Binary File ({})\nSize: {}\nBLAKE3: {}..\nShards: {} RS(k,m) verified",
+                    p.content_type,
+                    format_bytes(p.size),
+                    &p.blake3_root[..16.min(p.blake3_root.len())],
+                    p.shard_count
+                ),
+            };
+
+            browser_row = browser_row.child(
+                glass_panel()
+                    .w(px(280.0))
+                    .p_4()
+                    .gap_3()
+                    .border_color(rgba(TINT_BLUE_BD))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap_3()
-                            .flex_1()
-                            .min_w_0()
-                            .child(render_3d_layered_badge(kind, back_c, mid_c))
+                            .justify_between()
+                            .gap_2()
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
                                     .flex_1()
                                     .min_w_0()
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .truncate()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_PRIMARY))
-                                            .child(obj.key.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(rgb(INK_MUTED))
-                                            .child(meta_line),
-                                    ),
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child(short_name),
+                            )
+                            .child(
+                                div()
+                                    .id("prev-close")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded(px(6.0))
+                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(INK_MUTED))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected_preview_key = None;
+                                        this.selected_preview = None;
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
                             ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .p_3()
+                            .rounded(px(9.0))
+                            .bg(rgb(SURFACE_WELL))
+                            .border_1()
+                            .border_color(rgba(RIM_SUBTLE))
+                            .text_xs()
+                            .text_color(rgb(INK_SECONDARY))
+                            .child(preview_body),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap_4()
-                            .flex_shrink_0()
+                            .gap_2()
                             .child(
                                 div()
+                                    .id("prev-dl")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgb(ACCENT_BLUE))
+                                    .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_download_object(&b_pdl, &k_pdl, cx);
+                                    }))
+                                    .child("↓ Download"),
+                            )
+                            .child(
+                                div()
+                                    .id("prev-share")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgba(GLASS_BTN_BG))
+                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                    .border_1()
+                                    .border_color(rgba(RIM_SUBTLE))
                                     .text_xs()
                                     .whitespace_nowrap()
                                     .text_color(rgb(INK_SECONDARY))
-                                    .child(format_bytes(obj.size)),
-                            )
-                            .child(soft_chip(
-                                if tech {
-                                    format!("{} shards", obj.shards.len())
-                                } else {
-                                    "Protected".to_string()
-                                },
-                                TINT_GREEN_BG,
-                                TINT_GREEN_BD,
-                                ACCENT_EMERALD,
-                            ))
-                            .child(actions),
-                    );
-
-                table = table.child(row);
-            }
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_copy_presign(&b_psh, &k_psh, cx);
+                                    }))
+                                    .child("Copy Link"),
+                            ),
+                    ),
+            );
         }
 
-        page = page.child(table);
+        page = page.child(browser_row);
 
         // Compact 3D Perspective Hive Preview Stage (click to jump into full Hive 3D!)
         let cells_compact = self.hive_cells();
@@ -962,6 +1787,233 @@ impl S3FlyDesktopApp {
                         .child("Join from Clipboard"),
                 ),
         );
+
+        // Internet NAT-Traversing `iroh` P2P Identity + Create / Join by Name + Passphrase Panel
+        let iroh_id_display = self
+            .p2p_status
+            .iroh_node_id
+            .clone()
+            .unwrap_or_else(|| "Booting iroh QUIC endpoint...".to_string());
+        let iroh_copy = self.p2p_status.iroh_node_id.clone();
+
+        page = page.child(
+            glass_panel()
+                .p_5()
+                .gap_3()
+                .border_color(if self.p2p_status.iroh_online {
+                    rgba(TINT_CYAN_BD)
+                } else {
+                    rgba(RIM_SUBTLE)
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_1()
+                                .min_w_0()
+                                .child(if self.p2p_status.iroh_online {
+                                    soft_chip("iroh NAT-P2P Online", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
+                                } else {
+                                    soft_chip("LAN Multicast", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("This Mac's Internet P2P Peer ID (QUIC + DERP Hole-Punching)"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("grp-copy-iroh")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(5.0))
+                                .rounded(px(7.0))
+                                .bg(rgba(GLASS_BTN_BG))
+                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                .border_1()
+                                .border_color(rgba(RIM_SUBTLE))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .text_color(rgb(ACCENT_CYAN))
+                                .flex_shrink_0()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(id) = &iroh_copy {
+                                        this.action_copy_text(
+                                            id.clone(),
+                                            "Copied this Mac's iroh Internet Peer ID",
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child("Copy Peer ID"),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgba(RIM_SUBTLE))
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(INK_MUTED))
+                        .child(iroh_id_display),
+                ),
+        );
+
+        // Create Group OR Join by Group Name + Passphrase (+ optional Internet Peer ID)
+        let is_create = self.group_form_mode == GroupFormMode::Create;
+        let mut form_card = glass_panel()
+            .p_5()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("gmode-create")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.group_form_mode = GroupFormMode::Create;
+                                        this.focus_input(ActiveInput::GroupName, window, cx);
+                                    }))
+                                    .child(if is_create {
+                                        soft_chip("Create Group", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
+                                    } else {
+                                        neutral_chip("Create Group")
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("gmode-join")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.group_form_mode = GroupFormMode::JoinPassphrase;
+                                        this.focus_input(ActiveInput::GroupName, window, cx);
+                                    }))
+                                    .child(if !is_create {
+                                        soft_chip("Join by Name + Passphrase", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                                    } else {
+                                        neutral_chip("Join by Name + Passphrase")
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(INK_MUTED))
+                            .child(if is_create {
+                                "Person A & Person B entering the same Name + Passphrase join the same swarm!"
+                            } else {
+                                "Leave Peer ID blank on same Wi-Fi, or paste Person A's iroh Peer ID across the internet!"
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .child(self.render_input_field(
+                        "inp-grp-name",
+                        ActiveInput::GroupName,
+                        &self.input_group_name,
+                        "Group Name (e.g. Family Cloud)",
+                        false,
+                        cx,
+                    ))
+                    .child(self.render_input_field(
+                        "inp-grp-pass",
+                        ActiveInput::GroupPassphrase,
+                        &self.input_group_pass,
+                        if is_create {
+                            "Passphrase (optional, e.g. honey-2026)"
+                        } else {
+                            "Shared Passphrase (required)"
+                        },
+                        false,
+                        cx,
+                    )),
+            );
+
+        if !is_create {
+            form_card = form_card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .child(self.render_input_field(
+                        "inp-grp-peer",
+                        ActiveInput::GroupPeerHint,
+                        &self.input_group_peer,
+                        "Optional: paste remote Mac's iroh Peer ID (or leave empty for Wi-Fi auto-discovery)",
+                        false,
+                        cx,
+                    )),
+            );
+        }
+
+        form_card = form_card.child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .child(
+                    div()
+                        .id("btn-submit-grp-form")
+                        .cursor_pointer()
+                        .px_4()
+                        .py(px(7.0))
+                        .rounded(px(8.0))
+                        .bg(rgb(ACCENT_BLUE))
+                        .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_PRIMARY))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.action_submit_group_form(cx);
+                        }))
+                        .child(if is_create {
+                            "Create & Copy Internet Invite Link"
+                        } else {
+                            "Join Swarm Group via iroh / LAN"
+                        }),
+                ),
+        );
+        page = page.child(form_card);
 
         for (gidx, ov) in self.groups.iter().enumerate() {
             let g = &ov.group;
@@ -2532,6 +3584,281 @@ impl S3FlyDesktopApp {
                                 ),
                         )
                         .child(soft_chip("Always On", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)),
+                ),
+        );
+
+        // 3. Zero-Knowledge Personal Vault Key & Recovery Phrase
+        let phrase_copy = self.vault_info.recovery_phrase.clone();
+        page = page.child(
+            glass_panel()
+                .p_5()
+                .gap_3()
+                .border_color(rgba(TINT_VIOLET_BD))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Zero-Knowledge Personal Vault Key"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .child("Files in Private Vault spaces are encrypted with this personal phrase before RS sharding across group peers. Copy it to unlock your vault on another Mac."),
+                                ),
+                        )
+                        .child(soft_chip(
+                            self.vault_info.owner_id.clone(),
+                            TINT_VIOLET_BG,
+                            TINT_VIOLET_BD,
+                            ACCENT_VIOLET,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgba(RIM_SUBTLE))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(ACCENT_VIOLET))
+                                .child(self.vault_info.recovery_phrase.clone()),
+                        )
+                        .child(
+                            div()
+                                .id("set-copy-vault-phrase")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(4.0))
+                                .rounded(px(7.0))
+                                .bg(rgba(GLASS_BTN_BG))
+                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .text_color(rgb(INK_PRIMARY))
+                                .flex_shrink_0()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_copy_text(
+                                        phrase_copy.clone(),
+                                        "Copied 8-word Personal Vault recovery phrase",
+                                        cx,
+                                    );
+                                }))
+                                .child("Copy Phrase"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .child(self.render_input_field(
+                            "inp-vault-recover",
+                            ActiveInput::VaultRecover,
+                            &self.input_vault_phrase,
+                            "Restore on new Mac: paste 8-word recovery phrase (Cmd+V) & click Restore...",
+                            false,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .id("set-restore-vault")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(7.0))
+                                .rounded(px(8.0))
+                                .bg(rgb(ACCENT_BLUE))
+                                .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_submit_vault_recover(cx);
+                                }))
+                                .child("Restore Vault"),
+                        ),
+                ),
+        );
+
+        // 4. Matching Aero Hive 3D Web UI & Optional LAN/iPhone Passcode
+        let lan_ui_copy = self.p2p_status.lan_web_ui_url.clone();
+        page = page.child(
+            glass_panel()
+                .p_5()
+                .gap_3()
+                .border_color(rgba(TINT_CYAN_BD))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Aero Hive 3D Web UI & Optional LAN Passcode"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .child(format!(
+                                            "Local: {}  ·  Wi-Fi / iPhone: {}",
+                                            self.p2p_status.web_ui_url, self.p2p_status.lan_web_ui_url
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(if self.web_passcode_enabled {
+                                    soft_chip("Passcode On", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
+                                } else {
+                                    neutral_chip("No Passcode")
+                                })
+                                .child(
+                                    div()
+                                        .id("set-copy-lan-ui")
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded(px(7.0))
+                                        .bg(rgba(GLASS_BTN_BG))
+                                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_copy_text(
+                                                lan_ui_copy.clone(),
+                                                "Copied Wi-Fi Web UI URL for iPhone/LAN browser",
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Copy LAN URL"),
+                                )
+                                .child(
+                                    div()
+                                        .id("set-open-web-ui")
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded(px(7.0))
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.action_open_web_ui(cx);
+                                        }))
+                                        .child("Open Web UI"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .child(self.render_input_field(
+                            "inp-web-passcode",
+                            ActiveInput::WebPasscode,
+                            &self.input_web_passcode,
+                            "Set optional passcode for iPhone / Wi-Fi browsers (localhost stays instant)...",
+                            true,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .id("set-save-passcode")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(7.0))
+                                .rounded(px(8.0))
+                                .bg(rgba(TINT_GREEN_BG))
+                                .hover(|s| s.bg(rgba(TINT_GREEN_BD)))
+                                .border_1()
+                                .border_color(rgba(TINT_GREEN_BD))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(ACCENT_EMERALD))
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_submit_web_passcode(cx);
+                                }))
+                                .child("Save Passcode"),
+                        )
+                        .child(
+                            div()
+                                .id("set-clear-passcode")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(7.0))
+                                .rounded(px(8.0))
+                                .bg(rgba(GLASS_BTN_BG))
+                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .text_color(rgb(INK_SECONDARY))
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_clear_web_passcode(cx);
+                                }))
+                                .child("Disable"),
+                        ),
                 ),
         );
 

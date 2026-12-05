@@ -6232,6 +6232,7 @@ dependencies = [
  "bytes",
  "chrono",
  "clap",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "reqwest 0.12.28",
  "s3-fly-core",

@@ -6,10 +6,13 @@ use s3_fly_core::crypto::{
 };
 use s3_fly_core::{
     BucketConfig, EncryptionConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent,
-    VersioningState,
+    StorageVisibility, VersioningState,
 };
-use s3_fly_server::build_router;
-use s3_fly_swarm::{GroupOverview, HiveOrganism, OrganismStatus};
+use s3_fly_server::{build_router_with_auth, WebUiAuth};
+use s3_fly_swarm::{
+    BrowseResponse, GroupOverview, HiveOrganism, ObjectPreview, OrganismStatus, P2pStatus,
+    SearchResponse, VaultInfo,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,6 +34,7 @@ pub struct TransferProgress {
 pub struct DesktopCore {
     pub rt: Arc<Runtime>,
     pub hive: Arc<HiveOrganism>,
+    pub web_auth: Arc<WebUiAuth>,
     pub endpoint_url: String,
     pub transfer: Arc<RwLock<Option<TransferProgress>>>,
     pub next_host_seq: usize,
@@ -56,21 +60,21 @@ impl DesktopCore {
 
         let creds = SigV4Credentials::default();
 
-        // Bind S3 REST API server on 127.0.0.1:9000 (fallback to ephemeral port if busy)
-        let (listener, bind_addr) = rt.block_on(async {
-            match TcpListener::bind("127.0.0.1:9000").await {
+        // Bind S3 REST API + Aero Hive 3D Web UI (/ui) on 0.0.0.0:9000 so LAN Macs & iPhones can connect!
+        let (listener, bind_addr, local_port) = rt.block_on(async {
+            match TcpListener::bind("0.0.0.0:9000").await {
                 Ok(l) => {
-                    let addr = l.local_addr().unwrap().to_string();
-                    (l, addr)
+                    let la = l.local_addr().unwrap();
+                    (l, la.to_string(), la.port())
                 }
                 Err(_) => {
-                    let l = TcpListener::bind("127.0.0.1:0").await.expect("bind fallback");
-                    let addr = l.local_addr().unwrap().to_string();
-                    (l, addr)
+                    let l = TcpListener::bind("0.0.0.0:0").await.expect("bind fallback");
+                    let la = l.local_addr().unwrap();
+                    (l, la.to_string(), la.port())
                 }
             }
         });
-        let endpoint_url = format!("http://{bind_addr}");
+        let endpoint_url = format!("http://127.0.0.1:{local_port}");
 
         let hive = HiveOrganism::boot(
             &data_dir,
@@ -83,12 +87,15 @@ impl DesktopCore {
         )
         .expect("failed to boot S3-Fly hive");
 
-        // Seed clean starter buckets & sample objects if freshly booted
+        let web_auth = Arc::new(WebUiAuth::open(&data_dir));
+
+        // Seed clean starter buckets (Common + Private Vault + Local Only) & sample folder hierarchy
         if hive.list_buckets().is_empty() {
-            let _ = hive.create_bucket("hive-media");
+            let _ = hive.create_bucket_with_visibility("hive-media", StorageVisibility::Common, None);
             let _ = hive.set_bucket_versioning("hive-media", VersioningState::Enabled);
-            let _ = hive.create_bucket("dna-backups");
-            let _ = hive.create_bucket("telemetry-logs");
+            let _ = hive.create_bucket_with_visibility("my-private-vault", StorageVisibility::PrivateVault, None);
+            let _ = hive.create_bucket_with_visibility("dna-backups", StorageVisibility::Common, None);
+            let _ = hive.create_bucket_with_visibility("local-scratch", StorageVisibility::LocalOnly, None);
 
             let h = Arc::clone(&hive);
             rt.block_on(async move {
@@ -99,7 +106,7 @@ impl DesktopCore {
                         "hive-media",
                         "welcome-to-s3-fly.txt",
                         Bytes::from(
-                            "Welcome to S3-Fly!\n\nEvery file you drop or upload here is:\n1. Encrypted with AES-256-GCM (SSE-S3)\n2. Reed-Solomon erasure coded RS(6,4) across 10 independent failure domains (>15 nines durability)\n3. Verified on read and background scrub via BLAKE3 Merkle hashes\n",
+                            "Welcome to S3-Fly!\n\nEvery file you drop or upload here is:\n1. Encrypted with AES-256-GCM (Group Key for Common spaces, Personal Vault Key for Private Vaults)\n2. Reed-Solomon erasure coded RS(6,4) across 10 independent failure domains (>15 nines durability)\n3. Replicated across joined Macs over NAT-traversing iroh QUIC P2P + BLAKE3 verified!\n",
                         ),
                         "text/plain".into(),
                         m1,
@@ -110,11 +117,26 @@ impl DesktopCore {
                 let _ = h
                     .put_object(
                         "hive-media",
-                        "colony-config.json",
+                        "docs/colony-config.json",
                         Bytes::from(
-                            "{\n  \"profile\": \"RS(6,4)\",\n  \"durability_nines\": 15.9,\n  \"availability_nines\": 7.5,\n  \"hedged_read_fanout\": 2\n}\n",
+                            "{\n  \"profile\": \"RS(6,4)\",\n  \"durability_nines\": 15.9,\n  \"availability_nines\": 7.5,\n  \"p2p_transport\": \"iroh-quic-nat\"\n}\n",
                         ),
                         "application/json".into(),
+                        BTreeMap::new(),
+                        None,
+                    )
+                    .await;
+
+                let _ = h.create_folder("hive-media", "photos/2026").await;
+
+                let _ = h
+                    .put_object(
+                        "my-private-vault",
+                        "notes/private-recovery-note.txt",
+                        Bytes::from(
+                            "This file lives inside a Zero-Knowledge Private Vault!\n\nEncrypted client-side with your 8-word Personal Vault Recovery Phrase BEFORE Reed-Solomon sharding across your group's Macs. Other members help keep your shards durable, but can NEVER read your filenames or data.\n",
+                        ),
+                        "text/plain".into(),
                         BTreeMap::new(),
                         None,
                     )
@@ -123,7 +145,7 @@ impl DesktopCore {
                 let _ = h
                     .put_object(
                         "dna-backups",
-                        "cluster-snapshot-001.bin",
+                        "snapshots/cluster-state-001.bin",
                         Bytes::from("REED-SOLOMON-PROTECTED-SNAPSHOT-PAYLOAD-".repeat(64)),
                         "application/octet-stream".into(),
                         BTreeMap::new(),
@@ -135,18 +157,29 @@ impl DesktopCore {
 
         // Seed a default Swarm Group bound to `hive-media` if none exist yet
         if hive.list_groups().is_empty() {
-            let _ = hive.create_group("Personal Hive", Some("hive-media"));
+            if let Ok(ov) = hive.create_group("Personal Hive", Some("hive-media")) {
+                let _ = hive.attach_bucket_to_group(&ov.group.id, "my-private-vault");
+                let _ = hive.attach_bucket_to_group(&ov.group.id, "dna-backups");
+            }
         }
 
-        // Launch live S3 REST API + Swarm RPC + /_fly/* Control HTTP Server
-        let app = build_router(Arc::clone(&hive), endpoint_url.clone());
+        // Launch live S3 REST API + Swarm RPC + /_fly/* Control API + Aero Hive 3D Web UI (/ui)
+        let app = build_router_with_auth(
+            Arc::clone(&hive),
+            endpoint_url.clone(),
+            Arc::clone(&web_auth),
+        );
         rt.spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
 
-        // Start autonomous biological background loops
+        // Start real NAT-traversing Internet P2P (`iroh 1.6` QUIC + N0 DERP relays + hole-punching)
+        // AND autonomous biological background loops without blocking window startup!
         let h_bg = Arc::clone(&hive);
         rt.spawn(async move {
+            if let Err(e) = h_bg.start_iroh_p2p().await {
+                tracing::warn!("iroh P2P startup note: {e}");
+            }
             let _ = h_bg.spawn_background_loops();
         });
 
@@ -156,6 +189,7 @@ impl DesktopCore {
         Self {
             rt,
             hive,
+            web_auth,
             endpoint_url,
             transfer: Arc::new(RwLock::new(None)),
             next_host_seq: host_count,
@@ -188,6 +222,149 @@ impl DesktopCore {
         self.hive
             .create_group(&name, None)
             .map_err(|e| e.to_string())
+    }
+
+    pub fn create_group_with_passphrase(
+        &mut self,
+        name: &str,
+        passphrase: Option<&str>,
+    ) -> Result<GroupOverview, String> {
+        let clean = name.trim();
+        if clean.is_empty() {
+            return Err("Group name cannot be empty".into());
+        }
+        self.next_group_seq += 1;
+        self.hive
+            .create_group_with_passphrase(clean, passphrase, None)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn spawn_join_group_passphrase(
+        &self,
+        name: String,
+        passphrase: String,
+        peer_hint: Option<String>,
+    ) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: format!("Joining Swarm Group '{name}'..."),
+                detail: "Deriving group secret & connecting via iroh QUIC / LAN discovery...".into(),
+                fraction: 0.45,
+            });
+            let res = hive
+                .join_group_by_passphrase(&name, &passphrase, peer_hint.as_deref())
+                .await
+                .map(|ov| {
+                    format!(
+                        "Joined '{}' ({} device(s) · {} pieces synced)",
+                        ov.group.name,
+                        ov.group.devices.len(),
+                        ov.total_pieces
+                    )
+                })
+                .map_err(|e| e.to_string());
+            *transfer.write() = None;
+            let _ = tx.send(res);
+        });
+        rx
+    }
+
+    pub fn browse_bucket(&self, bucket: &str, prefix: &str) -> Option<BrowseResponse> {
+        self.hive.browse_bucket(bucket, prefix).ok()
+    }
+
+    pub fn search_all(&self, query: &str) -> SearchResponse {
+        self.hive.search_all(query)
+    }
+
+    pub fn p2p_status(&self) -> P2pStatus {
+        self.hive.p2p_status()
+    }
+
+    pub fn vault_info(&self) -> VaultInfo {
+        self.hive.vault_info()
+    }
+
+    pub fn recover_vault(&self, phrase: &str) -> Result<VaultInfo, String> {
+        self.hive.recover_vault(phrase).map_err(|e| e.to_string())
+    }
+
+    pub fn web_passcode_enabled(&self) -> bool {
+        self.web_auth.is_enabled()
+    }
+
+    pub fn set_web_passcode(&self, code: Option<&str>) {
+        self.web_auth.set_passcode(code);
+    }
+
+    pub fn open_web_ui(&self) -> String {
+        let url = self.hive.p2p_status().web_ui_url;
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg(&url)
+            .spawn();
+        url
+    }
+
+    pub fn create_bucket_with_visibility(
+        &mut self,
+        raw_name: &str,
+        vis: StorageVisibility,
+    ) -> Result<String, String> {
+        let slug = s3_fly_core::slugify_bucket(raw_name);
+        self.next_bucket_seq += 1;
+        self.hive
+            .create_bucket_with_visibility(&slug, vis, None)
+            .map(|c| c.name)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn set_bucket_visibility(
+        &self,
+        bucket: &str,
+        vis: StorageVisibility,
+    ) -> Result<String, String> {
+        self.hive
+            .set_bucket_visibility(bucket, vis, None)
+            .map(|c| format!("Updated '{}' to {}", c.name, c.visibility.label()))
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn spawn_create_folder(
+        &self,
+        bucket: String,
+        folder_path: String,
+    ) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        self.rt.spawn(async move {
+            let res = hive
+                .create_folder(&bucket, &folder_path)
+                .await
+                .map(|p| format!("Created folder '{p}'"))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        rx
+    }
+
+    pub fn spawn_preview_object(
+        &self,
+        bucket: String,
+        key: String,
+    ) -> oneshot::Receiver<Result<ObjectPreview, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        self.rt.spawn(async move {
+            let res = hive
+                .preview_object(&bucket, &key)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        rx
     }
 
     pub fn spawn_join_group_magnet(
@@ -309,18 +486,9 @@ impl DesktopCore {
 
     pub fn object_count(&self, bucket: &str) -> usize {
         self.hive
-            .list_objects_v2(bucket, "", None, 500, None)
-            .map(|r| r.contents.len())
+            .browse_bucket(bucket, "")
+            .map(|r| r.total_files)
             .unwrap_or(0)
-    }
-
-    pub fn create_next_bucket(&mut self) -> Result<String, String> {
-        let name = format!("bucket-{:02}", self.next_bucket_seq);
-        self.next_bucket_seq += 1;
-        self.hive
-            .create_bucket(&name)
-            .map(|_| name)
-            .map_err(|e| e.to_string())
     }
 
     /// Non-blocking background upload on Tokio: reads files from disk, encrypts (AES-256-GCM),
@@ -328,6 +496,7 @@ impl DesktopCore {
     pub fn spawn_upload_local_paths(
         &self,
         bucket: String,
+        prefix: String,
         paths: Vec<PathBuf>,
         tech_labels: bool,
     ) -> oneshot::Receiver<Result<String, String>> {
@@ -338,7 +507,7 @@ impl DesktopCore {
         self.rt.spawn(async move {
             *transfer.write() = Some(TransferProgress {
                 title: "Scanning selected files...".into(),
-                detail: format!("Preparing upload into '{bucket}'"),
+                detail: format!("Preparing upload into '{bucket}/{prefix}'"),
                 fraction: 0.05,
             });
 
@@ -375,7 +544,12 @@ impl DesktopCore {
             let mut done_bytes = 0u64;
             let mut last_key = String::new();
 
-            for (idx, (key, path, file_size)) in files.into_iter().enumerate() {
+            for (idx, (rel_key, path, file_size)) in files.into_iter().enumerate() {
+                let key = if prefix.is_empty() {
+                    rel_key
+                } else {
+                    format!("{prefix}{rel_key}")
+                };
                 let base_frac = if total_bytes > 0 {
                     done_bytes as f64 / total_bytes as f64
                 } else {

@@ -10,11 +10,16 @@ use crate::state::DesktopCore;
 use crate::theme::*;
 use gpui::{
     div, point, prelude::*, px, rgb, rgba, size, App, Application, Bounds, ClipboardItem, Context,
-    ExternalPaths, FontWeight, PathPromptOptions, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, PathPromptOptions, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
-use s3_fly_core::{BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent};
-use s3_fly_swarm::{GroupOverview, OrganismStatus};
+use s3_fly_core::{
+    BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, StorageVisibility,
+};
+use s3_fly_swarm::{
+    BrowseResponse, GroupOverview, ObjectPreview, OrganismStatus, P2pStatus, SearchResponse,
+    VaultInfo,
+};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -35,6 +40,25 @@ pub enum NavTab {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveInput {
+    None,
+    Search,
+    NewFolder,
+    NewSpace,
+    GroupName,
+    GroupPassphrase,
+    GroupPeerHint,
+    VaultRecover,
+    WebPasscode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupFormMode {
+    Create,
+    JoinPassphrase,
+}
+
 #[derive(Debug, Clone)]
 pub struct ActiveShareLink {
     pub key: String,
@@ -44,10 +68,33 @@ pub struct ActiveShareLink {
 
 pub struct S3FlyDesktopApp {
     pub core: DesktopCore,
+    pub focus_handle: FocusHandle,
     pub mode: UserMode,
     pub active_tab: NavTab,
     pub selected_bucket: String,
+    pub current_prefix: String,
+    pub browse: Option<BrowseResponse>,
+    pub selected_preview_key: Option<String>,
+    pub selected_preview: Option<ObjectPreview>,
     pub show_bucket_settings: bool,
+    pub show_new_folder: bool,
+    pub show_new_space: bool,
+    pub new_space_vis: StorageVisibility,
+    pub group_form_mode: GroupFormMode,
+    pub search_open: bool,
+    pub search_query: String,
+    pub search_results: SearchResponse,
+    pub active_input: ActiveInput,
+    pub input_folder: String,
+    pub input_space: String,
+    pub input_group_name: String,
+    pub input_group_pass: String,
+    pub input_group_peer: String,
+    pub input_vault_phrase: String,
+    pub input_web_passcode: String,
+    pub p2p_status: P2pStatus,
+    pub vault_info: VaultInfo,
+    pub web_passcode_enabled: bool,
     pub status: OrganismStatus,
     pub nodes: Vec<NodeInfo>,
     pub buckets: Vec<BucketConfig>,
@@ -64,27 +111,56 @@ pub struct S3FlyDesktopApp {
 impl S3FlyDesktopApp {
     fn new(cx: &mut Context<Self>) -> Self {
         let core = DesktopCore::boot();
+        let focus_handle = cx.focus_handle();
         let (status, nodes, buckets, events) = core.snapshot();
         let selected_bucket = buckets
             .first()
             .map(|b| b.name.clone())
             .unwrap_or_else(|| "hive-media".to_string());
         let objects = core.list_objects(&selected_bucket);
+        let browse = core.browse_bucket(&selected_bucket, "");
+        let search_results = core.search_all("");
         let groups = core.list_groups();
+        let p2p_status = core.p2p_status();
+        let vault_info = core.vault_info();
+        let web_passcode_enabled = core.web_passcode_enabled();
 
         let app = Self {
             core,
+            focus_handle,
             mode: UserMode::Simple,
             active_tab: NavTab::Buckets,
             selected_bucket,
+            current_prefix: String::new(),
+            browse,
+            selected_preview_key: None,
+            selected_preview: None,
             show_bucket_settings: false,
+            show_new_folder: false,
+            show_new_space: false,
+            new_space_vis: StorageVisibility::Common,
+            group_form_mode: GroupFormMode::Create,
+            search_open: false,
+            search_query: String::new(),
+            search_results,
+            active_input: ActiveInput::None,
+            input_folder: String::new(),
+            input_space: String::new(),
+            input_group_name: String::new(),
+            input_group_pass: String::new(),
+            input_group_peer: String::new(),
+            input_vault_phrase: String::new(),
+            input_web_passcode: String::new(),
+            p2p_status,
+            vault_info,
+            web_passcode_enabled,
             status,
             nodes,
             buckets,
             objects,
             groups,
             events,
-            toast_message: "Your 3D hive is online and protecting every file".to_string(),
+            toast_message: "Aero Hive 3D online — Press Cmd+K to search or click Web UI".to_string(),
             toast_is_error: false,
             share_link: None,
             anim_start: Instant::now(),
@@ -146,11 +222,395 @@ impl S3FlyDesktopApp {
         if !self.buckets.iter().any(|b| b.name == self.selected_bucket) {
             if let Some(first) = self.buckets.first() {
                 self.selected_bucket = first.name.clone();
+                self.current_prefix.clear();
             }
         }
         self.objects = self.core.list_objects(&self.selected_bucket);
+        self.browse = self
+            .core
+            .browse_bucket(&self.selected_bucket, &self.current_prefix);
+        if self.search_open {
+            self.search_results = self.core.search_all(&self.search_query);
+        }
         self.groups = self.core.list_groups();
+        self.p2p_status = self.core.p2p_status();
+        self.vault_info = self.core.vault_info();
+        self.web_passcode_enabled = self.core.web_passcode_enabled();
         self.events = events;
+    }
+
+    pub fn focus_input(&mut self, target: ActiveInput, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_input = target;
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn active_buffer_mut(&mut self) -> Option<&mut String> {
+        match self.active_input {
+            ActiveInput::None => None,
+            ActiveInput::Search => Some(&mut self.search_query),
+            ActiveInput::NewFolder => Some(&mut self.input_folder),
+            ActiveInput::NewSpace => Some(&mut self.input_space),
+            ActiveInput::GroupName => Some(&mut self.input_group_name),
+            ActiveInput::GroupPassphrase => Some(&mut self.input_group_pass),
+            ActiveInput::GroupPeerHint => Some(&mut self.input_group_peer),
+            ActiveInput::VaultRecover => Some(&mut self.input_vault_phrase),
+            ActiveInput::WebPasscode => Some(&mut self.input_web_passcode),
+        }
+    }
+
+    pub fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        // Global Cmd+K / Ctrl+K shortcut opens/toggles Search Window anywhere!
+        if (ks.modifiers.platform || ks.modifiers.control) && ks.key.eq_ignore_ascii_case("k") {
+            if self.search_open {
+                self.action_close_search(cx);
+            } else {
+                self.action_open_search(window, cx);
+            }
+            return;
+        }
+
+        if ks.key == "escape" {
+            if self.search_open {
+                self.action_close_search(cx);
+            } else if self.show_new_folder || self.show_new_space {
+                self.show_new_folder = false;
+                self.show_new_space = false;
+                self.active_input = ActiveInput::None;
+                cx.notify();
+            } else if self.selected_preview_key.is_some() {
+                self.selected_preview_key = None;
+                self.selected_preview = None;
+                cx.notify();
+            } else {
+                self.active_input = ActiveInput::None;
+                cx.notify();
+            }
+            return;
+        }
+
+        if self.active_input == ActiveInput::None {
+            return;
+        }
+
+        // Cmd+V / Ctrl+V paste directly into active input field
+        if (ks.modifiers.platform || ks.modifiers.control) && ks.key.eq_ignore_ascii_case("v") {
+            if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                let clean = clip.replace(['\r', '\n'], "");
+                if let Some(buf) = self.active_buffer_mut() {
+                    buf.push_str(&clean);
+                }
+                if self.active_input == ActiveInput::Search {
+                    self.search_results = self.core.search_all(&self.search_query);
+                }
+                cx.notify();
+            }
+            return;
+        }
+
+        if ks.key == "backspace" {
+            if let Some(buf) = self.active_buffer_mut() {
+                buf.pop();
+            }
+            if self.active_input == ActiveInput::Search {
+                self.search_results = self.core.search_all(&self.search_query);
+            }
+            cx.notify();
+            return;
+        }
+
+        if ks.key == "enter" {
+            match self.active_input {
+                ActiveInput::Search => {
+                    if let Some(first_file) = self.search_results.files.first().cloned() {
+                        self.action_close_search(cx);
+                        self.action_select_bucket(&first_file.bucket, &first_file.folder, cx);
+                        self.action_select_preview(&first_file.key, cx);
+                    } else if let Some(first_dir) = self.search_results.folders.first().cloned() {
+                        self.action_close_search(cx);
+                        self.action_select_bucket(&first_dir.bucket, &first_dir.prefix, cx);
+                    } else if let Some(first_b) = self.search_results.buckets.first().cloned() {
+                        self.action_close_search(cx);
+                        self.action_select_bucket(&first_b.name, "", cx);
+                    }
+                }
+                ActiveInput::NewFolder => self.action_submit_new_folder(cx),
+                ActiveInput::NewSpace => self.action_submit_new_space(cx),
+                ActiveInput::GroupName
+                | ActiveInput::GroupPassphrase
+                | ActiveInput::GroupPeerHint => self.action_submit_group_form(cx),
+                ActiveInput::VaultRecover => self.action_submit_vault_recover(cx),
+                ActiveInput::WebPasscode => self.action_submit_web_passcode(cx),
+                ActiveInput::None => {}
+            }
+            return;
+        }
+
+        if !ks.modifiers.platform && !ks.modifiers.control {
+            if let Some(ch) = &ks.key_char {
+                if !ch.is_empty() && !ch.chars().any(|c| c.is_control()) {
+                    if let Some(buf) = self.active_buffer_mut() {
+                        buf.push_str(ch);
+                    }
+                    if self.active_input == ActiveInput::Search {
+                        self.search_results = self.core.search_all(&self.search_query);
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    pub fn action_open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = true;
+        self.search_results = self.core.search_all(&self.search_query);
+        self.focus_input(ActiveInput::Search, window, cx);
+    }
+
+    pub fn action_close_search(&mut self, cx: &mut Context<Self>) {
+        self.search_open = false;
+        if self.active_input == ActiveInput::Search {
+            self.active_input = ActiveInput::None;
+        }
+        cx.notify();
+    }
+
+    pub fn action_open_web_ui(&mut self, cx: &mut Context<Self>) {
+        let url = self.core.open_web_ui();
+        self.set_toast(format!("Opened Aero Hive 3D Web UI at {url}"), false);
+        cx.notify();
+    }
+
+    pub fn action_select_bucket(&mut self, bucket: &str, prefix: &str, cx: &mut Context<Self>) {
+        self.selected_bucket = bucket.to_string();
+        self.current_prefix = prefix.to_string();
+        self.active_tab = NavTab::Buckets;
+        self.selected_preview_key = None;
+        self.selected_preview = None;
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_open_folder(&mut self, prefix: &str, cx: &mut Context<Self>) {
+        self.current_prefix = prefix.to_string();
+        self.selected_preview_key = None;
+        self.selected_preview = None;
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_select_preview(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.selected_preview_key = Some(key.to_string());
+        self.selected_preview = None;
+        cx.notify();
+        let rx = self
+            .core
+            .spawn_preview_object(self.selected_bucket.clone(), key.to_string());
+        let entity = cx.entity().downgrade();
+        let target_key = key.to_string();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    if this.selected_preview_key.as_deref() == Some(target_key.as_str()) {
+                        match res {
+                            Ok(prev) => this.selected_preview = Some(prev),
+                            Err(e) => this.set_toast(format!("Preview unavailable: {e}"), true),
+                        }
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn action_submit_new_folder(&mut self, cx: &mut Context<Self>) {
+        let name = self.input_folder.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let full = if self.current_prefix.is_empty() {
+            name
+        } else {
+            format!("{}{}", self.current_prefix, name)
+        };
+        self.input_folder.clear();
+        self.show_new_folder = false;
+        self.active_input = ActiveInput::None;
+        let rx = self
+            .core
+            .spawn_create_folder(self.selected_bucket.clone(), full);
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn action_submit_new_space(&mut self, cx: &mut Context<Self>) {
+        let raw = self.input_space.trim().to_string();
+        if raw.is_empty() {
+            self.set_toast("Enter a space name first", true);
+            cx.notify();
+            return;
+        }
+        match self
+            .core
+            .create_bucket_with_visibility(&raw, self.new_space_vis)
+        {
+            Ok(name) => {
+                self.selected_bucket = name.clone();
+                self.current_prefix.clear();
+                self.active_tab = NavTab::Buckets;
+                self.input_space.clear();
+                self.show_new_space = false;
+                self.active_input = ActiveInput::None;
+                self.set_toast(
+                    format!("Created '{}' ({})", name, self.new_space_vis.label()),
+                    false,
+                );
+            }
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_set_bucket_visibility(
+        &mut self,
+        vis: StorageVisibility,
+        cx: &mut Context<Self>,
+    ) {
+        let b = self.selected_bucket.clone();
+        match self.core.set_bucket_visibility(&b, vis) {
+            Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_submit_group_form(&mut self, cx: &mut Context<Self>) {
+        let name = self.input_group_name.trim().to_string();
+        let pass = self.input_group_pass.trim().to_string();
+        let peer = self.input_group_peer.trim().to_string();
+        match self.group_form_mode {
+            GroupFormMode::Create => {
+                if name.is_empty() {
+                    self.set_toast("Enter a Group Name to create", true);
+                    cx.notify();
+                    return;
+                }
+                let pass_opt = if pass.is_empty() { None } else { Some(pass.as_str()) };
+                match self.core.create_group_with_passphrase(&name, pass_opt) {
+                    Ok(ov) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(ov.magnet_uri.clone()));
+                        self.input_group_name.clear();
+                        self.input_group_pass.clear();
+                        self.active_input = ActiveInput::None;
+                        self.set_toast(
+                            format!(
+                                "Created group '{}' & copied s3fly:// internet invite link!",
+                                ov.group.name
+                            ),
+                            false,
+                        );
+                    }
+                    Err(e) => self.set_toast(e, true),
+                }
+                self.refresh();
+                cx.notify();
+            }
+            GroupFormMode::JoinPassphrase => {
+                if name.is_empty() || pass.is_empty() {
+                    self.set_toast("Enter both Group Name and Passphrase to join", true);
+                    cx.notify();
+                    return;
+                }
+                let peer_opt = if peer.is_empty() { None } else { Some(peer) };
+                let rx = self.core.spawn_join_group_passphrase(name, pass, peer_opt);
+                self.input_group_name.clear();
+                self.input_group_pass.clear();
+                self.input_group_peer.clear();
+                self.active_input = ActiveInput::None;
+                self.set_toast("Joining Swarm Group via iroh NAT-P2P / LAN...", false);
+                cx.notify();
+                let entity = cx.entity().downgrade();
+                cx.spawn(async move |_, cx| {
+                    if let Ok(res) = rx.await {
+                        let _ = entity.update(cx, |this, cx| {
+                            match res {
+                                Ok(msg) => this.set_toast(msg, false),
+                                Err(e) => this.set_toast(e, true),
+                            }
+                            this.refresh();
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
+    }
+
+    pub fn action_submit_vault_recover(&mut self, cx: &mut Context<Self>) {
+        let phrase = self.input_vault_phrase.trim().to_string();
+        if phrase.len() < 8 {
+            self.set_toast("Enter your 8-word Private Vault recovery phrase", true);
+            cx.notify();
+            return;
+        }
+        match self.core.recover_vault(&phrase) {
+            Ok(info) => {
+                self.input_vault_phrase.clear();
+                self.active_input = ActiveInput::None;
+                self.set_toast(
+                    format!("Personal Vault restored ({}) — private spaces unlocked!", info.owner_id),
+                    false,
+                );
+            }
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_submit_web_passcode(&mut self, cx: &mut Context<Self>) {
+        let code = self.input_web_passcode.trim().to_string();
+        if code.is_empty() {
+            self.core.set_web_passcode(None);
+            self.set_toast("Removed optional LAN Web UI passcode", false);
+        } else {
+            self.core.set_web_passcode(Some(&code));
+            self.set_toast("LAN / iPhone Web UI passcode enabled", false);
+        }
+        self.input_web_passcode.clear();
+        self.active_input = ActiveInput::None;
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_clear_web_passcode(&mut self, cx: &mut Context<Self>) {
+        self.core.set_web_passcode(None);
+        self.input_web_passcode.clear();
+        self.set_toast("Removed LAN Web UI passcode", false);
+        self.refresh();
+        cx.notify();
     }
 
     fn set_toast(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -218,9 +678,10 @@ impl S3FlyDesktopApp {
             return;
         }
         let bucket = self.selected_bucket.clone();
+        let prefix = self.current_prefix.clone();
         let rx = self
             .core
-            .spawn_upload_local_paths(bucket, paths, self.is_tech());
+            .spawn_upload_local_paths(bucket, prefix, paths, self.is_tech());
         self.set_toast("Uploading in background — hive bees distributing shards...", false);
         cx.notify();
 
@@ -314,26 +775,6 @@ impl S3FlyDesktopApp {
     ) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.set_toast(feedback, false);
-        cx.notify();
-    }
-
-    pub(crate) fn action_create_bucket(&mut self, cx: &mut Context<Self>) {
-        match self.core.create_next_bucket() {
-            Ok(name) => {
-                self.selected_bucket = name.clone();
-                self.active_tab = NavTab::Buckets;
-                self.set_toast(
-                    if self.is_tech() {
-                        format!("Created S3 bucket '{name}'")
-                    } else {
-                        format!("Created new space '{name}'")
-                    },
-                    false,
-                );
-            }
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
         cx.notify();
     }
 
@@ -642,22 +1083,75 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // Right-side Quick Mode Pill + Contextual Primary Action (JetBrains Electric Blue)
+        // Right-side Global Search (Cmd+K) + Open Web UI + Mode Pill + Contextual Primary Action
         let mut right = div().flex().flex_row().items_center().gap_2().flex_shrink_0();
 
-        right = right.child(
-            div()
-                .id("top-mode-pill")
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_mode(cx);
-                }))
-                .child(if self.is_tech() {
-                    soft_chip("Pro Mode", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
-                } else {
-                    soft_chip("Simple", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
-                }),
-        );
+        right = right
+            .child(
+                div()
+                    .id("top-search-trigger")
+                    .cursor_pointer()
+                    .px(px(11.0))
+                    .py(px(6.0))
+                    .rounded_full()
+                    .bg(rgba(GLASS_BTN_BG))
+                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(RIM_MEDIUM)))
+                    .border_1()
+                    .border_color(rgba(RIM_SUBTLE))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .whitespace_nowrap()
+                    .text_color(rgb(INK_SECONDARY))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.action_open_search(window, cx);
+                    }))
+                    .child("Search")
+                    .child(
+                        div()
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(rgba(GLASS_BTN_HOVER))
+                            .text_color(rgb(INK_MUTED))
+                            .child("⌘K"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("top-open-web-ui")
+                    .cursor_pointer()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .bg(rgba(GLASS_BTN_BG))
+                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(TINT_CYAN_BD)))
+                    .border_1()
+                    .border_color(rgba(RIM_SUBTLE))
+                    .text_xs()
+                    .whitespace_nowrap()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(ACCENT_CYAN))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.action_open_web_ui(cx);
+                    }))
+                    .child("Web UI"),
+            )
+            .child(
+                div()
+                    .id("top-mode-pill")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_mode(cx);
+                    }))
+                    .child(if self.is_tech() {
+                        soft_chip("Pro", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
+                    } else {
+                        soft_chip("Simple", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                    }),
+            );
 
         match self.active_tab {
             NavTab::Buckets => {
@@ -858,10 +1352,7 @@ impl S3FlyDesktopApp {
                     .justify_between()
                     .flex_shrink_0()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_bucket = bname.clone();
-                        this.active_tab = NavTab::Buckets;
-                        this.refresh();
-                        cx.notify();
+                        this.action_select_bucket(&bname, "", cx);
                     }))
                     .child(
                         div()
@@ -876,7 +1367,13 @@ impl S3FlyDesktopApp {
                                     .w(px(7.0))
                                     .h(px(7.0))
                                     .rounded(px(3.0))
-                                    .bg(rgb(if active { ACCENT_BLUE } else { INK_MUTED }))
+                                    .bg(rgb(match b.visibility {
+                                        StorageVisibility::PrivateVault => ACCENT_VIOLET,
+                                        StorageVisibility::LocalOnly => INK_MUTED,
+                                        StorageVisibility::Common => {
+                                            if active { ACCENT_BLUE } else { ACCENT_EMERALD }
+                                        }
+                                    }))
                                     .flex_shrink_0(),
                             )
                             .child(
@@ -1059,9 +1556,17 @@ impl S3FlyDesktopApp {
                 )
                 .child(
                     div()
+                        .w_full()
+                        .truncate()
                         .text_xs()
-                        .text_color(rgb(INK_MUTED))
-                        .child(if self.is_tech() {
+                        .text_color(rgb(if self.p2p_status.iroh_online {
+                            ACCENT_CYAN
+                        } else {
+                            INK_MUTED
+                        }))
+                        .child(if self.p2p_status.iroh_online {
+                            "iroh NAT-P2P · Web UI Ready".to_string()
+                        } else if self.is_tech() {
                             format!(
                                 "{} · {}",
                                 self.status.durability.profile.label(),
@@ -1128,8 +1633,14 @@ impl S3FlyDesktopApp {
                                             .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
                                             .text_xs()
                                             .text_color(rgb(ACCENT_BLUE))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.action_create_bucket(cx);
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.active_tab = NavTab::Buckets;
+                                                this.show_new_space = !this.show_new_space;
+                                                if this.show_new_space {
+                                                    this.focus_input(ActiveInput::NewSpace, window, cx);
+                                                } else {
+                                                    cx.notify();
+                                                }
                                             }))
                                             .child("+ New"),
                                     ),
@@ -1242,6 +1753,396 @@ impl S3FlyDesktopApp {
                     }),
             )
     }
+
+    /// Floating Cmd+K Global Search Window Overlay (searches readable Files, Folders, Spaces & Groups!)
+    fn render_search_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let blink = ((self.anim_time() * 2.2) as i32) % 2 == 0;
+        let query_display = if self.search_query.is_empty() {
+            if blink {
+                "|".to_string()
+            } else {
+                "Type to search files, folders, spaces, or Swarm Groups...".to_string()
+            }
+        } else if blink {
+            format!("{}|", self.search_query)
+        } else {
+            self.search_query.clone()
+        };
+
+        let mut results = div()
+            .id("search-results-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_3()
+            .gap_2();
+
+        let sr = &self.search_results;
+        let has_any = !sr.files.is_empty()
+            || !sr.folders.is_empty()
+            || !sr.buckets.is_empty()
+            || !sr.groups.is_empty();
+
+        if !sr.files.is_empty() {
+            results = results.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK_MUTED))
+                    .child(format!("FILES ({})", sr.files.len())),
+            );
+            for (idx, f) in sr.files.iter().take(10).enumerate() {
+                let b = f.bucket.clone();
+                let folder = f.folder.clone();
+                let key = f.key.clone();
+                let (v_lbl, v_bg, v_bd, v_ink) = match f.visibility {
+                    StorageVisibility::PrivateVault => {
+                        ("Private Vault", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
+                    }
+                    StorageVisibility::LocalOnly => ("Local", GLASS_BTN_BG, RIM_SUBTLE, INK_SECONDARY),
+                    StorageVisibility::Common => {
+                        ("Common", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
+                    }
+                };
+                results = results.child(
+                    div()
+                        .id(SharedString::from(format!("sr-file-{idx}")))
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .hover(|s| s.bg(rgba(TINT_BLUE_BG)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_close_search(cx);
+                            this.action_select_bucket(&b, &folder, cx);
+                            this.action_select_preview(&key, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(f.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(format!("{}/{}", f.bucket, f.folder)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(soft_chip(v_lbl, v_bg, v_bd, v_ink))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(format_bytes(f.size)),
+                                ),
+                        ),
+                );
+            }
+        }
+
+        if !sr.folders.is_empty() {
+            results = results.child(
+                div()
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK_MUTED))
+                    .child(format!("FOLDERS ({})", sr.folders.len())),
+            );
+            for (idx, d) in sr.folders.iter().take(6).enumerate() {
+                let b = d.bucket.clone();
+                let p = d.prefix.clone();
+                results = results.child(
+                    div()
+                        .id(SharedString::from(format!("sr-dir-{idx}")))
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .hover(|s| s.bg(rgba(TINT_GOLD_BG)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_close_search(cx);
+                            this.action_select_bucket(&b, &p, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(ACCENT_HONEY))
+                                        .child(format!("{}/", d.name)),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(format!("{}/{}", d.bucket, d.prefix)),
+                                ),
+                        )
+                        .child(neutral_chip(format!("{} files", d.file_count))),
+                );
+            }
+        }
+
+        if !sr.buckets.is_empty() {
+            results = results.child(
+                div()
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK_MUTED))
+                    .child(format!("SPACES ({})", sr.buckets.len())),
+            );
+            for (idx, b) in sr.buckets.iter().enumerate() {
+                let bname = b.name.clone();
+                results = results.child(
+                    div()
+                        .id(SharedString::from(format!("sr-bkt-{idx}")))
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .hover(|s| s.bg(rgba(TINT_BLUE_BG)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_close_search(cx);
+                            this.action_select_bucket(&bname, "", cx);
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child(b.name.clone()),
+                        )
+                        .child(neutral_chip(format!(
+                            "{} · {} files",
+                            b.visibility.short_label(),
+                            b.object_count
+                        ))),
+                );
+            }
+        }
+
+        if !sr.groups.is_empty() {
+            results = results.child(
+                div()
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK_MUTED))
+                    .child(format!("SWARM GROUPS ({})", sr.groups.len())),
+            );
+            for (idx, g) in sr.groups.iter().enumerate() {
+                results = results.child(
+                    div()
+                        .id(SharedString::from(format!("sr-grp-{idx}")))
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(9.0))
+                        .hover(|s| s.bg(rgba(TINT_GOLD_BG)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.action_close_search(cx);
+                            this.active_tab = NavTab::Groups;
+                            this.refresh();
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child(g.name.clone()),
+                        )
+                        .child(soft_chip(
+                            format!("{} devices", g.device_count),
+                            TINT_GOLD_BG,
+                            TINT_GOLD_BD,
+                            ACCENT_HONEY,
+                        )),
+                );
+            }
+        }
+
+        if !has_any {
+            results = results.child(
+                div()
+                    .py_8()
+                    .flex()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(rgb(INK_MUTED))
+                    .child("No matching files, folders, spaces, or groups found."),
+            );
+        }
+
+        div()
+            .id("search-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(rgba(0x06050ccc))
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(74.0))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.action_close_search(cx);
+            }))
+            .child(
+                div()
+                    .id("search-modal-card")
+                    .w(px(640.0))
+                    .max_h(px(560.0))
+                    .rounded(px(18.0))
+                    .bg(rgb(SURFACE_CARD))
+                    .border_1()
+                    .border_color(rgba(RIM_MEDIUM))
+                    .shadow(float_shadows())
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.focus_input(ActiveInput::Search, window, cx);
+                    }))
+                    // Search Input Row
+                    .child(
+                        div()
+                            .px_5()
+                            .py_4()
+                            .flex_shrink_0()
+                            .bg(rgb(SURFACE_WELL))
+                            .border_b_1()
+                            .border_color(rgba(RIM_SUBTLE))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_base()
+                                    .text_color(rgb(if self.search_query.is_empty() {
+                                        INK_MUTED
+                                    } else {
+                                        INK_PRIMARY
+                                    }))
+                                    .child(query_display),
+                            )
+                            .child(
+                                div()
+                                    .id("search-close-btn")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(3.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgba(GLASS_BTN_BG))
+                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(INK_MUTED))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_close_search(cx);
+                                    }))
+                                    .child("ESC"),
+                            ),
+                    )
+                    .child(results)
+                    .child(
+                        div()
+                            .px_4()
+                            .py_2()
+                            .flex_shrink_0()
+                            .bg(rgb(SURFACE_WELL))
+                            .border_t_1()
+                            .border_color(rgba(RIM_SUBTLE))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(rgb(INK_MUTED))
+                            .child("Enter: open top match · Zero-knowledge peer vaults stay private")
+                            .child("Cmd+K"),
+                    ),
+            )
+    }
 }
 
 impl Render for S3FlyDesktopApp {
@@ -1277,7 +2178,10 @@ impl Render for S3FlyDesktopApp {
             .py_6()
             .child(inner_content);
 
-        div()
+        let mut root = div()
+            .relative()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
             .flex()
             .flex_col()
             .size_full()
@@ -1307,7 +2211,13 @@ impl Render for S3FlyDesktopApp {
                             .child(stage)
                             .child(self.render_status_bar()),
                     ),
-            )
+            );
+
+        if self.search_open {
+            root = root.child(self.render_search_modal(cx));
+        }
+
+        root
     }
 }
 
