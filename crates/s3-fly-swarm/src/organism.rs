@@ -1,4 +1,9 @@
+use crate::groups::{
+    GroupOverview, GroupRegistry, GroupTorrentInspection, TorrentHandshakeReq,
+    TorrentHandshakeResp, TorrentSyncMsg,
+};
 use crate::latency::{LatencyStats, LatencyTracker};
+use crate::lpd::{self, LpdBeacon};
 use crate::peer::{PeerBackend, PeerHandle};
 use bytes::Bytes;
 use chrono::Utc;
@@ -11,9 +16,10 @@ use s3_fly_core::durability::{compute_durability_report, DurabilityReport};
 use s3_fly_core::erasure;
 use s3_fly_core::placement::{rank_peers_for_read, select_placement_nodes};
 use s3_fly_core::{
-    BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, LifecycleRule, MultipartPart,
-    MultipartUpload, NodeId, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, OrganismEventKind,
-    Result, S3FlyError, ShardDescriptor, VersioningState,
+    rarest_first_pieces, BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, GroupDevice,
+    GroupMagnet, LifecycleRule, MultipartPart, MultipartUpload, NodeId, NodeInfo, NodeState,
+    ObjectMetadata, OrganismEvent, OrganismEventKind, Result, S3FlyError, ShardDescriptor,
+    SwarmGroup, VersioningState,
 };
 use s3_fly_cortex::{AiCortex, CortexDecision, CortexStatus, OrganismMetrics};
 use s3_fly_immune::{ImmuneStatus, ImmuneSystem};
@@ -90,6 +96,7 @@ pub struct HiveOrganism {
     pub bind_addr: String,
     pub data_dir: PathBuf,
     pub metadata: Arc<MetadataStore>,
+    pub groups: Arc<GroupRegistry>,
     pub cache: Arc<HotCache>,
     pub immune: Arc<ImmuneSystem>,
     pub cortex: Arc<AiCortex>,
@@ -123,6 +130,7 @@ impl HiveOrganism {
 
         std::fs::create_dir_all(&data_dir)?;
         let metadata = Arc::new(MetadataStore::open(data_dir.join("catalog"))?);
+        let groups = Arc::new(GroupRegistry::open(data_dir.join("groups"))?);
         let local_store = DiskShardStore::open(data_dir.join("nodes").join(&node_id))?;
 
         let cache = Arc::new(HotCache::new(64 * 1024 * 1024));
@@ -154,6 +162,7 @@ impl HiveOrganism {
             bind_addr,
             data_dir: data_dir.clone(),
             metadata,
+            groups,
             cache,
             immune,
             cortex,
@@ -431,7 +440,7 @@ impl HiveOrganism {
         // 1 & 2. Offload CPU-intensive MD5, AES-256-GCM encryption & Reed-Solomon RS(k,m)
         // encoding to Tokio's blocking thread pool so async workers & UI stay 100% responsive!
         let enc_enabled = bucket_cfg.encryption.enabled;
-        let sse_key = self.sse_key.clone();
+        let sse_key = self.sse_key_for_bucket(bucket);
         let aad = format!("{bucket}/{key}/{version_id}");
         let data_for_cpu = data.clone();
 
@@ -546,6 +555,10 @@ impl HiveOrganism {
         if data.len() <= 16 * 1024 * 1024 {
             let ckey = HotCache::make_key(bucket, key, &saved.version_id);
             self.cache.insert(ckey, data);
+        }
+        // Automatically update BitTorrent MetadataTorrent for any Swarm Group owning this bucket
+        for gid in self.groups.groups_for_bucket(bucket) {
+            let _ = self.publish_group_metadata(&gid);
         }
         self.latency.record_write(started.elapsed().as_secs_f64() * 1000.0);
         Ok(saved)
@@ -676,7 +689,7 @@ impl HiveOrganism {
         let is_encrypted = meta.encrypted;
         let sse_nonce = meta.sse_nonce.clone();
         let aad = format!("{}/{}/{}", meta.bucket, meta.key, meta.version_id);
-        let sse_key = self.sse_key.clone();
+        let sse_key = self.sse_key_for_bucket(&meta.bucket);
 
         // Offload CPU-heavy RS reconstruction & AES-256-GCM decryption to blocking pool
         let plaintext = tokio::task::spawn_blocking(move || {
@@ -762,8 +775,13 @@ impl HiveOrganism {
             );
         }
         self.cache.invalidate_prefix(&format!("{bucket}/{key}#"));
-        self.metadata
-            .delete_object(bucket, key, version_id, shield_triggered)
+        let res = self
+            .metadata
+            .delete_object(bucket, key, version_id, shield_triggered)?;
+        for gid in self.groups.groups_for_bucket(bucket) {
+            let _ = self.publish_group_metadata(&gid);
+        }
+        Ok(res)
     }
 
     pub fn list_objects_v2(
@@ -1187,13 +1205,14 @@ impl HiveOrganism {
     pub fn spawn_background_loops(self: &Arc<Self>) -> Vec<JoinHandle<()>> {
         let mut handles = Vec::new();
 
-        // 1. SWIM Gossip & Heartbeat loop
+        // 1. SWIM Gossip, Heartbeats & BitTorrent Group PEX / LPD Sync loop
         let org1 = Arc::clone(self);
         handles.push(tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(4));
             loop {
                 interval.tick().await;
                 org1.gossip_tick().await;
+                org1.sync_all_groups().await;
             }
         }));
 
@@ -1341,6 +1360,652 @@ impl HiveOrganism {
                 entry.info.state = NodeState::Quarantined;
             }
         }
+    }
+
+    // =========================================================================
+    // BitTorrent-Style Swarm Groups (Magnet Invites, Metadata Torrents, PEX & Bitfields)
+    // =========================================================================
+
+    pub fn endpoint_url(&self) -> String {
+        if self.bind_addr.starts_with("http://") || self.bind_addr.starts_with("https://") {
+            self.bind_addr.clone()
+        } else {
+            format!("http://{}", self.bind_addr)
+        }
+    }
+
+    /// Derive per-group AES-256-GCM key if `bucket` belongs to a Swarm Group,
+    /// so every authorized device holding the `s3fly://join?...` magnet link can decrypt
+    /// any file in that group while outsiders cannot.
+    pub fn sse_key_for_bucket(&self, bucket: &str) -> SseKey {
+        if let Some(gid) = self.groups.groups_for_bucket(bucket).first() {
+            if let Ok(g) = self.groups.get(gid) {
+                let magnet = GroupMagnet {
+                    group_id: g.id,
+                    display_name: g.name,
+                    secret_b64: g.secret_b64,
+                    trackers: Vec::new(),
+                };
+                return magnet.derive_sse_key();
+            }
+        }
+        self.sse_key.clone()
+    }
+
+    /// Create a brand-new user Swarm Group with its own BitTorrent-style `s3fly://join?...`
+    /// magnet invite link and default S3 bucket, publishing its initial MetadataTorrent.
+    pub fn create_group(
+        &self,
+        name: &str,
+        bucket_override: Option<&str>,
+    ) -> Result<GroupOverview> {
+        let bucket_name = bucket_override
+            .map(|b| b.to_string())
+            .unwrap_or_else(|| self.groups.make_group_bucket_name(name));
+
+        // Create the group's S3 bucket if it doesn't already exist
+        if self.metadata.get_bucket(&bucket_name).is_err() {
+            let _ = self.create_bucket(&bucket_name)?;
+        }
+
+        let group = SwarmGroup::create(
+            name,
+            &self.local_node_id,
+            self.endpoint_url(),
+            &bucket_name,
+        );
+        let gid = group.id.clone();
+        self.groups.upsert(group)?;
+        let published = self.publish_group_metadata(&gid)?;
+
+        self.emit_event(
+            OrganismEventKind::NodeJoined,
+            &self.local_node_id,
+            format!(
+                "Created Swarm Group '{}' (info_hash {}..) with bucket '{}'",
+                published.name,
+                &published.metadata_torrent.metadata_info_hash[..10],
+                bucket_name
+            ),
+        );
+
+        let catalog = self.metadata.export_snapshot();
+        Ok(GroupRegistry::build_overview(
+            &published,
+            &catalog,
+            &self.local_node_id,
+            &self.endpoint_url(),
+        ))
+    }
+
+    pub fn attach_bucket_to_group(&self, group_id: &str, bucket: &str) -> Result<GroupOverview> {
+        if self.metadata.get_bucket(bucket).is_err() {
+            self.create_bucket(bucket)?;
+        }
+        self.groups.update(group_id, |g| {
+            if !g.buckets.iter().any(|b| b == bucket) {
+                g.buckets.push(bucket.to_string());
+            }
+        })?;
+        let published = self.publish_group_metadata(group_id)?;
+        let catalog = self.metadata.export_snapshot();
+        Ok(GroupRegistry::build_overview(
+            &published,
+            &catalog,
+            &self.local_node_id,
+            &self.endpoint_url(),
+        ))
+    }
+
+    pub fn list_groups(&self) -> Vec<GroupOverview> {
+        let catalog = self.metadata.export_snapshot();
+        let ep = self.endpoint_url();
+        self.groups
+            .list()
+            .into_iter()
+            .map(|g| GroupRegistry::build_overview(&g, &catalog, &self.local_node_id, &ep))
+            .collect()
+    }
+
+    pub fn inspect_group_torrent(&self, group_id: &str) -> Result<GroupTorrentInspection> {
+        let group = self.groups.get(group_id)?;
+        let catalog = self.metadata.export_snapshot();
+        Ok(GroupRegistry::build_inspection(
+            &group,
+            &catalog,
+            &self.endpoint_url(),
+        ))
+    }
+
+    /// Rebuild a group's BitTorrent-style `MetadataTorrent` (16 KiB BLAKE3 pieces + Merkle
+    /// `metadata_info_hash`), persist all metadata pieces into local `DiskShardStore`, and
+    /// refresh our local device's piece bitfield.
+    pub fn publish_group_metadata(&self, group_id: &str) -> Result<SwarmGroup> {
+        let group = self.groups.get(group_id)?;
+        let catalog = self.metadata.export_snapshot();
+        let next_rev = group.metadata_torrent.revision + 1;
+        let (torrent, pieces) = GroupRegistry::serialize_group_torrent(&group, &catalog, next_rev)?;
+
+        if let Some(store) = self.local_shard_store() {
+            for (hash, bytes) in &pieces {
+                let _ = store.put_shard(hash, bytes);
+            }
+        }
+
+        let (meta_hashes, obj_hashes) = GroupRegistry::collect_group_pieces(&group, &catalog);
+        let mut local_have = std::collections::BTreeSet::new();
+        for h in &torrent.piece_hashes {
+            local_have.insert(h.clone());
+        }
+        for h in &meta_hashes {
+            if self.has_piece_locally(h) {
+                local_have.insert(h.clone());
+            }
+        }
+        for h in &obj_hashes {
+            if self.has_piece_locally(h) {
+                local_have.insert(h.clone());
+            }
+        }
+
+        let local_id = self.local_node_id.clone();
+        let ep = self.endpoint_url();
+        self.groups.update(group_id, move |g| {
+            g.metadata_torrent = torrent;
+            let now = Utc::now();
+            let entry = g.devices.entry(local_id.clone()).or_insert_with(|| GroupDevice {
+                device_id: local_id.clone(),
+                device_name: local_id,
+                addr: ep.clone(),
+                is_local: true,
+                online: true,
+                joined_at: now,
+                last_seen: now,
+                have_pieces: std::collections::BTreeSet::new(),
+                uploaded_bytes: 0,
+                downloaded_bytes: 0,
+            });
+            entry.addr = ep;
+            entry.online = true;
+            entry.last_seen = now;
+            for h in local_have {
+                entry.have_pieces.insert(h);
+            }
+            g.clone()
+        })
+    }
+
+    fn has_piece_locally(&self, hash: &str) -> bool {
+        for entry in self.peers.iter() {
+            if let PeerBackend::Local(store) = &entry.value().backend {
+                if store.has_shard(hash) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Retrieve any BLAKE3-addressed piece (object shard OR 16 KiB metadata piece) held locally.
+    pub fn get_piece_raw(&self, hash: &str) -> Result<Option<Vec<u8>>> {
+        if let Some(store) = self.local_shard_store() {
+            if let Some(bytes) = store.get_shard_raw(hash)? {
+                return Ok(Some(bytes));
+            }
+        }
+        for entry in self.peers.iter() {
+            if let PeerBackend::Local(store) = &entry.value().backend {
+                if let Ok(Some(bytes)) = store.get_shard_raw(hash) {
+                    return Ok(Some(bytes));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Server-side handler for `POST /_peer/torrent/handshake`: authenticates a new device's
+    /// keyed-BLAKE3 proof, adds it to the group's PEX roster, and returns the live torrent state.
+    pub fn handle_torrent_handshake(&self, req: TorrentHandshakeReq) -> Result<TorrentHandshakeResp> {
+        let group = self.groups.get(&req.group_id)?;
+        if !group.verify_join_proof(&req.device_id, &req.join_proof) {
+            return Err(S3FlyError::AccessDenied(
+                "invalid group magnet secret proof".into(),
+            ));
+        }
+
+        // Register joining remote device in hive routing mesh
+        if req.device_id != self.local_node_id
+            && (req.addr.starts_with("http://") || req.addr.starts_with("https://"))
+        {
+            self.join_remote_peer(&req.device_id, &req.addr, "group-peer");
+        }
+
+        let published = self.publish_group_metadata(&req.group_id)?;
+        let now = Utc::now();
+        let updated = self.groups.update(&published.id, |g| {
+            let entry = g
+                .devices
+                .entry(req.device_id.clone())
+                .or_insert_with(|| GroupDevice {
+                    device_id: req.device_id.clone(),
+                    device_name: req.device_name.clone(),
+                    addr: req.addr.clone(),
+                    is_local: false,
+                    online: true,
+                    joined_at: now,
+                    last_seen: now,
+                    have_pieces: std::collections::BTreeSet::new(),
+                    uploaded_bytes: 0,
+                    downloaded_bytes: 0,
+                });
+            entry.addr = req.addr.clone();
+            entry.online = true;
+            entry.last_seen = now;
+            g.clone()
+        })?;
+
+        self.emit_event(
+            OrganismEventKind::NodeJoined,
+            &req.device_id,
+            format!(
+                "Device '{}' authenticated & joined group '{}' via BitTorrent magnet",
+                req.device_name, updated.name
+            ),
+        );
+
+        Ok(TorrentHandshakeResp { group: updated })
+    }
+
+    /// Client-side BitTorrent join: parses `s3fly://join?...` magnet link, authenticates against
+    /// tracker seeders, downloads & verifies the 16 KiB MetadataTorrent pieces, merges the group's
+    /// S3 catalog, leeches object shards rarest-first, and announces back as a live 100% Seeder!
+    pub async fn join_group_by_magnet(&self, magnet_uri: &str) -> Result<GroupOverview> {
+        let magnet = GroupMagnet::parse(magnet_uri)?;
+        let proof = magnet.compute_join_proof(&self.local_node_id)?;
+
+        if magnet.trackers.is_empty() {
+            return Err(S3FlyError::InvalidArgument(
+                "magnet link contains no reachable tracker/seed peer URL".into(),
+            ));
+        }
+
+        let req = TorrentHandshakeReq {
+            group_id: magnet.group_id.clone(),
+            device_id: self.local_node_id.clone(),
+            device_name: self.local_node_id.clone(),
+            addr: self.endpoint_url(),
+            join_proof: proof.clone(),
+        };
+
+        let mut handshake_resp = None;
+        let mut last_err = String::from("no tracker responded");
+        for tracker in &magnet.trackers {
+            let url = format!("{}/_peer/torrent/handshake", tracker.trim_end_matches('/'));
+            match self
+                .http_client
+                .post(&url)
+                .timeout(Duration::from_secs(6))
+                .json(&req)
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(parsed) = resp.json::<TorrentHandshakeResp>().await {
+                        handshake_resp = Some(parsed);
+                        break;
+                    }
+                }
+                Ok(resp) => {
+                    last_err = format!("tracker {tracker} returned HTTP {}", resp.status());
+                }
+                Err(e) => {
+                    last_err = format!("tracker {tracker} unreachable: {e}");
+                }
+            }
+        }
+
+        let resp = handshake_resp.ok_or_else(|| S3FlyError::QuorumUnavailable(last_err))?;
+        let mut group = resp.group;
+        group.secret_b64 = magnet.secret_b64.clone();
+
+        // Register all discovered PEX devices in our hive peer table
+        let mut seeder_urls: Vec<String> = magnet.trackers.clone();
+        for dev in group.devices.values() {
+            if dev.device_id != self.local_node_id
+                && (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
+            {
+                self.join_remote_peer(&dev.device_id, &dev.addr, "group-peer");
+                if !seeder_urls.contains(&dev.addr) {
+                    seeder_urls.push(dev.addr.clone());
+                }
+            }
+        }
+
+        self.groups.upsert(group.clone())?;
+
+        // Pull MetadataTorrent pieces, verify Merkle info_hash, merge catalog, and leech object shards!
+        self.pull_group_metadata_and_pieces(&group, &seeder_urls).await?;
+
+        // Publish our local bitfield & announce to group seeders
+        let refreshed = self.publish_group_metadata(&group.id)?;
+        self.push_torrent_sync_to_peers(&refreshed, &proof).await;
+
+        let catalog = self.metadata.export_snapshot();
+        Ok(GroupRegistry::build_overview(
+            &refreshed,
+            &catalog,
+            &self.local_node_id,
+            &self.endpoint_url(),
+        ))
+    }
+
+    async fn pull_group_metadata_and_pieces(
+        &self,
+        group: &SwarmGroup,
+        seeder_urls: &[String],
+    ) -> Result<()> {
+        let local_store = self
+            .local_shard_store()
+            .ok_or_else(|| S3FlyError::Internal("missing local shard store".into()))?;
+
+        // 1. Download all 16 KiB metadata pieces & verify BLAKE3 digest per piece
+        let mut pieces_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for piece_hash in &group.metadata_torrent.piece_hashes {
+            if let Ok(Some(local_bytes)) = local_store.get_shard_verified(piece_hash) {
+                pieces_map.insert(piece_hash.clone(), local_bytes);
+                continue;
+            }
+            if let Some(bytes) = self.fetch_piece_from_seeders(piece_hash, seeder_urls).await {
+                local_store.put_shard(piece_hash, &bytes)?;
+                pieces_map.insert(piece_hash.clone(), bytes);
+            }
+        }
+
+        // 2. Verify Merkle `metadata_info_hash` and merge group buckets & objects into local catalog!
+        let remote_catalog =
+            GroupRegistry::deserialize_group_torrent(&group.metadata_torrent, &pieces_map)?;
+        let _ = self.metadata.merge_snapshot(remote_catalog.clone())?;
+
+        // 3. BitTorrent Rarest-First Leeching of object pieces into our local DiskShardStore!
+        let (_, obj_pieces) = GroupRegistry::collect_group_pieces(group, &remote_catalog);
+        let rarest = rarest_first_pieces(&obj_pieces, &group.devices);
+        let mut downloaded_bytes = 0u64;
+
+        for (piece_hash, _) in rarest {
+            if local_store.has_shard(&piece_hash) {
+                continue;
+            }
+            if let Some(bytes) = self.fetch_piece_from_seeders(&piece_hash, seeder_urls).await {
+                downloaded_bytes += bytes.len() as u64;
+                local_store.put_shard(&piece_hash, &bytes)?;
+            }
+        }
+
+        // Register our local device as a holder on all synced group object shards so local S3 GET works immediately!
+        for objs in remote_catalog.objects.values() {
+            for versions in objs.values() {
+                for v in versions {
+                    if v.is_delete_marker {
+                        continue;
+                    }
+                    for s in &v.shards {
+                        if local_store.has_shard(&s.blake3_hash) {
+                            let mut holders = s.assigned_nodes.clone();
+                            if !holders.contains(&self.local_node_id) {
+                                holders.push(self.local_node_id.clone());
+                                let _ = self.metadata.update_object_shards(
+                                    &v.bucket,
+                                    &v.key,
+                                    &v.version_id,
+                                    s.index,
+                                    holders,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if downloaded_bytes > 0 {
+            let local_id = self.local_node_id.clone();
+            let _ = self.groups.update(&group.id, |g| {
+                if let Some(dev) = g.devices.get_mut(&local_id) {
+                    dev.downloaded_bytes += downloaded_bytes;
+                }
+            });
+        }
+
+        Ok(())
+    }
+
+    async fn fetch_piece_from_seeders(&self, piece_hash: &str, seeders: &[String]) -> Option<Vec<u8>> {
+        for base in seeders {
+            let url = format!(
+                "{}/_peer/torrent/piece/{piece_hash}",
+                base.trim_end_matches('/')
+            );
+            if let Ok(resp) = self
+                .http_client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(bytes) = resp.bytes().await {
+                        if blake3_hex(&bytes) == piece_hash {
+                            return Some(bytes.to_vec());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Server-side handler for `POST /_peer/torrent/sync` (BitTorrent PEX + Bitfield + Torrent Revision).
+    pub fn handle_torrent_sync(&self, incoming: TorrentSyncMsg) -> Result<TorrentSyncMsg> {
+        let group = self.groups.get(&incoming.group_id)?;
+        if !group.verify_join_proof(&incoming.device.device_id, &incoming.join_proof) {
+            return Err(S3FlyError::AccessDenied("invalid group sync proof".into()));
+        }
+
+        let updated = self.groups.update(&incoming.group_id, |g| {
+            let mut incoming_all = incoming.peers.clone();
+            incoming_all.push(incoming.device.clone());
+            GroupRegistry::merge_pex_devices(g, &incoming_all);
+            g.clone()
+        })?;
+
+        let local_dev = updated
+            .devices
+            .get(&self.local_node_id)
+            .cloned()
+            .unwrap_or_else(|| GroupDevice {
+                device_id: self.local_node_id.clone(),
+                device_name: self.local_node_id.clone(),
+                addr: self.endpoint_url(),
+                is_local: true,
+                online: true,
+                joined_at: Utc::now(),
+                last_seen: Utc::now(),
+                have_pieces: std::collections::BTreeSet::new(),
+                uploaded_bytes: 0,
+                downloaded_bytes: 0,
+            });
+
+        let magnet = updated.magnet(&self.endpoint_url());
+        let proof = magnet.compute_join_proof(&self.local_node_id)?;
+        Ok(TorrentSyncMsg {
+            group_id: updated.id,
+            device: local_dev,
+            metadata_torrent: updated.metadata_torrent,
+            peers: updated.devices.values().cloned().collect(),
+            join_proof: proof,
+        })
+    }
+
+    async fn push_torrent_sync_to_peers(&self, group: &SwarmGroup, proof: &str) {
+        let Some(local_dev) = group.devices.get(&self.local_node_id).cloned() else {
+            return;
+        };
+        let msg = TorrentSyncMsg {
+            group_id: group.id.clone(),
+            device: local_dev,
+            metadata_torrent: group.metadata_torrent.clone(),
+            peers: group.devices.values().cloned().collect(),
+            join_proof: proof.to_string(),
+        };
+
+        for dev in group.devices.values() {
+            if dev.device_id == self.local_node_id
+                || !dev.online
+                || !(dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
+            {
+                continue;
+            }
+            let url = format!("{}/_peer/torrent/sync", dev.addr.trim_end_matches('/'));
+            if let Ok(resp) = self
+                .http_client
+                .post(&url)
+                .timeout(Duration::from_secs(4))
+                .json(&msg)
+                .send()
+                .await
+            {
+                if let Ok(reply) = resp.json::<TorrentSyncMsg>().await {
+                    let remote_newer =
+                        reply.metadata_torrent.revision > group.metadata_torrent.revision
+                            || reply.metadata_torrent.metadata_info_hash
+                                != group.metadata_torrent.metadata_info_hash;
+
+                    let _ = self.groups.update(&group.id, |g| {
+                        let mut all = reply.peers.clone();
+                        all.push(reply.device.clone());
+                        GroupRegistry::merge_pex_devices(g, &all);
+                        if reply.metadata_torrent.revision > g.metadata_torrent.revision {
+                            g.metadata_torrent = reply.metadata_torrent.clone();
+                        }
+                    });
+
+                    if remote_newer {
+                        if let Ok(latest_g) = self.groups.get(&group.id) {
+                            let seeders = vec![dev.addr.clone()];
+                            let _ = self
+                                .pull_group_metadata_and_pieces(&latest_g, &seeders)
+                                .await;
+                            let _ = self.publish_group_metadata(&group.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn sync_group(&self, group_id: &str) -> Result<GroupOverview> {
+        let group = self.publish_group_metadata(group_id)?;
+        let magnet = group.magnet(&self.endpoint_url());
+        if let Ok(proof) = magnet.compute_join_proof(&self.local_node_id) {
+            self.push_torrent_sync_to_peers(&group, &proof).await;
+        }
+        // Broadcast optional UDP LAN peer discovery beacon (BEP-14 style)
+        lpd::broadcast_beacon(&LpdBeacon {
+            group_id: group.id.clone(),
+            device_id: self.local_node_id.clone(),
+            http_url: self.endpoint_url(),
+            metadata_info_hash: group.metadata_torrent.metadata_info_hash.clone(),
+            revision: group.metadata_torrent.revision,
+        })
+        .await;
+
+        let latest = self.groups.get(group_id)?;
+        let catalog = self.metadata.export_snapshot();
+        Ok(GroupRegistry::build_overview(
+            &latest,
+            &catalog,
+            &self.local_node_id,
+            &self.endpoint_url(),
+        ))
+    }
+
+    pub async fn sync_all_groups(&self) {
+        let ids: Vec<String> = self.groups.list().into_iter().map(|g| g.id).collect();
+        for id in ids {
+            let _ = self.sync_group(&id).await;
+        }
+    }
+
+    /// Add a local/simulated peer device into a Swarm Group and immediately sync metadata
+    /// pieces + rarest-first object shards to its isolated on-disk store!
+    pub async fn add_local_device_to_group(
+        &self,
+        group_id: &str,
+        device_name: &str,
+    ) -> Result<GroupOverview> {
+        let dev_id = format!(
+            "dev-{}-{}",
+            s3_fly_core::slugify_bucket(device_name),
+            &Uuid::new_v4().to_string()[..4]
+        );
+        let _ = self.add_virtual_host(&dev_id, "group-lan")?;
+        let group = self.publish_group_metadata(group_id)?;
+        let catalog = self.metadata.export_snapshot();
+        let (meta_pieces, obj_pieces) = GroupRegistry::collect_group_pieces(&group, &catalog);
+
+        let mut synced_hashes = std::collections::BTreeSet::new();
+        let mut bytes_synced = 0u64;
+
+        let target_peer = self.peers.get(&dev_id).map(|p| p.value().clone());
+        if let Some(peer) = target_peer {
+            for h in meta_pieces.iter().chain(obj_pieces.iter()) {
+                if let Ok(Some(bytes)) = self.get_piece_raw(h) {
+                    if peer.put_shard(h, &bytes).await.is_ok() {
+                        bytes_synced += bytes.len() as u64;
+                        synced_hashes.insert(h.clone());
+                    }
+                }
+            }
+        }
+
+        let now = Utc::now();
+        let updated = self.groups.update(group_id, |g| {
+            g.devices.insert(
+                dev_id.clone(),
+                GroupDevice {
+                    device_id: dev_id.clone(),
+                    device_name: device_name.to_string(),
+                    addr: format!("lan://{dev_id}"),
+                    is_local: true,
+                    online: true,
+                    joined_at: now,
+                    last_seen: now,
+                    have_pieces: synced_hashes,
+                    uploaded_bytes: 0,
+                    downloaded_bytes: bytes_synced,
+                },
+            );
+            g.clone()
+        })?;
+
+        self.emit_event(
+            OrganismEventKind::ViralMitosis,
+            &dev_id,
+            format!(
+                "Device '{}' joined group '{}' and synced {} pieces ({} B) as a live Seeder",
+                device_name,
+                updated.name,
+                updated.devices.get(&dev_id).map(|d| d.have_pieces.len()).unwrap_or(0),
+                bytes_synced
+            ),
+        );
+
+        Ok(GroupRegistry::build_overview(
+            &updated,
+            &catalog,
+            &self.local_node_id,
+            &self.endpoint_url(),
+        ))
     }
 }
 
