@@ -6,6 +6,7 @@ members = [
     "crates/s3-fly-immune",
     "crates/s3-fly-cortex",
     "crates/s3-fly-swarm",
+    "crates/s3-fly-server",
 ]
 
 [workspace.package]
