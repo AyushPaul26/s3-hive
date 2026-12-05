@@ -330,6 +330,77 @@ impl BucketConfig {
     }
 }
 
+/// Default chunked stripe size for streaming encryption & Reed-Solomon encoding (4 MiB).
+/// Eliminates whole-file RAM buffering and enables O(1) stripe-selective HTTP 206 byte-range seeking.
+pub const DEFAULT_STRIPE_SIZE: usize = 4 * 1024 * 1024;
+
+/// Hybrid Logical Clock (HLC) timestamp for causal conflict resolution across devices with skewed clocks.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+pub struct HlcTimestamp {
+    pub physical_ms: u64,
+    pub logical: u32,
+    pub node_id: String,
+}
+
+impl HlcTimestamp {
+    /// Advance local HLC on a write/mutation event.
+    pub fn tick(prev: Option<&Self>, now_ms: u64, node_id: &str) -> Self {
+        match prev {
+            Some(p) if now_ms > p.physical_ms => Self {
+                physical_ms: now_ms,
+                logical: 0,
+                node_id: node_id.to_string(),
+            },
+            Some(p) => Self {
+                physical_ms: p.physical_ms,
+                logical: p.logical.saturating_add(1),
+                node_id: node_id.to_string(),
+            },
+            None => Self {
+                physical_ms: now_ms,
+                logical: 0,
+                node_id: node_id.to_string(),
+            },
+        }
+    }
+
+    /// Merge a remote peer's HLC into the local clock on gossip/sync receive.
+    pub fn observe(local: &Self, remote: &Self, now_ms: u64, node_id: &str) -> Self {
+        let max_phys = now_ms.max(local.physical_ms).max(remote.physical_ms);
+        let logical = if max_phys == local.physical_ms && max_phys == remote.physical_ms {
+            local.logical.max(remote.logical).saturating_add(1)
+        } else if max_phys == local.physical_ms {
+            local.logical.saturating_add(1)
+        } else if max_phys == remote.physical_ms {
+            remote.logical.saturating_add(1)
+        } else {
+            0
+        };
+        Self {
+            physical_ms: max_phys,
+            logical,
+            node_id: node_id.to_string(),
+        }
+    }
+}
+
+/// Metadata describing one independently encrypted & Reed-Solomon encoded stripe (default 4 MiB).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StripeDescriptor {
+    pub index: usize,
+    /// Byte offset of this stripe in the original plaintext object.
+    pub plaintext_offset: u64,
+    /// Byte length of the plaintext slice covered by this stripe.
+    pub plaintext_len: usize,
+    /// Ciphertext/encoded byte length prior to Reed-Solomon shard padding.
+    pub encoded_len: usize,
+    /// Per-stripe 96-bit AES-256-GCM nonce (AAD binds bucket/key/version/stripe_index).
+    pub sse_nonce: Option<String>,
+    /// BLAKE3 Merkle root over this stripe's `k + m` shard hashes.
+    pub blake3_root: String,
+    pub shards: Vec<ShardDescriptor>,
+}
+
 /// Metadata describing one Reed-Solomon shard stored across the swarm.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShardDescriptor {
@@ -354,19 +425,29 @@ pub struct ObjectMetadata {
     /// Standard S3 ETag (hex MD5 or multipart MD5-parts).
     pub etag: String,
     pub content_type: String,
-    /// BLAKE3 Merkle root over all shard digests + plaintext hash.
+    /// BLAKE3 Merkle root over all stripe/shard digests.
     pub blake3_root: String,
     pub user_metadata: BTreeMap<String, String>,
     pub tags: BTreeMap<String, String>,
     pub storage_class: String,
     pub encrypted: bool,
-    /// Base64-encoded 96-bit AES-GCM nonce when encrypted at rest.
+    /// Base64-encoded 96-bit AES-GCM nonce when single-stripe encrypted at rest.
     pub sse_nonce: Option<String>,
     pub created_at: DateTime<Utc>,
     pub erasure_profile: ErasureProfile,
-    /// Total byte length of encrypted/raw payload prior to RS padding.
+    /// Total byte length of encrypted/raw payload prior to RS padding (single-stripe legacy or sum).
     pub encoded_payload_len: usize,
+    /// Primary shard descriptors (legacy single-stripe or flattened view of stripe 0 / all stripes).
     pub shards: Vec<ShardDescriptor>,
+    /// Chunked 4 MiB streaming stripe descriptors (empty for legacy single-block objects).
+    #[serde(default)]
+    pub stripes: Vec<StripeDescriptor>,
+    /// Hybrid Logical Clock timestamp for clock-skew-safe CRDT conflict resolution.
+    #[serde(default)]
+    pub hlc: HlcTimestamp,
+    /// Group key rotation epoch under which this object was encrypted (`0` = legacy/default).
+    #[serde(default)]
+    pub key_epoch: u32,
     /// Access counter used by Viral Mitosis to clone hot objects to edge peers.
     pub access_count: u64,
     pub last_accessed: DateTime<Utc>,
@@ -389,6 +470,38 @@ pub struct ObjectMetadata {
     /// Base64 nonce for `encrypted_key_b64`.
     #[serde(default)]
     pub encrypted_key_nonce: Option<String>,
+}
+
+impl ObjectMetadata {
+    pub fn is_striped(&self) -> bool {
+        !self.stripes.is_empty()
+    }
+
+    /// Return every unique content-addressed BLAKE3 shard hash referenced by this object version.
+    pub fn all_shard_hashes(&self) -> Vec<String> {
+        if !self.stripes.is_empty() {
+            self.stripes
+                .iter()
+                .flat_map(|st| st.shards.iter().map(|s| s.blake3_hash.clone()))
+                .collect()
+        } else {
+            self.shards.iter().map(|s| s.blake3_hash.clone()).collect()
+        }
+    }
+
+    /// Return only the stripes overlapping plaintext byte range `[start..=end_inclusive]`.
+    pub fn stripes_for_range(&self, start: u64, end_inclusive: u64) -> Vec<&StripeDescriptor> {
+        self.stripes
+            .iter()
+            .filter(|st| {
+                let st_start = st.plaintext_offset;
+                let st_end = st
+                    .plaintext_offset
+                    .saturating_add(st.plaintext_len.saturating_sub(1) as u64);
+                st.plaintext_len > 0 && st_start <= end_inclusive && st_end >= start
+            })
+            .collect()
+    }
 }
 
 /// Multipart upload session state.
@@ -440,6 +553,12 @@ pub struct NodeInfo {
     pub shard_count: usize,
     pub bytes_stored: u64,
     pub capacity_bytes: u64,
+    /// Optional hard storage quota in bytes (`0` = unlimited / bounded by `capacity_bytes`).
+    #[serde(default)]
+    pub storage_quota_bytes: u64,
+    /// Optional globally dialable `iroh` QUIC EndpointId for NAT-traversing direct peer mesh.
+    #[serde(default)]
+    pub iroh_node_id: Option<String>,
     pub last_heartbeat: DateTime<Utc>,
     pub joined_at: DateTime<Utc>,
     /// True if this node is a local in-process virtual peer (for single-machine hive labs).
@@ -464,6 +583,8 @@ impl NodeInfo {
             shard_count: 0,
             bytes_stored: 0,
             capacity_bytes: 100 * 1024 * 1024 * 1024, // 100 GiB default reported capacity
+            storage_quota_bytes: 0,
+            iroh_node_id: None,
             last_heartbeat: now,
             joined_at: now,
             is_virtual: false,
@@ -475,12 +596,33 @@ impl NodeInfo {
         self.state == NodeState::Alive && self.trust_score >= 0.25
     }
 
+    /// True if this node can store durability-critical Reed-Solomon shards (excludes ClientOnly
+    /// mobile devices and nodes that have exhausted their storage quota).
+    pub fn is_storage_eligible(&self) -> bool {
+        if !self.is_routable() || !self.device_profile.storage_eligible {
+            return false;
+        }
+        if self.storage_quota_bytes > 0 && self.bytes_stored >= self.storage_quota_bytes {
+            return false;
+        }
+        true
+    }
+
+    pub fn effective_capacity_bytes(&self) -> u64 {
+        if self.storage_quota_bytes > 0 {
+            self.storage_quota_bytes
+        } else {
+            self.capacity_bytes
+        }
+    }
+
     pub fn free_ratio(&self) -> f64 {
-        if self.capacity_bytes == 0 {
+        let cap = self.effective_capacity_bytes();
+        if cap == 0 {
             return 0.0;
         }
-        let used = self.bytes_stored.min(self.capacity_bytes) as f64;
-        1.0 - (used / self.capacity_bytes as f64)
+        let used = self.bytes_stored.min(cap) as f64;
+        1.0 - (used / cap as f64)
     }
 }
 

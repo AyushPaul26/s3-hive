@@ -55,3 +55,8 @@ percent-encoding = "2"
 base64 = "0.22"
 quick-xml = { version = "0.37", features = ["serialize"] }
 iroh = "1.6"
+argon2 = "0.5"
+redb = "2.4"
+postcard = { version = "1", features = ["alloc"] }
+subtle = "2.6"
+zeroize = { version = "1", features = ["derive"] }

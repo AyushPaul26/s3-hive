@@ -3,16 +3,87 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
+use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, Mac};
 use md5::{Digest as Md5Digest, Md5};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use rand::rngs::OsRng;
 use rand::RngCore;
 use sha2::Sha256;
 use std::collections::BTreeMap;
+use std::path::Path;
+use subtle::ConstantTimeEq;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// Constant-time equality for cryptographic MACs, signatures, and secrets.
+pub fn ct_eq_str(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    bool::from(ab.ct_eq(bb))
+}
+
+/// Memory-hard Argon2id (v19, 16 MiB RAM, 2 iterations, 1 lane) key derivation
+/// producing a 256-bit key resistant to offline GPU/ASIC brute-force attacks.
+pub fn argon2id_derive_32(secret: &[u8], domain_salt: &[u8]) -> [u8; 32] {
+    let salt_full = blake3::derive_key("s3-hive-argon2id-salt-v2", domain_salt);
+    let salt = &salt_full[..16];
+    let params = Params::new(16 * 1024, 2, 1, Some(32)).expect("valid Argon2id params");
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut out = [0u8; 32];
+    argon2
+        .hash_password_into(secret, salt, &mut out)
+        .expect("Argon2id derivation succeeds");
+    out
+}
+
+/// Hash a human Web UI / LAN passcode with a random 128-bit salt + Argon2id (`v2:<salt>:<hash>`).
+pub fn hash_passcode_argon2(passcode: &str) -> String {
+    let mut salt = [0u8; 16];
+    OsRng.fill_bytes(&mut salt);
+    let params = Params::new(16 * 1024, 2, 1, Some(32)).expect("valid Argon2id params");
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut out = [0u8; 32];
+    argon2
+        .hash_password_into(passcode.trim().as_bytes(), &salt, &mut out)
+        .expect("Argon2id passcode hash succeeds");
+    format!("v2:{}:{}", hex::encode(salt), hex::encode(out))
+}
+
+/// Verify a Web UI / LAN passcode against an Argon2id (`v2:...`) or legacy BLAKE3 hash in constant time.
+pub fn verify_passcode_hash(passcode: &str, stored_hash: &str) -> bool {
+    let clean = passcode.trim();
+    if let Some(rest) = stored_hash.strip_prefix("v2:") {
+        let Some((salt_hex, expected_hex)) = rest.split_once(':') else {
+            return false;
+        };
+        let Ok(salt) = hex::decode(salt_hex) else {
+            return false;
+        };
+        if salt.len() < 8 {
+            return false;
+        }
+        let params = Params::new(16 * 1024, 2, 1, Some(32)).expect("valid Argon2id params");
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        let mut out = [0u8; 32];
+        if argon2
+            .hash_password_into(clean.as_bytes(), &salt, &mut out)
+            .is_err()
+        {
+            return false;
+        }
+        return ct_eq_str(&hex::encode(out), expected_hex);
+    }
+    // Legacy v1 BLAKE3 fallback so existing deployments continue working seamlessly
+    let legacy = blake3_hex(format!("s3fly-web-ui-passcode-v1::{clean}").as_bytes());
+    ct_eq_str(&legacy, stored_hash)
+}
 
 /// RFC 3986 unreserved characters (AWS SigV4 URI encoding set).
 const AWS_URI_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -82,32 +153,38 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 /// Server-Side Encryption (SSE-S3) master key using AES-256-GCM authenticated encryption.
-#[derive(Clone)]
+/// Key material is automatically zeroized from RAM on drop.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct SseKey {
     key_bytes: [u8; 32],
 }
 
 impl SseKey {
+    /// Construct directly from a 256-bit derived key buffer.
+    pub fn from_raw_bytes(key_bytes: [u8; 32]) -> Self {
+        Self { key_bytes }
+    }
+
     /// Derive a 256-bit AES key from an arbitrary passphrase/cluster secret via BLAKE3 KDF.
     pub fn from_secret(secret: &str) -> Self {
         let derived = blake3::derive_key("s3-fly-sse-s3-aes256gcm-v1", secret.as_bytes());
         Self { key_bytes: derived }
     }
 
-    /// Generate a fresh random 256-bit key.
+    /// Generate a fresh random 256-bit key using the OS CSPRNG.
     pub fn generate() -> Self {
         let mut key_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut key_bytes);
+        OsRng.fill_bytes(&mut key_bytes);
         Self { key_bytes }
     }
 
-    /// Encrypt plaintext with a unique 96-bit random nonce and AAD (e.g., `bucket/key/version`).
+    /// Encrypt plaintext with a unique 96-bit OS-random nonce and AAD (e.g., `bucket/key/version`).
     /// Returns `(ciphertext, base64_nonce)`.
     pub fn encrypt(&self, aad: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, String)> {
         let cipher = Aes256Gcm::new_from_slice(&self.key_bytes)
             .map_err(|e| S3FlyError::Crypto(e.to_string()))?;
         let mut nonce_bytes = [0u8; 12];
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        OsRng.fill_bytes(&mut nonce_bytes);
         let nonce = Nonce::from_slice(&nonce_bytes);
         let ciphertext = cipher
             .encrypt(
@@ -144,50 +221,239 @@ impl SseKey {
     }
 }
 
-/// Curated 64-word phonetic vocabulary used to generate human-friendly Private Vault recovery phrases.
-const VAULT_WORDS: [&str; 64] = [
-    "amber", "apex", "aurora", "basalt", "birch", "bloom", "breeze", "cedar",
-    "cipher", "clover", "cobalt", "comet", "coral", "cosmos", "crest", "crystal",
-    "cypress", "dawn", "delta", "drift", "echo", "ember", "falcon", "fern",
-    "flint", "frost", "glacier", "grove", "harbor", "hazel", "honey", "indigo",
-    "ivory", "jasper", "kelp", "lagoon", "larch", "laurel", "lotus", "lunar",
-    "maple", "meadow", "mesa", "mist", "moss", "nectar", "nebula", "nimbus",
-    "obsidian", "onyx", "orchid", "orion", "pearl", "pine", "pollen", "prism",
-    "quartz", "river", "saffron", "sage", "solar", "spruce", "velvet", "zephyr",
+/// Cryptographic mutual authentication key for inter-node `/_peer/*` HTTP and `iroh` QUIC RPCs.
+/// Uses timestamped BLAKE3 keyed-MAC tags with replay-window protection and constant-time validation.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+pub struct PeerAuthKey {
+    key_bytes: [u8; 32],
+}
+
+impl PeerAuthKey {
+    /// Derive the cluster's peer-mesh authentication key from the shared cluster secret.
+    pub fn from_cluster_secret(cluster_secret: &str) -> Self {
+        let key_bytes = blake3::derive_key("s3-hive-peer-mesh-auth-v2", cluster_secret.as_bytes());
+        Self { key_bytes }
+    }
+
+    /// Sign an RPC or HTTP peer request: returns `"<unix_ts>:<64hex_mac>"`.
+    pub fn sign(&self, method: &str, path: &str, timestamp_secs: i64, body_hash_hex: &str) -> String {
+        let mut h = blake3::Hasher::new_keyed(&self.key_bytes);
+        h.update(b"s3hive-peer-auth-v2::");
+        h.update(method.as_bytes());
+        h.update(b"::");
+        h.update(path.as_bytes());
+        h.update(b"::");
+        h.update(timestamp_secs.to_string().as_bytes());
+        h.update(b"::");
+        h.update(body_hash_hex.as_bytes());
+        format!("{timestamp_secs}:{}", h.finalize().to_hex())
+    }
+
+    /// Verify a `"<unix_ts>:<64hex_mac>"` tag in constant time with replay-window protection.
+    pub fn verify(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        body_hash_hex: &str,
+        now_secs: i64,
+        max_skew_secs: i64,
+    ) -> Result<()> {
+        let Some((ts_str, provided_mac)) = token.trim().split_once(':') else {
+            return Err(S3FlyError::AccessDenied("malformed peer auth tag".into()));
+        };
+        let ts: i64 = ts_str
+            .parse()
+            .map_err(|_| S3FlyError::AccessDenied("invalid peer auth timestamp".into()))?;
+        if (now_secs - ts).abs() > max_skew_secs {
+            return Err(S3FlyError::AccessDenied(
+                "peer auth timestamp outside replay window".into(),
+            ));
+        }
+        let expected_full = self.sign(method, path, ts, body_hash_hex);
+        let (_, expected_mac) = expected_full.split_once(':').unwrap();
+        if !ct_eq_str(expected_mac, provided_mac) {
+            return Err(S3FlyError::AccessDenied("invalid peer auth MAC".into()));
+        }
+        Ok(())
+    }
+}
+
+/// Set restrictive `0o600` owner-only permissions on sensitive local key files on Unix.
+pub fn enforce_private_file_perms(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// Derive a local machine-bound sealing key for encrypting secrets (`vault.phrase`, `iroh.key`) at rest.
+fn local_keystore_sealing_key(data_dir: &Path) -> Result<SseKey> {
+    let salt_path = data_dir.join(".keystore.salt");
+    let salt_bytes: [u8; 32] = if salt_path.exists() {
+        let raw = std::fs::read(&salt_path)?;
+        if raw.len() == 32 {
+            raw.try_into().unwrap()
+        } else {
+            let mut s = [0u8; 32];
+            OsRng.fill_bytes(&mut s);
+            std::fs::write(&salt_path, s)?;
+            enforce_private_file_perms(&salt_path);
+            s
+        }
+    } else {
+        if let Some(p) = salt_path.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        let mut s = [0u8; 32];
+        OsRng.fill_bytes(&mut s);
+        std::fs::write(&salt_path, s)?;
+        enforce_private_file_perms(&salt_path);
+        s
+    };
+
+    let mut h = blake3::Hasher::new();
+    h.update(b"s3hive-local-keystore-v2::");
+    h.update(&salt_bytes);
+    if let Ok(user) = std::env::var("USER").or_else(|_| std::env::var("USERNAME")) {
+        h.update(user.as_bytes());
+    }
+    if let Ok(host) = std::env::var("HOSTNAME") {
+        h.update(host.as_bytes());
+    }
+    Ok(SseKey::from_raw_bytes(*h.finalize().as_bytes()))
+}
+
+const SEALED_PREFIX: &str = "S3HIVE-SEALED-V2:";
+
+/// Encrypt a local secret string at rest with AES-256-GCM and `0o600` POSIX permissions.
+pub fn seal_secret_file(data_dir: &Path, path: &Path, label: &str, plaintext: &str) -> Result<()> {
+    let key = local_keystore_sealing_key(data_dir)?;
+    let aad = format!("s3hive-keystore:{label}");
+    let (ct, nonce) = key.encrypt(aad.as_bytes(), plaintext.as_bytes())?;
+    let payload = format!("{SEALED_PREFIX}{nonce}:{}", B64.encode(ct));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("seal.tmp");
+    std::fs::write(&tmp, payload.as_bytes())?;
+    enforce_private_file_perms(&tmp);
+    std::fs::rename(&tmp, path)?;
+    enforce_private_file_perms(path);
+    Ok(())
+}
+
+/// Read and unseal a local secret file; transparently migrates legacy plaintext files to sealed v2!
+pub fn unseal_secret_file(data_dir: &Path, path: &Path, label: &str) -> Result<Option<String>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(path)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if let Some(rest) = trimmed.strip_prefix(SEALED_PREFIX) {
+        let Some((nonce, ct_b64)) = rest.split_once(':') else {
+            return Err(S3FlyError::Crypto("corrupt sealed keystore entry".into()));
+        };
+        let ct = B64
+            .decode(ct_b64)
+            .map_err(|e| S3FlyError::Crypto(format!("invalid keystore b64: {e}")))?;
+        let key = local_keystore_sealing_key(data_dir)?;
+        let aad = format!("s3hive-keystore:{label}");
+        let pt = key.decrypt(aad.as_bytes(), &ct, nonce)?;
+        let text = String::from_utf8(pt)
+            .map_err(|e| S3FlyError::Crypto(format!("invalid keystore utf8: {e}")))?;
+        return Ok(Some(text));
+    }
+    // Transparent migration from legacy plaintext key file -> AES-256-GCM sealed + 0600 perms
+    let legacy = trimmed.to_string();
+    let _ = seal_secret_file(data_dir, path, label, &legacy);
+    Ok(Some(legacy))
+}
+
+/// Curated 256-word phonetic vocabulary (8 bits/word -> 16 words = 128 bits cryptographic entropy)
+/// used to generate human-friendly, audit-strength Private Vault recovery phrases.
+const VAULT_WORDS: [&str; 256] = [
+    "acorn", "agate", "alder", "almond", "amber", "anchor", "anise", "anvil",
+    "apex", "apricot", "arbor", "arch", "ash", "aspen", "aster", "atlas",
+    "atoll", "aurora", "autumn", "avalanche", "azalea", "azure", "bamboo", "banyan",
+    "barley", "basalt", "basin", "bayou", "beacon", "beech", "berry", "beryl",
+    "birch", "bison", "blaze", "bloom", "bluff", "boulder", "bramble", "breeze",
+    "briar", "bridge", "brine", "brook", "brush", "cairn", "calcite", "canyon",
+    "carob", "cascade", "cedar", "celadon", "chalk", "channel", "cherry", "chime",
+    "cinder", "cipher", "citrine", "citrus", "cliff", "cloud", "clover", "cobalt",
+    "cobble", "comet", "compass", "condor", "conifer", "copper", "coral", "cornet",
+    "cosmos", "cotton", "cougar", "cove", "crane", "crater", "creek", "crest",
+    "crimson", "crocus", "crown", "crystal", "current", "cypress", "dahlia", "daisy",
+    "dawn", "delta", "dew", "diamond", "dolphin", "drift", "drizzle", "dune",
+    "dusk", "eagle", "echo", "eclipse", "egret", "elder", "elm", "ember",
+    "emerald", "equinox", "ermine", "estuary", "fable", "falcon", "fawn", "feather",
+    "fennel", "fern", "field", "fig", "finch", "fjord", "flame", "flax",
+    "flint", "flora", "flute", "fog", "forest", "forge", "fossil", "fox",
+    "frost", "gale", "garden", "garnet", "gazelle", "gecko", "geyser", "ginger",
+    "glacier", "glade", "gleam", "glen", "glow", "granite", "gravel", "griffin",
+    "grove", "gull", "harbor", "harvest", "hawk", "hazel", "hearth", "heather",
+    "helix", "hemlock", "heron", "hickory", "hill", "hollow", "honey", "horizon",
+    "ibis", "icicle", "indigo", "inlet", "iris", "iron", "island", "ivory",
+    "jade", "jaguar", "jasmine", "jasper", "jay", "juniper", "kelp", "kestrel",
+    "kindle", "kingfisher", "knoll", "lagoon", "larch", "lark", "laurel", "lava",
+    "lavender", "leaf", "lichen", "lilac", "lily", "limestone", "linden", "lotus",
+    "lunar", "lupine", "lynx", "magpie", "mahogany", "mallow", "mango", "maple",
+    "marble", "marigold", "marsh", "marten", "meadow", "mesa", "meteor", "mica",
+    "mint", "mirage", "mist", "monarch", "moon", "moraine", "moss", "moth",
+    "mulberry", "myrtle", "nebula", "nectar", "nettle", "nimbus", "north", "nutmeg",
+    "oak", "oasis", "obsidian", "ochre", "olive", "onyx", "opal", "orbit",
+    "orchard", "orchid", "oriole", "orion", "osprey", "otter", "owl", "palm",
+    "panther", "papaya", "pebble", "pecan", "pelican", "peony", "pepper", "perlite",
+    "petal", "petrel", "pewter", "phoenix", "pine", "plover", "plum", "pollen",
 ];
 
 /// Personal Zero-Knowledge Vault Key that never leaves the owner's own devices.
-/// Enables Private Vault spaces whose encrypted RS shards are safely backed up across
-/// group peers for multi-machine durability while remaining 100% unreadable to other members.
-#[derive(Clone)]
+/// Uses 128-bit recovery phrases stretched through memory-hard Argon2id (`v19`, 16 MiB RAM)
+/// and zeroizes all key material from RAM on drop.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct PersonalVaultKey {
     recovery_phrase: String,
+    #[zeroize(skip)]
     owner_id: String,
     sse_key: SseKey,
 }
 
 impl PersonalVaultKey {
-    /// Generate a fresh random 8-word recovery phrase (~48 bits of human words + 256-bit KDF).
+    /// Generate a fresh OS-CSPRNG 16-word recovery phrase (**128 bits of cryptographic entropy**).
     pub fn generate() -> Self {
-        let mut raw = [0u8; 8];
-        rand::thread_rng().fill_bytes(&mut raw);
+        let mut raw = [0u8; 16];
+        OsRng.fill_bytes(&mut raw);
         let words: Vec<&str> = raw
             .iter()
-            .map(|b| VAULT_WORDS[(*b as usize) % VAULT_WORDS.len()])
+            .map(|b| VAULT_WORDS[*b as usize])
             .collect();
         Self::from_recovery_phrase(&words.join("-"))
     }
 
-    /// Deterministically reconstruct the Personal Vault Key from a recovery phrase or passphrase.
+    /// Deterministically reconstruct the Personal Vault Key from a recovery phrase or passphrase
+    /// using Argon2id memory-hard key stretching.
     pub fn from_recovery_phrase(phrase: &str) -> Self {
         let normalized = phrase
             .trim()
             .to_ascii_lowercase()
-            .split_whitespace()
+            .split(|c: char| c.is_whitespace() || c == '-')
+            .filter(|w| !w.is_empty())
             .collect::<Vec<_>>()
             .join("-");
-        let sse_key = SseKey::from_secret(&format!("s3fly-personal-vault-v1::{normalized}"));
-        let pub_fp = blake3::derive_key("s3fly-vault-owner-id-v1", normalized.as_bytes());
+        let stretched = argon2id_derive_32(
+            normalized.as_bytes(),
+            b"s3hive-personal-vault-argon2id-v2",
+        );
+        let sse_key = SseKey::from_raw_bytes(stretched);
+        let pub_fp = blake3::derive_key("s3hive-vault-owner-id-v2", &stretched);
         let owner_id = format!("vault-{}", hex::encode(&pub_fp[..8]));
         Self {
             recovery_phrase: normalized,
@@ -430,7 +696,7 @@ pub fn verify_presigned_query(
     let signing_key = derive_sigv4_signing_key(&creds.secret_key, date_stamp, region);
     let expected_sig = hex::encode(hmac_sha256(&signing_key, string_to_sign.as_bytes()));
 
-    if &expected_sig != provided_sig {
+    if !ct_eq_str(&expected_sig, provided_sig) {
         return Err(S3FlyError::SignatureDoesNotMatch(
             "presigned URL signature mismatch".into(),
         ));
@@ -497,7 +763,7 @@ pub fn verify_sigv4_header(
     let signing_key = derive_sigv4_signing_key(&creds.secret_key, date_stamp, region);
     let expected = hex::encode(hmac_sha256(&signing_key, string_to_sign.as_bytes()));
 
-    if expected != signature {
+    if !ct_eq_str(&expected, signature) {
         return Err(S3FlyError::SignatureDoesNotMatch(
             "SigV4 header signature mismatch".into(),
         ));
@@ -589,5 +855,65 @@ mod tests {
             now,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn hardened_128bit_vault_argon2id_peer_auth_and_sealed_keystore() {
+        // 1. 16-word (128-bit entropy) vault key generation & Argon2id deterministic recovery
+        let v1 = PersonalVaultKey::generate();
+        let words: Vec<&str> = v1.recovery_phrase().split('-').collect();
+        assert_eq!(words.len(), 16, "expected 16-word (128-bit) vault phrase");
+        let v2 = PersonalVaultKey::from_recovery_phrase(&words.join(" "));
+        assert_eq!(v1.owner_id(), v2.owner_id());
+        let (ct, nonce) = v1.encrypt_key("vault", "passport.pdf").unwrap();
+        assert_eq!(v2.decrypt_key("vault", &ct, &nonce).unwrap(), "passport.pdf");
+
+        // 2. PeerAuthKey timestamped BLAKE3 MAC + replay window + tamper rejection
+        let auth = PeerAuthKey::from_cluster_secret("hive-cluster-secret-2026");
+        let body_hash = blake3_hex(b"shard-payload");
+        let now = 1_765_000_000i64;
+        let tag = auth.sign("PUT", "/_peer/shard/abcd", now, &body_hash);
+        auth.verify(&tag, "PUT", "/_peer/shard/abcd", &body_hash, now + 10, 120)
+            .unwrap();
+        // Replay outside window rejected
+        assert!(auth
+            .verify(&tag, "PUT", "/_peer/shard/abcd", &body_hash, now + 300, 120)
+            .is_err());
+        // Tampered path or body rejected
+        assert!(auth
+            .verify(&tag, "PUT", "/_peer/shard/evil", &body_hash, now, 120)
+            .is_err());
+        assert!(auth
+            .verify(&tag, "PUT", "/_peer/shard/abcd", &blake3_hex(b"tampered"), now, 120)
+            .is_err());
+
+        // 3. Argon2id passcode hashing & constant-time verification
+        let h = hash_passcode_argon2("my-family-pin-99");
+        assert!(h.starts_with("v2:"));
+        assert!(verify_passcode_hash("my-family-pin-99", &h));
+        assert!(!verify_passcode_hash("wrong-pin", &h));
+
+        // 4. Sealed local keystore encrypts at rest & migrates legacy plaintext
+        let dir = std::env::temp_dir().join(format!("s3hive-ks-{}", uuid::Uuid::new_v4()));
+        let secret_path = dir.join("vault.phrase");
+        seal_secret_file(&dir, &secret_path, "vault", v1.recovery_phrase()).unwrap();
+        let raw_disk = std::fs::read_to_string(&secret_path).unwrap();
+        assert!(raw_disk.starts_with(SEALED_PREFIX));
+        assert!(!raw_disk.contains(v1.recovery_phrase()));
+        assert_eq!(
+            unseal_secret_file(&dir, &secret_path, "vault").unwrap().as_deref(),
+            Some(v1.recovery_phrase())
+        );
+        // Legacy plaintext migration
+        let legacy_path = dir.join("legacy.key");
+        std::fs::write(&legacy_path, "deadbeef01020304").unwrap();
+        assert_eq!(
+            unseal_secret_file(&dir, &legacy_path, "legacy").unwrap().as_deref(),
+            Some("deadbeef01020304")
+        );
+        assert!(std::fs::read_to_string(&legacy_path)
+            .unwrap()
+            .starts_with(SEALED_PREFIX));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

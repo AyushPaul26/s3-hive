@@ -7,7 +7,7 @@ pub mod placement;
 pub mod torrent;
 pub mod types;
 
-pub use crypto::PersonalVaultKey;
+pub use crypto::{PeerAuthKey, PersonalVaultKey};
 pub use device::{DeviceClass, DeviceProfile};
 pub use error::{Result, S3FlyError};
 pub use torrent::{

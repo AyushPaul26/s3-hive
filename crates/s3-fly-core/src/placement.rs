@@ -14,7 +14,12 @@ pub fn select_placement_nodes(
     nodes: &[NodeInfo],
     count: usize,
 ) -> Vec<NodeInfo> {
-    let mut routable: Vec<&NodeInfo> = nodes.iter().filter(|n| n.is_routable()).collect();
+    // Strictly prefer storage-eligible nodes (excludes ClientOnly phones and quota-full hosts);
+    // fall back to routable nodes only if zero storage-eligible nodes exist.
+    let mut routable: Vec<&NodeInfo> = nodes.iter().filter(|n| n.is_storage_eligible()).collect();
+    if routable.is_empty() {
+        routable = nodes.iter().filter(|n| n.is_routable()).collect();
+    }
     if routable.is_empty() || count == 0 {
         return Vec::new();
     }
@@ -164,5 +169,38 @@ mod tests {
             mac_wins > 300,
             "expected new Mac to dominate HRW placement (>300/400), got {mac_wins}/400"
         );
+    }
+
+    #[test]
+    fn placement_excludes_client_only_phones_and_quota_exhausted_hosts() {
+        use crate::device::{DeviceClass, DeviceProfile};
+
+        let mut mac = NodeInfo::new("mac-studio", "http://10.0.0.1:9000", "z1");
+        mac.device_profile = DeviceProfile::preset(DeviceClass::MacDesktop, "Mac Studio M4", 0.3);
+
+        let mut witness = NodeInfo::new("cloud-witness", "http://10.0.0.2:9000", "z2");
+        witness.device_profile =
+            DeviceProfile::preset(DeviceClass::CloudWitness, "Hetzner Witness", 0.2);
+
+        let mut iphone = NodeInfo::new("iphone-16", "http://10.0.0.3:9000", "z3");
+        iphone.device_profile = DeviceProfile::preset(DeviceClass::Phone, "iPhone 16 Pro", 0.4);
+
+        let mut full_nas = NodeInfo::new("full-nas", "http://10.0.0.4:9000", "z4");
+        full_nas.device_profile =
+            DeviceProfile::preset(DeviceClass::LinuxServerNas, "Full NAS", 1.0);
+        full_nas.storage_quota_bytes = 1024;
+        full_nas.bytes_stored = 1024; // 100% full!
+
+        let selected = select_placement_nodes(
+            "family/passport.pdf",
+            &[mac, witness, iphone, full_nas],
+            4,
+        );
+        let ids: Vec<&str> = selected.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&"mac-studio"));
+        assert!(ids.contains(&"cloud-witness"));
+        assert!(!ids.contains(&"iphone-16"), "ClientOnly phone must receive 0 shards");
+        assert!(!ids.contains(&"full-nas"), "Quota-full host must receive 0 shards");
     }
 }

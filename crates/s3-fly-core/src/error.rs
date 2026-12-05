@@ -57,6 +57,9 @@ pub enum S3FlyError {
     #[error("Insufficient healthy shards to satisfy quorum: {0}")]
     QuorumUnavailable(String),
 
+    #[error("Node storage quota exceeded: {0}")]
+    InsufficientStorage(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
@@ -89,6 +92,7 @@ impl S3FlyError {
             Self::Crypto(_) => "InternalError",
             Self::DataCorrupted(_) => "InternalError",
             Self::QuorumUnavailable(_) => "ServiceUnavailable",
+            Self::InsufficientStorage(_) => "QuotaExceeded",
             Self::Io(_) => "InternalError",
             Self::Serialization(_) => "MalformedXML",
             Self::Internal(_) => "InternalError",
@@ -112,6 +116,7 @@ impl S3FlyError {
             Self::AccessDenied(_) | Self::SignatureDoesNotMatch(_) => 403,
             Self::SlowDown(_) => 429,
             Self::QuorumUnavailable(_) => 503,
+            Self::InsufficientStorage(_) => 507,
             Self::Erasure(_)
             | Self::Crypto(_)
             | Self::DataCorrupted(_)

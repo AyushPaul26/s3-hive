@@ -1,9 +1,10 @@
-use crate::crypto::{blake3_hex, merkle_root, SseKey};
+use crate::crypto::{argon2id_derive_32, blake3_hex, ct_eq_str, merkle_root, SseKey};
 use crate::device::DeviceProfile;
 use crate::error::{Result, S3FlyError};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use chrono::{DateTime, Utc};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,8 +32,8 @@ pub struct GroupMagnet {
 
 impl GroupMagnet {
     /// Deterministically derive a Group ID + 256-bit Group Secret from a human-memorable
-    /// `(group_name, passphrase)` pair so two Macs entering the same name & passphrase join
-    /// the exact same encrypted swarm!
+    /// `(group_name, passphrase)` pair using memory-hard Argon2id so two devices entering the
+    /// same name & passphrase join the exact same encrypted swarm while resisting offline cracking!
     pub fn from_name_and_passphrase(
         name: &str,
         passphrase: &str,
@@ -42,8 +43,8 @@ impl GroupMagnet {
         let clean_name = name.trim();
         let norm_name = clean_name.to_ascii_lowercase();
         let norm_pass = passphrase.trim();
-        let material = format!("s3fly-group-passphrase-v1::{norm_name}::{norm_pass}");
-        let secret = blake3::derive_key("s3fly-group-secret-v1", material.as_bytes());
+        let domain = format!("s3hive-group-passphrase-v2::{norm_name}");
+        let secret = argon2id_derive_32(norm_pass.as_bytes(), domain.as_bytes());
         let secret_b64 = B64URL.encode(secret);
 
         let mut id_hasher = blake3::Hasher::new();
@@ -222,12 +223,25 @@ pub struct MetadataTorrent {
     pub updated_at: DateTime<Utc>,
 }
 
+fn default_key_epoch() -> u32 {
+    1
+}
+
 /// Complete persistent Swarm Group state ("User Group / Private BitTorrent-S3 Colony").
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SwarmGroup {
     pub id: GroupId,
     pub name: String,
     pub secret_b64: String,
+    /// Monotonic encryption key epoch (incremented on every key rotation / member revocation).
+    #[serde(default = "default_key_epoch")]
+    pub key_epoch: u32,
+    /// Historical epoch secrets retained for active members to decrypt pre-rotation objects.
+    #[serde(default)]
+    pub epoch_secrets: BTreeMap<u32, String>,
+    /// Revoked device IDs permanently blocked from handshakes, syncs, and future epoch keys.
+    #[serde(default)]
+    pub revoked_devices: BTreeSet<String>,
     pub created_at: DateTime<Utc>,
     pub owner_device_id: String,
     /// S3 buckets owned & synced by this group across all member devices.
@@ -270,7 +284,7 @@ impl SwarmGroup {
             }
             None => {
                 let mut secret = [0u8; 32];
-                rand::thread_rng().fill_bytes(&mut secret);
+                OsRng.fill_bytes(&mut secret);
                 let secret_b64 = B64URL.encode(secret);
 
                 let mut id_hasher = blake3::Hasher::new();
@@ -313,16 +327,63 @@ impl SwarmGroup {
             updated_at: now,
         };
 
+        let mut epoch_secrets = BTreeMap::new();
+        epoch_secrets.insert(1, secret_b64.clone());
+
         Self {
             id,
             name,
             secret_b64,
+            key_epoch: 1,
+            epoch_secrets,
+            revoked_devices: BTreeSet::new(),
             created_at: now,
             owner_device_id,
             buckets: vec![default_bucket],
             devices,
             metadata_torrent: empty_torrent,
         }
+    }
+
+    /// Rotate the group's 256-bit encryption secret to `key_epoch + 1` (forward-ratcheted epoch)
+    /// and optionally revoke a compromised or departed member device so it can never sync or
+    /// decrypt objects uploaded after revocation.
+    pub fn rotate_key(&mut self, revoke_device_id: Option<&str>) -> u32 {
+        if let Some(dev_id) = revoke_device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            self.revoked_devices.insert(dev_id.to_string());
+            if let Some(dev) = self.devices.get_mut(dev_id) {
+                dev.online = false;
+            }
+        }
+        let cur_epoch = self.key_epoch.max(1);
+        self.epoch_secrets
+            .entry(cur_epoch)
+            .or_insert_with(|| self.secret_b64.clone());
+        let next_epoch = cur_epoch + 1;
+        let mut next_secret = [0u8; 32];
+        OsRng.fill_bytes(&mut next_secret);
+        let next_b64 = B64URL.encode(next_secret);
+        self.key_epoch = next_epoch;
+        self.secret_b64 = next_b64.clone();
+        self.epoch_secrets.insert(next_epoch, next_b64);
+        next_epoch
+    }
+
+    pub fn is_device_revoked(&self, device_id: &str) -> bool {
+        self.revoked_devices.contains(device_id)
+    }
+
+    /// Derive the AES-256-GCM encryption key for a specific group key epoch (or current epoch if 0).
+    pub fn sse_key_for_epoch(&self, epoch: u32) -> SseKey {
+        let secret = if epoch == 0 || epoch == self.key_epoch {
+            self.secret_b64.as_str()
+        } else {
+            self.epoch_secrets
+                .get(&epoch)
+                .map(String::as_str)
+                .unwrap_or(self.secret_b64.as_str())
+        };
+        SseKey::from_secret(&format!("group:{}:e{}:{}", self.id, epoch.max(1), secret))
     }
 
     pub fn magnet(&self, primary_tracker: &str) -> GroupMagnet {
@@ -368,6 +429,9 @@ impl SwarmGroup {
     }
 
     pub fn verify_join_proof(&self, device_id: &str, proof: &str) -> bool {
+        if self.is_device_revoked(device_id) {
+            return false;
+        }
         let magnet = GroupMagnet {
             group_id: self.id.clone(),
             display_name: self.name.clone(),
@@ -377,7 +441,7 @@ impl SwarmGroup {
         };
         magnet
             .compute_join_proof(device_id)
-            .map(|expected| expected == proof)
+            .map(|expected| ct_eq_str(&expected, proof))
             .unwrap_or(false)
     }
 
@@ -619,5 +683,25 @@ mod tests {
         // Another user's vault key CANNOT decrypt the filename!
         let other = crate::PersonalVaultKey::generate();
         assert!(other.decrypt_key("my-vault", &ct_key, &nonce).is_err());
+
+        // Group Key Epoch Rotation & Member Revocation
+        let mut grp = g_a.clone();
+        let old_secret = grp.secret_b64.clone();
+        let old_proof = grp.magnet("http://127.0.0.1:9000").compute_join_proof("stolen-laptop").unwrap();
+        assert!(grp.verify_join_proof("stolen-laptop", &old_proof));
+        let k_epoch1 = grp.sse_key_for_epoch(1);
+        let (ct_e1, n_e1) = k_epoch1.encrypt(b"aad", b"before revocation").unwrap();
+
+        let new_epoch = grp.rotate_key(Some("stolen-laptop"));
+        assert_eq!(new_epoch, 2);
+        assert_ne!(grp.secret_b64, old_secret);
+        assert!(grp.is_device_revoked("stolen-laptop"));
+        // Revoked device is rejected even with the new secret!
+        let new_proof_revoked = grp.magnet("http://127.0.0.1:9000").compute_join_proof("stolen-laptop").unwrap();
+        assert!(!grp.verify_join_proof("stolen-laptop", &new_proof_revoked));
+        // Honest member can still decrypt epoch-1 data AND gets a brand new epoch-2 key
+        assert_eq!(grp.sse_key_for_epoch(1).decrypt(b"aad", &ct_e1, &n_e1).unwrap(), b"before revocation");
+        let (ct_e2, n_e2) = grp.sse_key_for_epoch(2).encrypt(b"aad2", b"after revocation").unwrap();
+        assert!(k_epoch1.decrypt(b"aad2", &ct_e2, &n_e2).is_err());
     }
 }
