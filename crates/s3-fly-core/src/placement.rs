@@ -1,0 +1,134 @@
+use crate::types::NodeInfo;
+use std::collections::HashSet;
+
+/// Highest Random Weight (HRW / Rendezvous) placement with failure-domain (zone) anti-affinity
+/// and bio-inspired pheromone health weighting.
+///
+/// Guarantees:
+/// - Minimal shard movement when hosts join or leave the hive (`1/N` keys move).
+/// - Spreads shards across distinct availability zones/racks first so a single rack/zone outage
+///   never wipes out quorum.
+/// - Excludes Dead or Quarantined nodes automatically.
+pub fn select_placement_nodes(
+    object_key: &str,
+    nodes: &[NodeInfo],
+    count: usize,
+) -> Vec<NodeInfo> {
+    let mut routable: Vec<&NodeInfo> = nodes.iter().filter(|n| n.is_routable()).collect();
+    if routable.is_empty() || count == 0 {
+        return Vec::new();
+    }
+
+    // Score each node using deterministic HRW hash weighted by trust, free capacity & pheromone.
+    routable.sort_by(|a, b| {
+        let sa = hrw_score(object_key, a);
+        let sb = hrw_score(object_key, b);
+        sb.total_cmp(&sa)
+    });
+
+    // Pass 1: maximize zone diversity (1 shard per failure domain first)
+    let mut chosen = Vec::with_capacity(count.min(routable.len()));
+    let mut used_ids = HashSet::new();
+    let mut used_zones = HashSet::new();
+
+    for node in &routable {
+        if chosen.len() >= count {
+            break;
+        }
+        if used_zones.insert(node.zone.clone()) {
+            used_ids.insert(node.id.clone());
+            chosen.push((*node).clone());
+        }
+    }
+
+    // Pass 2: fill remaining shard slots in strict HRW order across distinct hosts
+    for node in &routable {
+        if chosen.len() >= count {
+            break;
+        }
+        if used_ids.insert(node.id.clone()) {
+            chosen.push((*node).clone());
+        }
+    }
+
+    chosen
+}
+
+/// Rank candidate peer hosts for ultra-low-latency hedged reads using ant-colony pheromone trails
+/// (combining EWMA RTT, trust score, and pheromone reinforcement).
+pub fn rank_peers_for_read<'a>(peers: &[&'a NodeInfo]) -> Vec<&'a NodeInfo> {
+    let mut ranked: Vec<&NodeInfo> = peers.iter().copied().filter(|n| n.is_routable()).collect();
+    ranked.sort_by(|a, b| {
+        let sa = read_affinity_score(a);
+        let sb = read_affinity_score(b);
+        sb.total_cmp(&sa)
+    });
+    ranked
+}
+
+pub fn read_affinity_score(node: &NodeInfo) -> f64 {
+    let latency_factor = 1.0 / (1.0 + node.ewma_rtt_ms.max(0.05) / 10.0);
+    let pheromone = node.pheromone_score.clamp(0.05, 1.0);
+    let trust = node.trust_score.clamp(0.0, 1.0);
+    trust * latency_factor * (0.4 + 0.6 * pheromone)
+}
+
+fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(object_key.as_bytes());
+    hasher.update(b"::");
+    hasher.update(node.id.as_bytes());
+    let digest = hasher.finalize();
+    let raw = u64::from_le_bytes(digest.as_bytes()[0..8].try_into().unwrap());
+    // Uniform (0, 1]
+    let u = ((raw as f64) + 1.0) / ((u64::MAX as f64) + 1.0);
+    let weight = (node.trust_score * (0.3 + 0.7 * node.free_ratio()) * (0.5 + 0.5 * node.pheromone_score))
+        .clamp(0.01, 2.0);
+    // Weighted HRW formula: -weight / ln(u)
+    -weight / u.ln()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_spreads_across_zones_and_skips_dead_nodes() {
+        let mut nodes = Vec::new();
+        for i in 0..10 {
+            let mut n = NodeInfo::new(
+                format!("bee-{i:02}"),
+                format!("127.0.0.1:{}", 9100 + i),
+                format!("zone-{}", i % 5),
+            );
+            if i == 2 {
+                n.state = crate::types::NodeState::Dead;
+            }
+            if i == 8 {
+                n.state = crate::types::NodeState::Quarantined;
+            }
+            nodes.push(n);
+        }
+
+        let selected = select_placement_nodes("bucket/photo.jpg", &nodes, 5);
+        assert_eq!(selected.len(), 5);
+        assert!(selected.iter().all(|n| n.is_routable()));
+        // All 5 distinct zones should be represented!
+        let zones: HashSet<_> = selected.iter().map(|n| n.zone.as_str()).collect();
+        assert_eq!(zones.len(), 5);
+    }
+
+    #[test]
+    fn pheromone_ranking_prefers_low_latency_high_trust_peers() {
+        let mut fast = NodeInfo::new("fast", "127.0.0.1:9101", "z1");
+        fast.ewma_rtt_ms = 0.8;
+        fast.pheromone_score = 0.98;
+
+        let mut slow = NodeInfo::new("slow", "127.0.0.1:9102", "z2");
+        slow.ewma_rtt_ms = 48.0;
+        slow.pheromone_score = 0.5;
+
+        let ranked = rank_peers_for_read(&[&slow, &fast]);
+        assert_eq!(ranked[0].id, "fast");
+    }
+}
