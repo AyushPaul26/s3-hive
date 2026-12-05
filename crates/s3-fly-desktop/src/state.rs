@@ -729,6 +729,18 @@ impl DesktopCore {
         }
     }
 
+    pub fn revive_all_offline_nodes(&self) -> Result<String, String> {
+        let mut revived = 0usize;
+        for n in self.hive.list_nodes() {
+            if n.state != NodeState::Alive {
+                if self.hive.revive_node(&n.id).is_ok() {
+                    revived += 1;
+                }
+            }
+        }
+        Ok(format!("Brought {revived} offline cell(s) back online"))
+    }
+
     pub fn inject_bit_rot(&self) -> Result<String, String> {
         let res = self.hive.inject_bit_rot().map_err(|e| e.to_string())?;
         if res.injected {
