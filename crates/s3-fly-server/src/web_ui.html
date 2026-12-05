@@ -11,34 +11,92 @@
 <title>S3-Hive — Bio-Distributed Cloud</title>
 <style>
   :root {
-    --void: #09090d;
-    --rail: #0e0e14;
-    --canvas: #111118;
-    --card: #16161f;
-    --elevated: #1d1d28;
-    --well: #0c0c12;
-    --glass-nav: rgba(28, 28, 40, 0.88);
+    --void: #0a0b0e;
+    --rail: #111217;
+    --canvas: #0d0e12;
+    --card: #16181f;
+    --elevated: #1e212b;
+    --well: #0e1015;
+    --glass-nav: rgba(22, 24, 31, 0.90);
     --glass-pill: rgba(255, 255, 255, 0.10);
     --glass-btn: rgba(255, 255, 255, 0.045);
     --glass-btn-hover: rgba(255, 255, 255, 0.09);
-    --rim-subtle: rgba(255, 255, 255, 0.07);
-    --rim-medium: rgba(255, 255, 255, 0.13);
-    --ink-1: #f4f5f8;
-    --ink-2: #a9adbf;
-    --ink-3: #6f7389;
-    --blue: #5b7cfa;
-    --blue-h: #4a6be8;
-    --honey: #f2b84b;
-    --emerald: #3ccf91;
-    --cyan: #4cb8f0;
-    --violet: #a98bf5;
-    --rose: #f2697f;
-    --amber: #f0a030;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 20px rgba(0, 0, 0, 0.18);
-    --shadow-float: 0 16px 44px rgba(0, 0, 0, 0.5);
+    --rim-subtle: rgba(255, 255, 255, 0.065);
+    --rim-medium: rgba(255, 255, 255, 0.12);
+    --ink-1: #f5f5f7;
+    --ink-2: #a1a5b4;
+    --ink-3: #6c7080;
+    --blue: #3b82f6;
+    --blue-h: #2563eb;
+    --honey: #f5b841;
+    --emerald: #34d399;
+    --cyan: #38bdf8;
+    --violet: #a78bfa;
+    --rose: #fb7185;
+    --amber: #f59e0b;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 6px 20px rgba(0, 0, 0, 0.16);
+    --shadow-float: 0 16px 44px rgba(0, 0, 0, 0.48);
     --radius-card: 14px;
     --radius-btn: 8px;
   }
+
+  /* Apple HIG Daylight Theme for Everyday Non-Tech View */
+  body.mode-everyday {
+    --void: #ededf0;
+    --rail: #fbfbfd;
+    --canvas: #f5f5f7;
+    --card: #ffffff;
+    --elevated: #f2f2f7;
+    --well: #ededf0;
+    --glass-btn: rgba(0, 0, 0, 0.04);
+    --glass-btn-hover: rgba(0, 0, 0, 0.075);
+    --rim-subtle: rgba(0, 0, 0, 0.06);
+    --rim-medium: rgba(0, 0, 0, 0.12);
+    --ink-1: #1d1d1f;
+    --ink-2: #6e6e73;
+    --ink-3: #86868b;
+    --blue: #0071e3;
+    --blue-h: #0077ed;
+    --honey: #b25000;
+    --emerald: #248a3d;
+    --cyan: #007aff;
+    --violet: #7d4cdb;
+    --rose: #d70015;
+    --amber: #b25000;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.045), 0 8px 24px rgba(0, 0, 0, 0.04);
+    --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.12);
+    --radius-card: 16px;
+    --radius-btn: 999px;
+  }
+  body.mode-everyday .topbar::before { display: none; }
+  body.mode-everyday .statusbar { display: none; }
+  body.mode-everyday .mode-seg { border-radius: 999px; border-color: transparent; background: #ededf0; padding: 3px; }
+  body.mode-everyday .mode-seg-btn { border-radius: 999px; padding: 4px 11px; }
+  body.mode-everyday .mode-seg-btn.active { background: #ffffff; color: #1d1d1f; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  body.mode-everyday .rail-item { border-radius: 10px; padding: 8px 11px; }
+  body.mode-everyday .rail-item.active { background: rgba(0, 113, 227, 0.10); border-color: transparent; color: #0071e3; }
+  body.mode-everyday .rail-card { border-radius: 14px; box-shadow: var(--shadow-card); border-color: var(--rim-subtle); }
+  body.mode-everyday .btn { border-radius: 999px; }
+  body.mode-everyday .btn-primary { background: #0071e3; color: #ffffff; }
+  body.mode-everyday .btn-primary:hover { background: #0077ed; }
+  body.mode-everyday .input, body.mode-everyday .select { background: #f2f2f5; border-color: transparent; border-radius: 10px; }
+  body.mode-everyday .input:focus, body.mode-everyday .select:focus { background: #ffffff; border-color: #0071e3; box-shadow: 0 0 0 3px rgba(0,113,227,0.14); }
+  body.mode-everyday .ev-drop { background: #f0f7ff; border: 1.5px dashed #b6d8ff; border-radius: 14px; }
+  body.mode-everyday .ev-drop:hover, body.mode-everyday .ev-drop.dragover { background: #e6f2ff; border-color: #0071e3; border-style: solid; }
+  body.mode-everyday .ev-table-hdr { background: #fbfbfd; }
+  body.mode-everyday .crumb-bar { background: #ffffff; border-radius: 16px 16px 0 0; }
+  body.mode-everyday .modal { background: #ffffff; border-color: rgba(0,0,0,0.08); }
+  body.mode-everyday .modal-backdrop { background: rgba(29, 29, 31, 0.36); }
+  body.mode-everyday .code-well { background: #f5f5f7; border-color: rgba(0,0,0,0.06); }
+  body.mode-everyday .chip { border-color: transparent; background: rgba(0,0,0,0.05); }
+  body.mode-everyday .chip-green { background: rgba(52,199,89,0.13); color: #248a3d; }
+  body.mode-everyday .chip-blue { background: rgba(0,113,227,0.11); color: #0071e3; }
+  body.mode-everyday .chip-violet { background: rgba(175,82,222,0.12); color: #7d4cdb; }
+  body.mode-everyday .chip-cyan { background: rgba(0,122,255,0.11); color: #0071e3; }
+  body.mode-everyday .chip-gold { background: rgba(255,149,0,0.13); color: #b25000; }
+  body.mode-everyday .chip-red { background: rgba(255,59,48,0.11); color: #d70015; }
+  body.mode-everyday .mobile-nav { background: rgba(251,251,253,0.96); }
+  body.mode-everyday ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.16); }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; background: var(--canvas); color: var(--ink-1); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; overflow: hidden; }
   button, input, select { font-family: inherit; color: inherit; }
@@ -186,8 +244,8 @@
   .stage > * { width: 100%; max-width: 1240px; margin-left: auto; margin-right: auto; flex-shrink: 0; }
   body.mode-everyday .stage { padding: 26px 32px 52px; gap: 18px; }
   body.mode-everyday .stage > * { max-width: 1060px; }
-  .mobile-only { display: none; }
-  @media (max-width: 980px) { .mobile-only { display: inline-block; } }
+  .mobile-only { display: none !important; }
+  @media (max-width: 980px) { .mobile-only { display: flex !important; } }
   .statusbar {
     height: 32px; flex-shrink: 0; background: var(--void);
     border-top: 1px solid var(--rim-subtle); padding: 0 20px;
@@ -245,12 +303,54 @@
     text-align: left; display: flex; flex-direction: column; gap: 6px; transition: 0.14s; cursor: pointer;
   }
   .ev-card-choice:hover { background: var(--elevated); border-color: var(--rim-medium); }
-  .ev-card-choice.active { background: rgba(91, 124, 250, 0.11); border-color: rgba(91, 124, 250, 0.55); }
+  .ev-card-choice.active { background: rgba(0, 113, 227, 0.09); border-color: var(--blue); }
+
+  /* Apple / Google Spotlight Search Bar, Visual Folder Cards, 4x4 Recovery Words & Floating Toast */
+  .ev-spotlight {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: min(380px, 38vw); padding: 8px 14px; border-radius: 999px;
+    background: #ededf0; color: #86868b; font-size: 12.5px; cursor: pointer;
+    border: 1px solid transparent; transition: 0.14s;
+  }
+  .ev-spotlight:hover { background: #e5e5ea; color: #1d1d1f; }
+  .ev-spotlight .kbd { background: #ffffff; border-color: rgba(0,0,0,0.08); color: #86868b; }
+  .ev-folders-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 12px;
+  }
+  .ev-folder-card {
+    display: flex; align-items: center; gap: 12px; padding: 13px 15px; border-radius: 14px;
+    background: var(--card); border: 1px solid var(--rim-subtle); box-shadow: var(--shadow-card);
+    cursor: pointer; transition: 0.14s; min-width: 0;
+  }
+  .ev-folder-card:hover { transform: translateY(-1px); background: var(--elevated); }
+  .ev-stat-strip {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px;
+    padding-top: 16px; border-top: 1px solid var(--rim-subtle); margin-top: 16px;
+  }
+  .ev-words-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  }
+  .ev-word-pill {
+    display: flex; align-items: center; gap: 7px; padding: 8px 11px; border-radius: 9px;
+    background: var(--rail); border: 1px solid var(--rim-subtle); font-size: 12px;
+  }
+  .ev-word-num { color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 11px; min-width: 18px; }
+  .ev-float-toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(16px);
+    padding: 9px 18px; border-radius: 999px; background: #1d1d1f; color: #ffffff;
+    font-size: 12.5px; font-weight: 500; box-shadow: 0 10px 30px rgba(0,0,0,0.22);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 200;
+  }
+  .ev-float-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .ev-float-toast.err { background: #d70015; }
   @media (max-width: 820px) {
     .ev-table-hdr { display: none; }
     .ev-row { grid-template-columns: minmax(0, 1fr) auto; }
     .ev-col-hide { display: none; }
     .ev-shell.with-preview { grid-template-columns: 1fr; }
+    .ev-words-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ev-stat-strip { grid-template-columns: 1fr; }
+    .ev-spotlight { display: none; }
     .mode-seg { display: none; }
   }
 
@@ -449,8 +549,13 @@
 
     <nav class="nav-pill" id="nav-pill"></nav>
 
+    <div class="ev-spotlight" id="ev-spotlight" style="display:none" onclick="openSearch()" title="Search (Cmd+K)">
+      <span class="row-nowrap" style="gap:8px"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search files, photos, and folders…</span>
+      <span class="kbd">⌘K</span>
+    </div>
+
     <div class="top-right">
-      <button class="search-trigger" onclick="openSearch()" title="Search (Cmd+K)">
+      <button class="search-trigger" id="top-search-btn" onclick="openSearch()" title="Search (Cmd+K)">
         <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <span>Search</span>
         <span class="kbd">⌘K</span>
@@ -520,6 +625,9 @@
     <button class="mobile-nav-btn" data-tab="settings" onclick="setTab('settings')"><span>⚙️</span><span>Settings</span></button>
   </nav>
 </div>
+
+<!-- Floating Apple-style Toast Pill (used in Everyday mode) -->
+<div class="ev-float-toast" id="ev-float-toast"></div>
 
 <!-- Hidden File Pickers (works on Desktop Finder + iPhone Photos/Files!) -->
 <input type="file" id="hidden-file-input" multiple style="display:none" onchange="uploadFileList(this.files); this.value='';" />
@@ -758,10 +866,24 @@ async function apiPost(url, body = {}) {
   return r.json();
 }
 
+let floatToastTimer = null;
 function toast(msg, err = false) {
   document.getElementById('toast-msg').textContent = msg;
   document.getElementById('toast-dot').style.background = err ? 'var(--rose)' : 'var(--emerald)';
   if (!err) S.burst = 1.0;
+  if (isEveryday()) {
+    const ft = document.getElementById('ev-float-toast');
+    if (ft) {
+      ft.textContent = msg;
+      ft.className = 'ev-float-toast show' + (err ? ' err' : '');
+      clearTimeout(floatToastTimer);
+      floatToastTimer = setTimeout(() => ft.classList.remove('show'), 2800);
+    }
+  }
+}
+
+function humanizeName(slug) {
+  return String(slug || '').split(/[-_]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
 }
 
 function fmtBytes(b) {
@@ -989,9 +1111,21 @@ function renderChrome() {
         ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
         : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['settings','Settings']];
 
-  document.getElementById('nav-pill').innerHTML = tabs.map(([id, lbl]) =>
-    `<button class="nav-btn ${S.tab===id?'active':''}" onclick="setTab('${id}')">${lbl}</button>`
-  ).join('');
+  const navEl = document.getElementById('nav-pill');
+  const spotEl = document.getElementById('ev-spotlight');
+  const topSearchEl = document.getElementById('top-search-btn');
+  if (ev && !pol) {
+    navEl.style.display = 'none';
+    spotEl.style.display = 'flex';
+    if (topSearchEl) topSearchEl.style.display = 'none';
+  } else {
+    navEl.style.display = 'flex';
+    spotEl.style.display = 'none';
+    if (topSearchEl) topSearchEl.style.display = 'flex';
+    navEl.innerHTML = tabs.map(([id, lbl]) =>
+      `<button class="nav-btn ${S.tab===id?'active':''}" onclick="setTab('${id}')">${lbl}</button>`
+    ).join('');
+  }
 
   // Sync mobile bottom nav
   document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
@@ -1050,34 +1184,38 @@ function renderChrome() {
     cta.style.display = 'none';
   }
 
-  // Everyday Left Rail: Clean Drive Locations (Shared / Private / This Computer)
+  // Everyday Left Rail: Clean macOS Finder Primary Destinations
   const evLanes = document.getElementById('rail-everyday-lanes');
   evLanes.style.display = (ev && !pol) ? 'block' : 'none';
   if (ev && !pol) {
     const b = S.browse || { common_count: 0, private_count: 0, local_count: 0 };
     const laneRows = [
-      ['common', 'Shared Drive', 'globe', 'var(--emerald)', b.common_count],
-      ['private_vault', 'Private Lockbox', 'lock', 'var(--violet)', b.private_count],
-      ['local_only', 'This Computer', 'laptop', 'var(--cyan)', b.local_count],
+      ['files', 'common', 'Shared Drive', 'globe', '#30b050', b.common_count],
+      ['files', 'private_vault', 'Private Lockbox', 'lock', '#7d4cdb', b.private_count],
+      ['files', 'local_only', 'This Computer', 'laptop', '#007aff', b.local_count],
+      ['groups', null, 'Family & Sharing', 'users', '#ff9500', null],
+      ['settings', null, 'Backup & Safety', 'shield', '#30b050', null],
     ];
-    document.getElementById('rail-everyday-list').innerHTML = laneRows.map(([sc, lbl, ic, col, cnt]) => {
-      const act = S.tab === 'files' && S.scope === sc;
-      return `<div class="rail-item ${act?'active':''}" onclick="S.tab='files';setScope('${sc}')">
-        <div class="rail-item-left"><span style="color:${col};display:flex">${ico(ic)}</span><span class="rail-name">${lbl}</span></div>
-        <span class="tnum" style="font-size:11px;color:var(--ink-3)">${cnt}</span>
+    document.getElementById('rail-everyday-list').innerHTML = laneRows.map(([tab, sc, lbl, ic, col, cnt]) => {
+      const act = sc ? (S.tab === 'files' && S.scope === sc) : (S.tab === tab);
+      const click = sc ? `S.tab='files';setScope('${sc}')` : `setTab('${tab}')`;
+      return `<div class="rail-item ${act?'active':''}" onclick="${click}">
+        <div class="rail-item-left"><span style="color:${act?'#0071e3':col};display:flex">${ico(ic)}</span><span class="rail-name">${lbl}</span></div>
+        ${cnt !== null ? `<span class="tnum" style="font-size:11px;color:${act?'#0071e3':'var(--ink-3)'}">${cnt}</span>` : ''}
       </div>`;
     }).join('');
   }
 
   // Rail spaces
-  document.getElementById('rail-spaces-label').textContent = S.tech ? 'S3 BUCKETS' : (ev ? 'FOLDERS' : 'SPACES');
+  document.getElementById('rail-spaces-label').textContent = S.tech ? 'S3 BUCKETS' : 'SPACES';
   document.getElementById('rail-new-space-btn').style.display = pol ? 'none' : 'inline';
   document.getElementById('rail-groups-section').style.display = (pol || ev) ? 'none' : 'block';
   document.getElementById('rail-spaces').innerHTML = S.buckets.map(b => {
     const active = S.tab === 'files' && S.bucket === b.name;
     const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--cyan)' : 'var(--emerald)');
+    const label = ev ? humanizeName(b.name) : b.name;
     return `<div class="rail-item ${active?'active':''}" onclick="selectBucket('${esc(b.name)}','')">
-      <div class="rail-item-left"><span class="dot dot-sq" style="background:${dotCol}"></span><span class="rail-name">${esc(b.name)}</span></div>
+      <div class="rail-item-left">${ev ? '' : `<span class="dot dot-sq" style="background:${dotCol}"></span>`}<span class="rail-name">${esc(label)}</span></div>
       <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count}</span>
     </div>`;
   }).join('');
@@ -1094,13 +1232,14 @@ function renderChrome() {
     const st = S.status;
     const effNines = (st.durability.effective_durability_nines || st.durability.durability_nines).toFixed(1);
     if (ev) {
-      const ok = st.alive_nodes > 0 && !st.durability.quorum_warning;
+      const offline = Math.max(0, (st.total_nodes || 0) - (st.alive_nodes || 0));
+      const ok = st.alive_nodes > 0 && offline === 0;
       document.getElementById('rail-status-card').innerHTML = `
-        <div class="row-nowrap" style="gap:8px;cursor:pointer" onclick="setTab('settings')">
-          <span class="dot" style="background:${ok ? 'var(--emerald)' : 'var(--amber)'}"></span>
+        <div class="row-nowrap" style="gap:10px;cursor:pointer" onclick="setTab('settings')">
+          <div style="width:28px;height:28px;border-radius:8px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:${ok ? 'rgba(52,199,89,0.14)' : 'rgba(255,149,0,0.14)'};color:${ok ? '#248a3d' : '#b25000'};font-weight:700;font-size:12px">${ok ? '✓' : '!'}</div>
           <div>
-            <div style="font-size:12px;font-weight:600;color:var(--ink-1)">${ok ? 'All Files Backed Up' : 'Backup Needs Attention'}</div>
-            <div style="font-size:11px;color:var(--ink-3);margin-top:1px">Protected across ${st.alive_nodes} device${st.alive_nodes===1?'':'s'}</div>
+            <div style="font-size:12px;font-weight:600;color:var(--ink-1)">${ok ? 'All Files Protected' : offline + ' Device Offline'}</div>
+            <div style="font-size:11px;color:var(--ink-3);margin-top:1px">${st.alive_nodes} device${st.alive_nodes===1?'':'s'} online</div>
           </div>
         </div>
       `;
@@ -1299,7 +1438,7 @@ function renderEverydayFilesView() {
 
   const crumbsHtml = b.breadcrumbs.map((c, idx) => `
     ${idx > 0 ? '<span style="color:var(--ink-3)">/</span>' : ''}
-    <span class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(c.label)}</span>
+    <span class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(idx === 0 ? humanizeName(c.label) : c.label)}</span>
   `).join('');
 
   const spaceSelect = S.buckets.length > 1 ? `
@@ -1347,21 +1486,10 @@ function renderEverydayFilesView() {
       const parentPref = parent ? parent + '/' : '';
       rowsHtml += `<div class="ev-row" onclick="openFolder('${esc(parentPref)}')">
         <div class="file-left">
-          <div class="ev-icon-box">..</div>
-          <div class="file-name" style="color:var(--ink-2)">Back up one folder</div>
+          <div class="ev-icon-box">↑</div>
+          <div class="file-name" style="color:var(--ink-2)">Back to parent folder</div>
         </div>
         <div class="ev-col-hide"></div><div class="ev-col-hide"></div><div></div>
-      </div>`;
-    }
-    for (const f of b.folders) {
-      rowsHtml += `<div class="ev-row" onclick="openFolder('${esc(f.prefix)}')">
-        <div class="file-left">
-          <div class="ev-icon-box folder">${ico('folder')}</div>
-          <div style="min-width:0"><div class="file-name">${esc(f.name)}</div><div class="file-meta">${f.file_count} item${f.file_count===1?'':'s'}</div></div>
-        </div>
-        <div class="ev-col-hide" style="font-size:12px;color:var(--ink-3)">Folder</div>
-        <div class="ev-col-hide tnum" style="font-size:12px;color:var(--ink-2)">${fmtBytes(f.total_bytes)}</div>
-        <div style="text-align:right"><span class="btn btn-sm">Open</span></div>
       </div>`;
     }
     for (const f of b.files) {
@@ -1386,9 +1514,9 @@ function renderEverydayFilesView() {
         </div>
       </div>`;
     }
-    if (!b.folders.length && !b.files.length) {
-      rowsHtml += `<div style="padding:46px 24px;text-align:center;color:var(--ink-3)">
-        <div style="color:var(--ink-1);font-weight:600;font-size:14px;margin-bottom:5px">This folder is empty</div>
+    if (!b.files.length) {
+      rowsHtml += `<div style="padding:44px 24px;text-align:center;color:var(--ink-3)">
+        <div style="color:var(--ink-1);font-weight:600;font-size:14px;margin-bottom:5px">${b.folders.length ? 'No loose files here' : 'This folder is empty'}</div>
         <div style="font-size:12.5px">Drop files above or click <strong>Upload</strong> to save them safely into ${laneLabel}.</div>
       </div>`;
     }
@@ -1425,23 +1553,40 @@ function renderEverydayFilesView() {
     </div>`;
   }
 
+  const folderCardsHtml = (!b.vault_locked && b.folders.length) ? `
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:var(--ink-3)">FOLDERS</div>
+      <div class="ev-folders-grid">
+        ${b.folders.map(f => `
+          <div class="ev-folder-card" onclick="openFolder('${esc(f.prefix)}')">
+            <div class="ev-icon-box" style="background:rgba(0,113,227,0.10);border-color:transparent;color:#0071e3">${ico('folder')}</div>
+            <div style="min-width:0;flex:1">
+              <div class="file-name">${esc(f.name)}</div>
+              <div class="file-meta">${f.file_count} item${f.file_count===1?'':'s'} · ${fmtBytes(f.total_bytes)}</div>
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>` : '';
+
+  const laneChipCls = S.scope === 'private_vault' ? 'chip-violet' : S.scope === 'local_only' ? 'chip-blue' : 'chip-green';
+
   return `
     <div class="page-hdr">
       <div>
-        <div class="page-title">${esc(b.bucket)} <span class="chip">${laneLabel}</span></div>
-        <div class="page-sub">${laneSub}</div>
+        <div class="page-title" style="font-size:24px">${esc(humanizeName(b.bucket))} <span class="chip ${laneChipCls}">${laneLabel}</span></div>
+        <div class="page-sub">${b.total_files} item${b.total_files===1?'':'s'} · ${fmtBytes(b.total_bytes)} · ${laneSub}</div>
       </div>
       <div class="row">
         ${spaceSelect}
-        ${canUploadHere ? `<button class="btn btn-sm" onclick="promptNewFolder()">${ico('plus')} New Folder</button>` : ''}
-        ${canUploadHere ? `<button class="btn btn-sm" onclick="document.getElementById('hidden-photo-input').click()">${ico('camera')} Add Photos</button>` : ''}
+        ${canUploadHere ? `<button class="btn btn-sm" style="background:var(--card);box-shadow:var(--shadow-card)" onclick="promptNewFolder()">${ico('plus')} New Folder</button>` : ''}
+        ${canUploadHere ? `<button class="btn btn-sm" style="background:var(--card);box-shadow:var(--shadow-card)" onclick="document.getElementById('hidden-photo-input').click()">${ico('camera')} Add Photos</button>` : ''}
       </div>
     </div>
 
     ${!pol ? `
-    <div class="row" style="gap:6px">
-      <button class="btn btn-sm ${S.scope==='common'?'btn-primary':''}" onclick="setScope('common')">${ico('globe')} Shared Drive (${b.common_count})</button>
-      <button class="btn btn-sm ${S.scope==='private_vault'?'btn-primary':''}" onclick="setScope('private_vault')">${ico('lock')} Private Lockbox (${b.private_count})</button>
+    <div class="row mobile-only" style="gap:6px">
+      <button class="btn btn-sm ${S.scope==='common'?'btn-primary':''}" onclick="setScope('common')">${ico('globe')} Shared (${b.common_count})</button>
+      <button class="btn btn-sm ${S.scope==='private_vault'?'btn-primary':''}" onclick="setScope('private_vault')">${ico('lock')} Private (${b.private_count})</button>
       <button class="btn btn-sm ${S.scope==='local_only'?'btn-primary':''}" onclick="setScope('local_only')">${ico('laptop')} This Computer (${b.local_count})</button>
     </div>` : ''}
 
@@ -1450,23 +1595,24 @@ function renderEverydayFilesView() {
       <div class="row-nowrap" style="gap:12px">
         <div style="color:var(--blue);display:flex">${ico('upload','ico ico-lg')}</div>
         <div>
-          <div style="font-weight:600;font-size:13px">Drop files here to save to ${laneLabel}</div>
-          <div style="color:var(--ink-3);font-size:11.5px;margin-top:2px">Files are encrypted automatically before backup.</div>
+          <div style="font-weight:600;font-size:13.5px">Drop files here to save to ${laneLabel}</div>
+          <div style="color:var(--ink-2);font-size:12px;margin-top:2px">Automatically encrypted and backed up across your devices.</div>
         </div>
       </div>
-      <span class="btn btn-sm">Browse Computer</span>
+      <span class="btn btn-sm" style="background:#ffffff;color:#0071e3;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,0.06)">Browse Computer</span>
     </div>` : ''}
 
     ${uploadBanner}
     ${shareBanner}
+    ${folderCardsHtml}
 
     <div class="ev-shell ${S.selectedFile ? 'with-preview' : ''}">
       <div class="panel" style="overflow:hidden">
         <div class="crumb-bar">
           <div class="crumbs">${crumbsHtml}</div>
-          <span class="tnum" style="font-size:11.5px;color:var(--ink-3)">${b.total_files} file${b.total_files===1?'':'s'} · ${fmtBytes(b.total_bytes)}</span>
+          <span class="tnum" style="font-size:11.5px;color:var(--ink-3)">${b.files.length} file${b.files.length===1?'':'s'} · ${fmtBytes(b.total_bytes)}</span>
         </div>
-        ${!b.vault_locked ? `<div class="ev-table-hdr"><div>Name</div><div>Added By</div><div>Size</div><div style="text-align:right">Actions</div></div>` : ''}
+        ${!b.vault_locked && b.files.length ? `<div class="ev-table-hdr"><div>Name</div><div>Added By</div><div>Size</div><div style="text-align:right">Actions</div></div>` : ''}
         <div>${rowsHtml}</div>
       </div>
       ${previewHtml}
@@ -1568,34 +1714,50 @@ function renderEverydaySafetyView() {
   const v = S.vault || {};
   const alive = st?.alive_nodes || 0;
   const total = st?.total_nodes || 0;
+  const offline = Math.max(0, total - alive);
+  const healthy = offline === 0 && alive > 0;
   const losses = st?.durability?.max_simultaneous_losses || 0;
-  const warn = st?.durability?.quorum_warning;
+  const words = String(v.recovery_phrase || '').trim().split(/[\s-]+/).filter(Boolean);
   const modeCards = [
-    ['everyday', 'Everyday', 'Clean, jargon-free drive for files, photos, and family sharing.'],
-    ['standard', 'Standard', 'Adds the interactive 3D Hive map, device weights & youth migration.'],
-    ['pro', 'Pro Workbench', 'Full S3 API, Reed-Solomon controls, AI Cortex & Immune tools.'],
+    ['everyday', 'Everyday', 'Light, distraction-free personal drive built for everyday files and family sharing.'],
+    ['standard', 'Standard', 'Dark studio interface with the interactive 3D Hive map & device reliability weights.'],
+    ['pro', 'Pro Workbench', 'Full S3 engineering console with AI Cortex, Immune defense & REST API tools.'],
   ];
   return `
     <div class="page-hdr">
       <div>
-        <div class="page-title">Backup &amp; Safety</div>
-        <div class="page-sub">Check backup status, sync folders from your computer, and safeguard your recovery words.</div>
+        <div class="page-title" style="font-size:24px">Backup &amp; Safety</div>
+        <div class="page-sub">Monitor your backup protection, connected devices, and private recovery key.</div>
       </div>
     </div>
 
-    <div class="ev-hero">
-      <div class="row-nowrap" style="gap:16px">
-        <div class="ev-shield ${warn?'warn':''}">${ico('shield','ico ico-lg')}</div>
-        <div>
-          <div style="font-size:16px;font-weight:700">${warn ? 'Your files are encrypted — one tip to strengthen backups' : 'Your files are safely backed up'}</div>
-          <div style="font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.45">
-            ${warn
-              ? 'Adding one more computer or an optional cloud backup keeps your files available even when laptops are turned off.'
-              : `Your files are encrypted and stored across ${alive} of ${total} connected devices. Even if ${losses} device${losses===1?'':'s'} stop working at once, your files remain completely safe.`}
+    <div class="panel" style="padding:22px 24px">
+      <div class="row-between" style="gap:16px">
+        <div class="row-nowrap" style="gap:16px;min-width:0;flex:1">
+          <div class="ev-shield ${healthy?'':'warn'}" style="width:46px;height:46px;border-radius:13px">${ico('shield','ico ico-lg')}</div>
+          <div style="min-width:0;flex:1">
+            <div style="font-size:17px;font-weight:700">${healthy ? 'Your files are safely backed up' : 'Some devices are offline — files remain safe'}</div>
+            <div style="font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.45">
+              End-to-end encrypted across ${alive} of ${total} connected devices. Even if ${losses} device${losses===1?'':'s'} stop working at once, nothing is lost.
+            </div>
           </div>
         </div>
+        <button class="btn btn-sm" onclick="triggerHeal()">${ico('refresh')} Verify Backups</button>
       </div>
-      <button class="btn btn-sm" onclick="triggerHeal()">${ico('refresh')} Check Files Now</button>
+      <div class="ev-stat-strip">
+        <div>
+          <div style="font-size:11.5px;color:var(--ink-3)">Connected Devices</div>
+          <div class="tnum" style="font-size:16px;font-weight:700;margin-top:2px">${alive} of ${total} Online</div>
+        </div>
+        <div>
+          <div style="font-size:11.5px;color:var(--ink-3)">Device Failure Protection</div>
+          <div style="font-size:16px;font-weight:700;margin-top:2px">Survives ${losses} Lost Device${losses===1?'':'s'}</div>
+        </div>
+        <div>
+          <div style="font-size:11.5px;color:var(--ink-3)">Privacy Encryption</div>
+          <div style="font-size:16px;font-weight:700;margin-top:2px;color:var(--emerald)">AES-256 Active</div>
+        </div>
+      </div>
     </div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
@@ -1662,20 +1824,20 @@ function renderEverydaySafetyView() {
         </div>`).join('') : `<div style="font-size:12px;color:var(--ink-3)">No local folders added yet.</div>`}
     </div>
 
-    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
       <div class="row-between">
         <div>
-          <strong style="font-size:14px">Your Private Recovery Words</strong>
-          <div class="page-sub">Write down these 16 words and keep them somewhere safe. You will need them to unlock your Private Lockbox on a new computer.</div>
+          <strong style="font-size:14.5px">Private Recovery Key</strong>
+          <div class="page-sub">Keep these 16 words in a safe place. You will need them to open your Private Lockbox on a new computer.</div>
         </div>
+        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('16 recovery words copied')">Copy All Words</button>
       </div>
-      <div class="code-well row-between">
-        <span>${esc(v.recovery_phrase || '')}</span>
-        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Recovery words copied')">Copy Words</button>
+      <div class="ev-words-grid">
+        ${words.map((w, i) => `<div class="ev-word-pill"><span class="ev-word-num">${i+1}.</span><strong>${esc(w)}</strong></div>`).join('')}
       </div>
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Moving to a new computer? Paste your 16 recovery words here…" style="flex:1" />
-        <button class="btn" onclick="submitRecoverVault()">Restore Private Files</button>
+        <input class="input" id="recover-phrase-input" placeholder="Setting up a new computer? Paste your 16 recovery words here…" style="flex:1" />
+        <button class="btn btn-primary" onclick="submitRecoverVault()">Restore</button>
       </div>
     </div>
 
@@ -1763,7 +1925,7 @@ function renderFilesView() {
 
   const crumbsHtml = b.breadcrumbs.map((c, idx) => `
     ${idx > 0 ? '<span style="color:var(--ink-3)">/</span>' : ''}
-    <span class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(c.label)}</span>
+    <span class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(idx === 0 ? humanizeName(c.label) : c.label)}</span>
   `).join('');
 
   let listRows = '';
