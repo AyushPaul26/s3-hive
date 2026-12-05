@@ -1,0 +1,128 @@
+# 5-Container Real Distributed S3-Hive Cluster — RS(3,2) across 5 independent containers
+# Survives up to 2 simultaneous container crashes/stops with zero data loss & zero read downtime!
+#
+# Ports exposed on localhost:
+#   hive-node-1 -> http://127.0.0.1:9101  (Mac Studio M4 · 0.3yr · Prime)
+#   hive-node-2 -> http://127.0.0.1:9102  (MacBook Pro M4 · 0.5yr · Prime)
+#   hive-node-3 -> http://127.0.0.1:9103  (Home NAS NVMe · 1.0yr · Prime)
+#   hive-node-4 -> http://127.0.0.1:9104  (iPhone 16 Pro · 0.4yr · Prime)
+#   hive-node-5 -> http://127.0.0.1:9105  (Aging PC 2019 · 6.5yr · Aging -> Youth Migration source!)
+
+x-common-env: &common-env
+  RUST_LOG: info
+  S3_HIVE_BIND: "0.0.0.0:9000"
+  S3_HIVE_DATA_DIR: "/data"
+  S3_HIVE_VIRTUAL_PEERS: "0"
+  S3_HIVE_ERASURE_DATA: "3"
+  S3_HIVE_ERASURE_PARITY: "2"
+  S3_HIVE_DISABLE_IROH: "true"
+  S3_HIVE_CLUSTER_SECRET: "s3-hive-docker-5node-secret"
+  S3_HIVE_PEERS: "hive-node-1=http://hive-node-1:9000=az-1,hive-node-2=http://hive-node-2:9000=az-2,hive-node-3=http://hive-node-3:9000=az-3,hive-node-4=http://hive-node-4:9000=az-4,hive-node-5=http://hive-node-5:9000=az-5"
+
+services:
+  hive-node-1:
+    image: s3-hive:local
+    build: .
+    container_name: s3hive-node-1
+    hostname: hive-node-1
+    ports:
+      - "9101:9000"
+    volumes:
+      - hive-data-1:/data
+    environment:
+      <<: *common-env
+      S3_HIVE_NODE_ID: "hive-node-1"
+      S3_HIVE_ADVERTISE_ADDR: "http://hive-node-1:9000"
+      S3_HIVE_ZONE: "az-1"
+      S3_HIVE_DEVICE_CLASS: "mac_desktop"
+      S3_HIVE_DEVICE_MODEL: "Mac Studio M4"
+      S3_HIVE_DEVICE_AGE: "0.3"
+    networks:
+      - s3hive-net
+
+  hive-node-2:
+    image: s3-hive:local
+    container_name: s3hive-node-2
+    hostname: hive-node-2
+    ports:
+      - "9102:9000"
+    volumes:
+      - hive-data-2:/data
+    environment:
+      <<: *common-env
+      S3_HIVE_NODE_ID: "hive-node-2"
+      S3_HIVE_ADVERTISE_ADDR: "http://hive-node-2:9000"
+      S3_HIVE_ZONE: "az-2"
+      S3_HIVE_DEVICE_CLASS: "mac_laptop"
+      S3_HIVE_DEVICE_MODEL: "MacBook Pro M4"
+      S3_HIVE_DEVICE_AGE: "0.5"
+    networks:
+      - s3hive-net
+
+  hive-node-3:
+    image: s3-hive:local
+    container_name: s3hive-node-3
+    hostname: hive-node-3
+    ports:
+      - "9103:9000"
+    volumes:
+      - hive-data-3:/data
+    environment:
+      <<: *common-env
+      S3_HIVE_NODE_ID: "hive-node-3"
+      S3_HIVE_ADVERTISE_ADDR: "http://hive-node-3:9000"
+      S3_HIVE_ZONE: "az-3"
+      S3_HIVE_DEVICE_CLASS: "linux_server_nas"
+      S3_HIVE_DEVICE_MODEL: "Home NAS NVMe"
+      S3_HIVE_DEVICE_AGE: "1.0"
+    networks:
+      - s3hive-net
+
+  hive-node-4:
+    image: s3-hive:local
+    container_name: s3hive-node-4
+    hostname: hive-node-4
+    ports:
+      - "9104:9000"
+    volumes:
+      - hive-data-4:/data
+    environment:
+      <<: *common-env
+      S3_HIVE_NODE_ID: "hive-node-4"
+      S3_HIVE_ADVERTISE_ADDR: "http://hive-node-4:9000"
+      S3_HIVE_ZONE: "az-4"
+      S3_HIVE_DEVICE_CLASS: "phone"
+      S3_HIVE_DEVICE_MODEL: "iPhone 16 Pro"
+      S3_HIVE_DEVICE_AGE: "0.4"
+    networks:
+      - s3hive-net
+
+  hive-node-5:
+    image: s3-hive:local
+    container_name: s3hive-node-5
+    hostname: hive-node-5
+    ports:
+      - "9105:9000"
+    volumes:
+      - hive-data-5:/data
+    environment:
+      <<: *common-env
+      S3_HIVE_NODE_ID: "hive-node-5"
+      S3_HIVE_ADVERTISE_ADDR: "http://hive-node-5:9000"
+      S3_HIVE_ZONE: "az-5"
+      S3_HIVE_DEVICE_CLASS: "windows_desktop"
+      S3_HIVE_DEVICE_MODEL: "Aging PC 2019"
+      S3_HIVE_DEVICE_AGE: "6.5"
+    networks:
+      - s3hive-net
+
+networks:
+  s3hive-net:
+    driver: bridge
+
+volumes:
+  hive-data-1:
+  hive-data-2:
+  hive-data-3:
+  hive-data-4:
+  hive-data-5:

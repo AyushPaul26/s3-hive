@@ -1,0 +1,7 @@
+target/
+.git/
+.s3-fly-data/
+.s3-fly-desktop-data/
+.DS_Store
+docs/
+README.md
