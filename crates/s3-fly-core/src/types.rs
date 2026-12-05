@@ -1,6 +1,124 @@
+use crate::device::DeviceProfile;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Identity role inside an S3-Hive colony.
+/// - `QueenOwner`: local device owner (full access to Common, own Private Vault, and Local files).
+/// - `ColonyBee`: trusted family/friend member device in the same Swarm Group (sees Common + own Private).
+/// - `Pollinator`: invited guest visitor holding a revocable Pollinator Pass (Common spaces ONLY;
+///   Private Vault and Local files are strictly invisible and inaccessible).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HiveRole {
+    #[default]
+    QueenOwner,
+    ColonyBee,
+    Pollinator,
+}
+
+impl HiveRole {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::QueenOwner => "Queen Bee (Owner)",
+            Self::ColonyBee => "Colony Bee (Member)",
+            Self::Pollinator => "Pollinator (Guest)",
+        }
+    }
+
+    pub fn is_pollinator(&self) -> bool {
+        matches!(self, Self::Pollinator)
+    }
+}
+
+/// Revocable, optionally time-limited Guest Pass ("Pollinator Pass") allowing a visiting
+/// friend/family member to browse (and optionally contribute to) Common shared spaces
+/// without ever seeing Private Vault or Local files.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PollinatorPass {
+    /// Visitor pass token, e.g. `pol-9f3a1c82`.
+    pub pass_id: String,
+    /// Human guest display name, e.g. `"Alex (Friend)"` or `"Mom's iPhone"`.
+    pub guest_name: String,
+    /// Bee ID of the owner who minted this Pollinator Pass.
+    pub issued_by: String,
+    /// Optional bucket whitelist; empty means all Common spaces.
+    #[serde(default)]
+    pub allowed_buckets: Vec<String>,
+    /// Whether this Pollinator may upload new Common files (never Private or Local).
+    #[serde(default = "default_true")]
+    pub can_upload_common: bool,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl PollinatorPass {
+    pub fn is_active(&self, now: DateTime<Utc>) -> bool {
+        if self.revoked {
+            return false;
+        }
+        if let Some(exp) = self.expires_at {
+            if now >= exp {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn allows_bucket(&self, bucket: &str) -> bool {
+        self.allowed_buckets.is_empty() || self.allowed_buckets.iter().any(|b| b == bucket)
+    }
+}
+
+/// Resolved identity of whoever is currently viewing/uploading in the S3-Hive UI or API.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ViewerContext {
+    pub bee_id: String,
+    pub display_name: String,
+    pub role: HiveRole,
+    /// Present only for the owner/member holding their Personal Vault key; ALWAYS `None` for Pollinators.
+    pub vault_owner_id: Option<String>,
+    /// If authenticated via a Pollinator Pass, holds that pass ID & permissions.
+    #[serde(default)]
+    pub pass_id: Option<String>,
+    #[serde(default)]
+    pub allowed_buckets: Vec<String>,
+    #[serde(default = "default_true")]
+    pub can_upload_common: bool,
+}
+
+impl ViewerContext {
+    pub fn can_view_object(&self, obj: &ObjectMetadata) -> bool {
+        match obj.storage_scope {
+            StorageVisibility::Common => {
+                if self.role.is_pollinator() {
+                    self.allowed_buckets.is_empty()
+                        || self.allowed_buckets.iter().any(|b| b == &obj.bucket)
+                } else {
+                    true
+                }
+            }
+            StorageVisibility::PrivateVault => {
+                if self.role.is_pollinator() {
+                    return false;
+                }
+                match (&self.vault_owner_id, &obj.vault_owner_id) {
+                    (Some(viewer_vid), Some(obj_vid)) => viewer_vid == obj_vid,
+                    // Legacy private objects without vault_owner_id: visible only if uploader matches
+                    (_, None) => !obj.uploaded_by_id.is_empty() && obj.uploaded_by_id == self.bee_id,
+                    _ => false,
+                }
+            }
+            StorageVisibility::LocalOnly => matches!(self.role, HiveRole::QueenOwner),
+        }
+    }
+}
 
 /// Unique identifier for a host/node in the S3-Fly hive organism.
 pub type NodeId = String;
@@ -252,6 +370,16 @@ pub struct ObjectMetadata {
     /// Access counter used by Viral Mitosis to clone hot objects to edge peers.
     pub access_count: u64,
     pub last_accessed: DateTime<Utc>,
+    /// Per-object storage visibility lane (`Common`, `PrivateVault`, or `LocalOnly`).
+    /// Uploading in one lane keeps files strictly isolated from the other two lanes!
+    #[serde(default)]
+    pub storage_scope: StorageVisibility,
+    /// Bee ID or Pollinator Pass ID of the user who uploaded this file.
+    #[serde(default)]
+    pub uploaded_by_id: String,
+    /// Human-friendly display name of the uploader (e.g. `"Samarth"` or `"Alex (Pollinator)"`).
+    #[serde(default)]
+    pub uploaded_by_name: String,
     /// Owner's Personal Vault fingerprint when stored in a Zero-Knowledge Private Vault.
     #[serde(default)]
     pub vault_owner_id: Option<String>,
@@ -316,6 +444,9 @@ pub struct NodeInfo {
     pub joined_at: DateTime<Utc>,
     /// True if this node is a local in-process virtual peer (for single-machine hive labs).
     pub is_virtual: bool,
+    /// Device-aware hardware class, age & reliability weightage profile.
+    #[serde(default)]
+    pub device_profile: DeviceProfile,
 }
 
 impl NodeInfo {
@@ -336,6 +467,7 @@ impl NodeInfo {
             last_heartbeat: now,
             joined_at: now,
             is_virtual: false,
+            device_profile: DeviceProfile::default(),
         }
     }
 
@@ -377,6 +509,7 @@ pub enum OrganismEventKind {
     ImmuneThrottle,
     RansomwareShield,
     LifecycleReaped,
+    YouthMigration,
 }
 
 /// Validate bucket names per AWS S3 naming rules.

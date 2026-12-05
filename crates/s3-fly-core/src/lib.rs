@@ -1,4 +1,5 @@
 pub mod crypto;
+pub mod device;
 pub mod durability;
 pub mod erasure;
 pub mod error;
@@ -7,6 +8,7 @@ pub mod torrent;
 pub mod types;
 
 pub use crypto::PersonalVaultKey;
+pub use device::{DeviceClass, DeviceProfile};
 pub use error::{Result, S3FlyError};
 pub use torrent::{
     assemble_metadata_torrent, build_metadata_torrent, rarest_first_pieces, slugify_bucket,

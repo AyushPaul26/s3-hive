@@ -1,4 +1,5 @@
 use crate::crypto::{blake3_hex, merkle_root, SseKey};
+use crate::device::DeviceProfile;
 use crate::error::{Result, S3FlyError};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use chrono::{DateTime, Utc};
@@ -190,6 +191,9 @@ pub struct GroupDevice {
     pub have_pieces: BTreeSet<String>,
     pub uploaded_bytes: u64,
     pub downloaded_bytes: u64,
+    /// Hardware class, age & reliability weightage of this group member device.
+    #[serde(default)]
+    pub device_profile: DeviceProfile,
 }
 
 impl GroupDevice {
@@ -295,6 +299,7 @@ impl SwarmGroup {
                 have_pieces: BTreeSet::new(),
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
+                device_profile: DeviceProfile::detect_local(),
             },
         );
 
@@ -548,6 +553,7 @@ mod tests {
                 have_pieces: h1,
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
+                device_profile: DeviceProfile::default(),
             },
         );
         devices.insert(
@@ -565,6 +571,7 @@ mod tests {
                 have_pieces: h2,
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
+                device_profile: DeviceProfile::default(),
             },
         );
 

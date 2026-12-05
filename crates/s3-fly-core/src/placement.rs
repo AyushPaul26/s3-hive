@@ -70,7 +70,8 @@ pub fn read_affinity_score(node: &NodeInfo) -> f64 {
     let latency_factor = 1.0 / (1.0 + node.ewma_rtt_ms.max(0.05) / 10.0);
     let pheromone = node.pheromone_score.clamp(0.05, 1.0);
     let trust = node.trust_score.clamp(0.0, 1.0);
-    trust * latency_factor * (0.4 + 0.6 * pheromone)
+    let hw_factor = 0.65 + 0.35 * node.device_profile.health_weight();
+    trust * latency_factor * (0.4 + 0.6 * pheromone) * hw_factor
 }
 
 fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
@@ -82,7 +83,13 @@ fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
     let raw = u64::from_le_bytes(digest.as_bytes()[0..8].try_into().unwrap());
     // Uniform (0, 1]
     let u = ((raw as f64) + 1.0) / ((u64::MAX as f64) + 1.0);
-    let weight = (node.trust_score * (0.3 + 0.7 * node.free_ratio()) * (0.5 + 0.5 * node.pheromone_score))
+    // Device-Aware Weighted Replication: reliable Apple Silicon Macs, NAS servers,
+    // and newer devices carry significantly higher HRW weightage than aging disks.
+    let device_weight = node.device_profile.health_weight().powf(1.45);
+    let weight = (node.trust_score
+        * (0.3 + 0.7 * node.free_ratio())
+        * (0.5 + 0.5 * node.pheromone_score)
+        * device_weight)
         .clamp(0.01, 2.0);
     // Weighted HRW formula: -weight / ln(u)
     -weight / u.ln()
@@ -130,5 +137,32 @@ mod tests {
 
         let ranked = rank_peers_for_read(&[&slow, &fast]);
         assert_eq!(ranked[0].id, "fast");
+    }
+
+    #[test]
+    fn device_aware_hrw_favors_newer_mac_over_aging_node() {
+        use crate::device::{DeviceClass, DeviceProfile};
+
+        let mut fresh_mac = NodeInfo::new("mac-studio-new", "127.0.0.1:9101", "z1");
+        fresh_mac.device_profile =
+            DeviceProfile::preset(DeviceClass::MacDesktop, "Mac Studio M4", 0.3);
+
+        let mut old_pc = NodeInfo::new("old-pc-2018", "127.0.0.1:9102", "z2");
+        old_pc.device_profile =
+            DeviceProfile::preset(DeviceClass::WindowsDesktop, "Old PC 2018", 7.2);
+
+        let nodes = vec![fresh_mac, old_pc];
+        let mut mac_wins = 0usize;
+        for i in 0..400 {
+            let chosen = select_placement_nodes(&format!("family/photo-{i}.heic"), &nodes, 1);
+            if chosen[0].id == "mac-studio-new" {
+                mac_wins += 1;
+            }
+        }
+        // New Mac should win the clear majority (> 75%) of top-1 placements!
+        assert!(
+            mac_wins > 300,
+            "expected new Mac to dominate HRW placement (>300/400), got {mac_wins}/400"
+        );
     }
 }
