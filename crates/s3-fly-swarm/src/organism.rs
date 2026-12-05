@@ -1,0 +1,1395 @@
+use crate::latency::{LatencyStats, LatencyTracker};
+use crate::peer::{PeerBackend, PeerHandle};
+use bytes::Bytes;
+use chrono::Utc;
+use dashmap::DashMap;
+use futures::stream::{FuturesUnordered, StreamExt};
+use parking_lot::RwLock;
+use reqwest::Client;
+use s3_fly_core::crypto::{blake3_hex, md5_etag, SigV4Credentials, SseKey};
+use s3_fly_core::durability::{compute_durability_report, DurabilityReport};
+use s3_fly_core::erasure;
+use s3_fly_core::placement::{rank_peers_for_read, select_placement_nodes};
+use s3_fly_core::{
+    BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, LifecycleRule, MultipartPart,
+    MultipartUpload, NodeId, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, OrganismEventKind,
+    Result, S3FlyError, ShardDescriptor, VersioningState,
+};
+use s3_fly_cortex::{AiCortex, CortexDecision, CortexStatus, OrganismMetrics};
+use s3_fly_immune::{ImmuneStatus, ImmuneSystem};
+use s3_fly_storage::{
+    CacheStats, CatalogSnapshot, DiskShardStore, HotCache, ListObjectsResult, MetadataStore,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+/// Payload exchanged between nodes during SWIM gossip ticks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GossipMessage {
+    pub sender: NodeInfo,
+    pub peers: Vec<NodeInfo>,
+    pub catalog: CatalogSnapshot,
+}
+
+/// Complete live telemetry snapshot of the S3-Fly organism (for `/_fly/status` & Desktop App).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganismStatus {
+    pub local_node_id: NodeId,
+    pub bind_addr: String,
+    pub alive_nodes: usize,
+    pub suspect_nodes: usize,
+    pub dead_nodes: usize,
+    pub quarantined_nodes: usize,
+    pub total_nodes: usize,
+    pub bucket_count: usize,
+    pub object_count: usize,
+    pub total_logical_bytes: u64,
+    pub total_shards_stored: usize,
+    pub degraded_shards: usize,
+    pub total_heals: u64,
+    pub viral_mitosis_clones: u64,
+    pub durability: DurabilityReport,
+    pub latency: LatencyStats,
+    pub cache: CacheStats,
+    pub immune: ImmuneStatus,
+    pub cortex: CortexStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealReport {
+    pub objects_scanned: usize,
+    pub shards_checked: usize,
+    pub bit_rot_found: usize,
+    pub shards_healed: usize,
+    pub unrecoverable_objects: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BitRotInjectionResult {
+    pub injected: bool,
+    pub node_id: Option<NodeId>,
+    pub shard_hash: Option<String>,
+    pub object_key: Option<String>,
+}
+
+/// The central living S3-Fly Organism managing:
+/// - Erasure-coded Reed-Solomon shard distribution across a dynamic peer mesh
+/// - Hedged speculative quorum reads + L1 hot cache for ultra-low tail latency
+/// - Macrophage self-healing & continuous BLAKE3 bit-rot scrubbing
+/// - Viral Mitosis (hot-key cloning onto extra edge peers)
+/// - Adaptive Immune System (Byzantine quarantine, T-cell throttling, ransomware shield)
+/// - Neuro-Endocrine AI Cortex (online UCB1 + evolutionary homeostasis loop)
+pub struct HiveOrganism {
+    pub local_node_id: NodeId,
+    pub bind_addr: String,
+    pub data_dir: PathBuf,
+    pub metadata: Arc<MetadataStore>,
+    pub cache: Arc<HotCache>,
+    pub immune: Arc<ImmuneSystem>,
+    pub cortex: Arc<AiCortex>,
+    pub sse_key: SseKey,
+    pub creds: SigV4Credentials,
+    pub http_client: Client,
+
+    peers: DashMap<NodeId, PeerHandle>,
+    events: RwLock<VecDeque<OrganismEvent>>,
+    latency: LatencyTracker,
+    total_heals: AtomicU64,
+    viral_mitosis_clones: AtomicU64,
+}
+
+impl HiveOrganism {
+    /// Boot an S3-Fly node. Set `virtual_peers = 9` to spin up a full 10-host on-disk
+    /// 11-nines `RS(6, 4)` hive immediately on one machine (or `0` for pure multi-host clusters).
+    pub fn boot(
+        data_dir: impl AsRef<Path>,
+        node_id: impl Into<String>,
+        bind_addr: impl Into<String>,
+        zone: impl Into<String>,
+        virtual_peers: usize,
+        cluster_secret: &str,
+        creds: SigV4Credentials,
+    ) -> Result<Arc<Self>> {
+        let data_dir = data_dir.as_ref().to_path_buf();
+        let node_id = node_id.into();
+        let bind_addr = bind_addr.into();
+        let zone = zone.into();
+
+        std::fs::create_dir_all(&data_dir)?;
+        let metadata = Arc::new(MetadataStore::open(data_dir.join("catalog"))?);
+        let local_store = DiskShardStore::open(data_dir.join("nodes").join(&node_id))?;
+
+        let cache = Arc::new(HotCache::new(64 * 1024 * 1024));
+        let immune = Arc::new(ImmuneSystem::default());
+        let cortex = Arc::new(AiCortex::default());
+        let sse_key = SseKey::from_secret(cluster_secret);
+        let http_client = Client::builder()
+            .pool_max_idle_per_host(16)
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|e| S3FlyError::Internal(format!("http client init failed: {e}")))?;
+
+        let peers = DashMap::new();
+        let mut local_info = NodeInfo::new(node_id.clone(), bind_addr.clone(), zone);
+        if let Ok(stats) = local_store.stats() {
+            local_info.shard_count = stats.shard_count;
+            local_info.bytes_stored = stats.total_bytes;
+        }
+        peers.insert(
+            node_id.clone(),
+            PeerHandle {
+                info: local_info,
+                backend: PeerBackend::Local(local_store),
+            },
+        );
+
+        let org = Arc::new(Self {
+            local_node_id: node_id.clone(),
+            bind_addr,
+            data_dir: data_dir.clone(),
+            metadata,
+            cache,
+            immune,
+            cortex,
+            sse_key,
+            creds,
+            http_client,
+            peers,
+            events: RwLock::new(VecDeque::with_capacity(128)),
+            latency: LatencyTracker::default(),
+            total_heals: AtomicU64::new(0),
+            viral_mitosis_clones: AtomicU64::new(0),
+        });
+
+        org.emit_event(
+            OrganismEventKind::NodeJoined,
+            &node_id,
+            format!("Primary host {node_id} hatched into S3-Fly hive"),
+        );
+
+        // Optionally spawn isolated virtual peer hosts on distinct local directories & zones
+        let zones = ["az-alpha", "az-beta", "az-gamma", "az-delta", "az-epsilon"];
+        for i in 1..=virtual_peers {
+            let vid = format!("bee-host-{i:02}");
+            let vzone = zones[i % zones.len()];
+            org.add_virtual_host(&vid, vzone)?;
+        }
+
+        Ok(org)
+    }
+
+    pub fn emit_event(&self, kind: OrganismEventKind, source: &str, message: impl Into<String>) {
+        let mut guard = self.events.write();
+        if guard.len() >= 120 {
+            guard.pop_front();
+        }
+        guard.push_back(OrganismEvent {
+            id: Uuid::new_v4().to_string(),
+            timestamp: Utc::now(),
+            kind,
+            source_node: source.to_string(),
+            message: message.into(),
+        });
+    }
+
+    pub fn recent_events(&self) -> Vec<OrganismEvent> {
+        self.events.read().iter().rev().cloned().collect()
+    }
+
+    /// Hot-add an isolated local/virtual host disk into the hive ("just add hosts").
+    pub fn add_virtual_host(&self, node_id: &str, zone: &str) -> Result<NodeInfo> {
+        let store = DiskShardStore::open(self.data_dir.join("nodes").join(node_id))?;
+        let mut info = NodeInfo::new(node_id, format!("local://{node_id}"), zone);
+        info.is_virtual = true;
+        info.ewma_rtt_ms = 0.4 + (self.peers.len() as f64 * 0.15);
+        if let Ok(stats) = store.stats() {
+            info.shard_count = stats.shard_count;
+            info.bytes_stored = stats.total_bytes;
+        }
+        self.peers.insert(
+            node_id.to_string(),
+            PeerHandle {
+                info: info.clone(),
+                backend: PeerBackend::Local(store),
+            },
+        );
+        self.emit_event(
+            OrganismEventKind::NodeJoined,
+            node_id,
+            format!("Host {node_id} joined hive in failure-domain {zone}"),
+        );
+        Ok(info)
+    }
+
+    /// Hot-add a real remote host over HTTP (`http://host:port`) into the live hive mesh.
+    pub fn join_remote_peer(&self, node_id: &str, addr: &str, zone: &str) -> NodeInfo {
+        let base_url = if addr.starts_with("http://") || addr.starts_with("https://") {
+            addr.to_string()
+        } else {
+            format!("http://{addr}")
+        };
+        let info = NodeInfo::new(node_id, base_url.clone(), zone);
+        self.peers.insert(
+            node_id.to_string(),
+            PeerHandle {
+                info: info.clone(),
+                backend: PeerBackend::Remote {
+                    base_url,
+                    client: self.http_client.clone(),
+                },
+            },
+        );
+        self.emit_event(
+            OrganismEventKind::NodeJoined,
+            node_id,
+            format!("Remote host {node_id} ({addr}) assimilated into hive ({zone})"),
+        );
+        info
+    }
+
+    pub fn local_shard_store(&self) -> Option<DiskShardStore> {
+        self.peers.get(&self.local_node_id).and_then(|p| match &p.backend {
+            PeerBackend::Local(s) => Some(s.clone()),
+            _ => None,
+        })
+    }
+
+    pub fn list_nodes(&self) -> Vec<NodeInfo> {
+        let mut list: Vec<NodeInfo> = self
+            .peers
+            .iter()
+            .map(|entry| {
+                let mut info = entry.value().info.clone();
+                if let Some((count, bytes)) = entry.value().local_stats() {
+                    info.shard_count = count;
+                    info.bytes_stored = bytes;
+                }
+                info.trust_score = self.immune.trust_of(&info.id);
+                if self.immune.is_quarantined(&info.id) && info.state != NodeState::Dead {
+                    info.state = NodeState::Quarantined;
+                }
+                info
+            })
+            .collect();
+        list.sort_by(|a, b| a.id.cmp(&b.id));
+        list
+    }
+
+    /// Chaos control: kill a host in the hive to test availability & autonomous Macrophage healing.
+    pub fn kill_node(&self, node_id: &str) -> Result<NodeInfo> {
+        let mut entry = self
+            .peers
+            .get_mut(node_id)
+            .ok_or_else(|| S3FlyError::InvalidArgument(format!("unknown host '{node_id}'")))?;
+        entry.info.state = NodeState::Dead;
+        entry.info.incarnation += 1;
+        let info = entry.info.clone();
+        drop(entry);
+        self.emit_event(
+            OrganismEventKind::NodeDead,
+            node_id,
+            format!("Host {node_id} went offline — Macrophages queued for shard regeneration"),
+        );
+        Ok(info)
+    }
+
+    /// Revive a dead or quarantined host back into the live hive.
+    pub fn revive_node(&self, node_id: &str) -> Result<NodeInfo> {
+        let mut entry = self
+            .peers
+            .get_mut(node_id)
+            .ok_or_else(|| S3FlyError::InvalidArgument(format!("unknown host '{node_id}'")))?;
+        entry.info.state = NodeState::Alive;
+        entry.info.last_heartbeat = Utc::now();
+        entry.info.incarnation += 1;
+        entry.info.trust_score = 1.0;
+        let info = entry.info.clone();
+        drop(entry);
+        self.immune.rehabilitate_node(node_id);
+        self.emit_event(
+            OrganismEventKind::NodeRevived,
+            node_id,
+            format!("Host {node_id} revived and rejoined active swarm routing"),
+        );
+        Ok(info)
+    }
+
+    /// Chaos control: corrupt a real on-disk shard in an alive host to prove BLAKE3 bit-rot
+    /// immunity + Reed-Solomon reconstruction + Macrophage self-repair!
+    pub fn inject_bit_rot(&self) -> Result<BitRotInjectionResult> {
+        let live_objects = self.metadata.all_live_objects();
+        for obj in live_objects {
+            for shard in &obj.shards {
+                for node_id in &shard.assigned_nodes {
+                    if let Some(peer) = self.peers.get(node_id) {
+                        if peer.info.state == NodeState::Alive
+                            && peer.inject_bit_rot(&shard.blake3_hash).unwrap_or(false)
+                        {
+                            self.emit_event(
+                                OrganismEventKind::BitRotDetected,
+                                node_id,
+                                format!(
+                                    "Chaos bit-rot injected on {node_id} shard {}.. ({}/{})",
+                                    &shard.blake3_hash[..8],
+                                    obj.bucket,
+                                    obj.key
+                                ),
+                            );
+                            return Ok(BitRotInjectionResult {
+                                injected: true,
+                                node_id: Some(node_id.clone()),
+                                shard_hash: Some(shard.blake3_hash.clone()),
+                                object_key: Some(format!("{}/{}", obj.bucket, obj.key)),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(BitRotInjectionResult {
+            injected: false,
+            node_id: None,
+            shard_hash: None,
+            object_key: None,
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // Bucket APIs
+    // -------------------------------------------------------------------------
+
+    pub fn create_bucket(&self, name: &str) -> Result<BucketConfig> {
+        let profile = self.cortex.genome().recommended_profile;
+        self.metadata.create_bucket(name, profile)
+    }
+
+    pub fn delete_bucket(&self, name: &str) -> Result<()> {
+        self.metadata.delete_bucket(name)
+    }
+
+    pub fn get_bucket(&self, name: &str) -> Result<BucketConfig> {
+        self.metadata.get_bucket(name)
+    }
+
+    pub fn list_buckets(&self) -> Vec<BucketConfig> {
+        self.metadata.list_buckets()
+    }
+
+    pub fn set_bucket_versioning(&self, name: &str, v: VersioningState) -> Result<()> {
+        self.metadata.set_bucket_versioning(name, v)
+    }
+
+    pub fn set_bucket_encryption(&self, name: &str, e: EncryptionConfig) -> Result<()> {
+        self.metadata.set_bucket_encryption(name, e)
+    }
+
+    pub fn set_bucket_lifecycle(&self, name: &str, rules: Vec<LifecycleRule>) -> Result<()> {
+        self.metadata.set_bucket_lifecycle(name, rules)
+    }
+
+    pub fn set_bucket_tags(&self, name: &str, tags: BTreeMap<String, String>) -> Result<()> {
+        self.metadata.set_bucket_tags(name, tags)
+    }
+
+    pub fn set_bucket_policy(&self, name: &str, policy: Option<String>) -> Result<()> {
+        self.metadata.set_bucket_policy(name, policy)
+    }
+
+    pub fn set_bucket_cors(&self, name: &str, rules: Vec<CorsRule>) -> Result<()> {
+        self.metadata.set_bucket_cors(name, rules)
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Data Plane: PUT (SSE-S3 + RS(k,m) + Parallel Swarm Scatter)
+    // -------------------------------------------------------------------------
+
+    pub async fn put_object(
+        &self,
+        bucket: &str,
+        key: &str,
+        data: Bytes,
+        content_type: String,
+        user_metadata: BTreeMap<String, String>,
+        override_etag: Option<String>,
+    ) -> Result<ObjectMetadata> {
+        let started = Instant::now();
+        let bucket_cfg = self.metadata.get_bucket(bucket)?;
+        let version_id = match bucket_cfg.versioning {
+            VersioningState::Enabled => Uuid::new_v4().to_string(),
+            _ => "null".to_string(),
+        };
+
+        let etag = override_etag.unwrap_or_else(|| md5_etag(&data));
+        let original_size = data.len() as u64;
+
+        // 1. Optional SSE-S3 AES-256-GCM authenticated encryption
+        let (payload_to_encode, encrypted, sse_nonce) = if bucket_cfg.encryption.enabled {
+            let aad = format!("{bucket}/{key}/{version_id}");
+            let (ct, nonce) = self.sse_key.encrypt(aad.as_bytes(), &data)?;
+            (ct, true, Some(nonce))
+        } else {
+            (data.to_vec(), false, None)
+        };
+
+        // 2. Reed-Solomon RS(k, m) erasure encoding
+        let profile = bucket_cfg.erasure_profile;
+        let encoded = erasure::encode(profile, &payload_to_encode)?;
+
+        // 3. HRW failure-domain placement across alive peers
+        let all_nodes = self.list_nodes();
+        let placement_key = format!("{bucket}/{key}#{version_id}");
+        let selected = select_placement_nodes(&placement_key, &all_nodes, profile.total_shards());
+        if selected.is_empty() {
+            return Err(S3FlyError::QuorumUnavailable(
+                "no alive hosts available in hive".into(),
+            ));
+        }
+
+        // 4. Parallel scatter of all k+m shards across selected hosts
+        let mut futs = FuturesUnordered::new();
+        let mut shard_descriptors = vec![None; profile.total_shards()];
+
+        for (idx, shard_bytes) in encoded.shards.into_iter().enumerate() {
+            let target_node = &selected[idx % selected.len()];
+            let node_id = target_node.id.clone();
+            let hash = encoded.shard_hashes[idx].clone();
+            let shard_len = shard_bytes.len();
+            let peer = self
+                .peers
+                .get(&node_id)
+                .map(|p| p.value().clone())
+                .ok_or_else(|| S3FlyError::Internal(format!("missing peer handle {node_id}")))?;
+
+            futs.push(tokio::spawn(async move {
+                let res = peer.put_shard(&hash, &shard_bytes).await;
+                (idx, node_id, hash, shard_len, res)
+            }));
+        }
+
+        let mut successes = 0usize;
+        while let Some(joined) = futs.next().await {
+            let (idx, node_id, hash, shard_len, res) =
+                joined.map_err(|e| S3FlyError::Internal(e.to_string()))?;
+            match res {
+                Ok(rtt_ms) => {
+                    successes += 1;
+                    self.update_peer_rtt(&node_id, rtt_ms, true);
+                    shard_descriptors[idx] = Some(ShardDescriptor {
+                        index: idx,
+                        is_parity: idx >= profile.data_shards,
+                        blake3_hash: hash,
+                        size: shard_len,
+                        assigned_nodes: vec![node_id],
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!("shard {idx} write to {node_id} failed: {e}");
+                    self.update_peer_rtt(&node_id, 500.0, false);
+                    shard_descriptors[idx] = Some(ShardDescriptor {
+                        index: idx,
+                        is_parity: idx >= profile.data_shards,
+                        blake3_hash: hash,
+                        size: shard_len,
+                        assigned_nodes: Vec::new(),
+                    });
+                }
+            }
+        }
+
+        if successes < profile.data_shards {
+            return Err(S3FlyError::QuorumUnavailable(format!(
+                "write quorum failed: only {successes}/{} shards persisted",
+                profile.data_shards
+            )));
+        }
+
+        let now = Utc::now();
+        let meta = ObjectMetadata {
+            bucket: bucket.to_string(),
+            key: key.to_string(),
+            version_id: version_id.clone(),
+            is_delete_marker: false,
+            is_latest: true,
+            size: original_size,
+            etag,
+            content_type,
+            blake3_root: encoded.blake3_root,
+            user_metadata,
+            tags: BTreeMap::new(),
+            storage_class: "STANDARD".to_string(),
+            encrypted,
+            sse_nonce,
+            created_at: now,
+            erasure_profile: profile,
+            encoded_payload_len: encoded.original_len,
+            shards: shard_descriptors.into_iter().flatten().collect(),
+            access_count: 0,
+            last_accessed: now,
+        };
+
+        let saved = self.metadata.put_object_meta(meta)?;
+        // Warm L1 cache immediately for read-after-write sub-millisecond latency!
+        let ckey = HotCache::make_key(bucket, key, &saved.version_id);
+        self.cache.insert(ckey, data);
+        self.latency.record_write(started.elapsed().as_secs_f64() * 1000.0);
+        Ok(saved)
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Data Plane: GET (L1 Cache + Hedged Speculative Quorum Read + Mitosis)
+    // -------------------------------------------------------------------------
+
+    pub async fn get_object(
+        self: &Arc<Self>,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+    ) -> Result<(ObjectMetadata, Bytes)> {
+        let started = Instant::now();
+        let meta = self.metadata.get_object_meta(bucket, key, version_id)?;
+        let cache_key = HotCache::make_key(bucket, key, &meta.version_id);
+        let hits = self
+            .metadata
+            .record_object_access(bucket, key, &meta.version_id);
+
+        // Fast Path 1: L1 Hot Cache (microsecond latency!)
+        if let Some(cached) = self.cache.get(&cache_key) {
+            self.latency.record_read(started.elapsed().as_secs_f64() * 1000.0);
+            self.maybe_trigger_viral_mitosis(&meta, hits).await;
+            return Ok((meta, cached));
+        }
+
+        // Fast Path 2: Hedged Speculative Quorum Read across highest-pheromone peers!
+        // Launch `k + h` shard fetches concurrently; reconstruct the instant ANY `k`
+        // cryptographically BLAKE3-verified shards arrive!
+        let profile = meta.erasure_profile;
+        let genome = self.cortex.genome();
+        let total_shards = meta.shards.len();
+        let desired_fanout = (profile.data_shards + genome.hedged_read_fanout).min(total_shards);
+
+        // Build ranked shard candidates (prefer shards hosted on lowest-RTT, highest-trust alive peers)
+        let mut shard_candidates: Vec<(usize, String, PeerHandle, f64)> = Vec::new();
+        for shard in &meta.shards {
+            let mut best_peer: Option<(PeerHandle, f64)> = None;
+            for nid in &shard.assigned_nodes {
+                if let Some(p) = self.peers.get(nid) {
+                    let info = &p.info;
+                    let trust = self.immune.trust_of(&info.id);
+                    if info.state == NodeState::Alive && !self.immune.is_quarantined(&info.id) {
+                        let score = trust / (1.0 + info.ewma_rtt_ms / 10.0) * (0.4 + 0.6 * info.pheromone_score);
+                        if best_peer.as_ref().map(|(_, s)| score > *s).unwrap_or(true) {
+                            best_peer = Some((p.value().clone(), score));
+                        }
+                    }
+                }
+            }
+            if let Some((peer, score)) = best_peer {
+                shard_candidates.push((shard.index, shard.blake3_hash.clone(), peer, score));
+            }
+        }
+        shard_candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
+
+        let mut collected: Vec<Option<Vec<u8>>> = vec![None; total_shards];
+        let mut valid_count = 0usize;
+        let mut cursor = 0usize;
+
+        let mut in_flight = FuturesUnordered::new();
+
+        // Launch initial hedged batch (`k + h` peers in parallel)
+        while cursor < shard_candidates.len() && in_flight.len() < desired_fanout {
+            let (idx, hash, peer, _) = shard_candidates[cursor].clone();
+            cursor += 1;
+            in_flight.push(tokio::spawn(async move {
+                let res = peer.get_shard_raw(&hash).await;
+                (idx, hash, peer.info.id.clone(), res)
+            }));
+        }
+
+        let mut detected_corruption = false;
+
+        while let Some(joined) = in_flight.next().await {
+            if let Ok((idx, expected_hash, node_id, Ok((Some(bytes), rtt_ms)))) = joined {
+                // Cryptographic BLAKE3 verification catches silent bit-rot & Byzantine peers!
+                if blake3_hex(&bytes) == expected_hash {
+                    self.immune.record_valid_shard(&node_id);
+                    self.update_peer_rtt(&node_id, rtt_ms, true);
+                    if collected[idx].is_none() {
+                        collected[idx] = Some(bytes);
+                        valid_count += 1;
+                    }
+                    // Quorum reached — cut tail latency immediately without waiting for stragglers!
+                    if valid_count >= profile.data_shards {
+                        break;
+                    }
+                } else {
+                    // Immune defense: slash peer trust, quarantine if repeat offender!
+                    detected_corruption = true;
+                    let (new_trust, quarantined) =
+                        self.immune.record_corrupted_shard(&node_id, &expected_hash);
+                    self.update_peer_trust(&node_id, new_trust, quarantined);
+                    self.emit_event(
+                        if quarantined {
+                            OrganismEventKind::ByzantineQuarantine
+                        } else {
+                            OrganismEventKind::BitRotDetected
+                        },
+                        &node_id,
+                        format!(
+                            "Shard {}.. failed BLAKE3 on {node_id} (trust={new_trust:.2}); bypassing via RS quorum",
+                            &expected_hash[..8]
+                        ),
+                    );
+                }
+            } else if let Ok((_, _, node_id, _)) = joined {
+                self.update_peer_rtt(&node_id, 250.0, false);
+            }
+
+            // If we still need more valid shards, pull another backup peer from the ranked list!
+            if valid_count < profile.data_shards && cursor < shard_candidates.len() {
+                let (idx, hash, peer, _) = shard_candidates[cursor].clone();
+                cursor += 1;
+                in_flight.push(tokio::spawn(async move {
+                    let res = peer.get_shard_raw(&hash).await;
+                    (idx, hash, peer.info.id.clone(), res)
+                }));
+            }
+        }
+
+        let expected_hashes: Vec<String> = meta.shards.iter().map(|s| s.blake3_hash.clone()).collect();
+        let outcome = erasure::decode(
+            profile,
+            meta.encoded_payload_len,
+            collected,
+            Some(&expected_hashes),
+        )?;
+
+        // Decrypt SSE-S3 AES-256-GCM if enabled
+        let plaintext = if meta.encrypted {
+            let nonce = meta
+                .sse_nonce
+                .as_deref()
+                .ok_or_else(|| S3FlyError::Crypto("missing SSE nonce".into()))?;
+            let aad = format!("{}/{}/{}", meta.bucket, meta.key, meta.version_id);
+            self.sse_key.decrypt(aad.as_bytes(), &outcome.data, nonce)?
+        } else {
+            outcome.data
+        };
+
+        let bytes = Bytes::from(plaintext);
+        self.cache.insert(cache_key, bytes.clone());
+        self.latency.record_read(started.elapsed().as_secs_f64() * 1000.0);
+
+        // If corruption was caught mid-read, trigger background Macrophage tissue repair immediately!
+        if detected_corruption {
+            let org = Arc::clone(self);
+            tokio::spawn(async move {
+                let _ = org.heal_swarm().await;
+            });
+        }
+
+        self.maybe_trigger_viral_mitosis(&meta, hits).await;
+        Ok((meta, bytes))
+    }
+
+    pub async fn copy_object(
+        self: &Arc<Self>,
+        src_bucket: &str,
+        src_key: &str,
+        dst_bucket: &str,
+        dst_key: &str,
+    ) -> Result<ObjectMetadata> {
+        let (src_meta, bytes) = self.get_object(src_bucket, src_key, None).await?;
+        self.put_object(
+            dst_bucket,
+            dst_key,
+            bytes,
+            src_meta.content_type,
+            src_meta.user_metadata,
+            None,
+        )
+        .await
+    }
+
+    pub fn head_object(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+    ) -> Result<ObjectMetadata> {
+        self.metadata.get_object_meta(bucket, key, version_id)
+    }
+
+    pub fn delete_object(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+        client_id: &str,
+    ) -> Result<(bool, Option<String>)> {
+        let shield_triggered = self.immune.evaluate_delete_burst(bucket, client_id);
+        if shield_triggered {
+            self.emit_event(
+                OrganismEventKind::RansomwareShield,
+                &self.local_node_id,
+                format!(
+                    "Ransomware mass-delete shield activated on bucket '{bucket}' for client {client_id} — preserving data via soft DeleteMarker"
+                ),
+            );
+        }
+        self.cache.invalidate_prefix(&format!("{bucket}/{key}#"));
+        self.metadata
+            .delete_object(bucket, key, version_id, shield_triggered)
+    }
+
+    pub fn list_objects_v2(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        delimiter: Option<&str>,
+        max_keys: usize,
+        continuation_token: Option<&str>,
+    ) -> Result<ListObjectsResult> {
+        self.metadata
+            .list_objects_v2(bucket, prefix, delimiter, max_keys, continuation_token)
+    }
+
+    pub fn list_object_versions(&self, bucket: &str, prefix: &str) -> Result<Vec<ObjectMetadata>> {
+        self.metadata.list_object_versions(bucket, prefix)
+    }
+
+    pub fn set_object_tags(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+        tags: BTreeMap<String, String>,
+    ) -> Result<()> {
+        self.metadata.set_object_tags(bucket, key, version_id, tags)
+    }
+
+    // -------------------------------------------------------------------------
+    // Multipart Upload APIs
+    // -------------------------------------------------------------------------
+
+    pub fn create_multipart_upload(
+        &self,
+        bucket: &str,
+        key: &str,
+        content_type: String,
+        user_metadata: BTreeMap<String, String>,
+    ) -> Result<MultipartUpload> {
+        self.metadata
+            .create_multipart_upload(bucket, key, content_type, user_metadata)
+    }
+
+    pub fn upload_part(
+        &self,
+        upload_id: &str,
+        part_number: u32,
+        data: &[u8],
+    ) -> Result<MultipartPart> {
+        self.metadata.put_multipart_part(upload_id, part_number, data)
+    }
+
+    pub async fn complete_multipart_upload(
+        &self,
+        upload_id: &str,
+        parts: &[(u32, String)],
+    ) -> Result<ObjectMetadata> {
+        let (upload, bytes, final_etag) = self.metadata.assemble_multipart_upload(upload_id, parts)?;
+        self.put_object(
+            &upload.bucket,
+            &upload.key,
+            Bytes::from(bytes),
+            upload.content_type,
+            upload.user_metadata,
+            Some(final_etag),
+        )
+        .await
+    }
+
+    pub fn abort_multipart_upload(&self, upload_id: &str) -> Result<()> {
+        self.metadata.abort_multipart_upload(upload_id)
+    }
+
+    pub fn list_multipart_uploads(&self, bucket: &str) -> Result<Vec<MultipartUpload>> {
+        self.metadata.list_multipart_uploads(bucket)
+    }
+
+    pub fn get_multipart_upload(&self, upload_id: &str) -> Result<MultipartUpload> {
+        self.metadata.get_multipart_upload(upload_id)
+    }
+
+    // -------------------------------------------------------------------------
+    // Viral Mitosis: Hot-Key Edge Cloning
+    // -------------------------------------------------------------------------
+
+    async fn maybe_trigger_viral_mitosis(&self, meta: &ObjectMetadata, hits: u64) {
+        let threshold = self.cortex.genome().mitosis_access_threshold;
+        if hits == 0 || hits % threshold != 0 {
+            return;
+        }
+        // Check if first data shard can be cloned to an additional fastest peer not yet holding it
+        let Some(shard) = meta.shards.first() else {
+            return;
+        };
+        if shard.assigned_nodes.len() >= 3 {
+            return;
+        }
+
+        let nodes = self.list_nodes();
+        let node_refs: Vec<&NodeInfo> = nodes
+            .iter()
+            .filter(|n| !shard.assigned_nodes.contains(&n.id))
+            .collect();
+        let ranked = rank_peers_for_read(&node_refs);
+        let Some(target) = ranked.first() else {
+            return;
+        };
+
+        // Read shard from an existing healthy holder and clone it onto `target`
+        let mut shard_bytes = None;
+        for holder in &shard.assigned_nodes {
+            let Some(p) = self.peers.get(holder).map(|e| e.value().clone()) else {
+                continue;
+            };
+            if let Ok((Some(bytes), _)) = p.get_shard_raw(&shard.blake3_hash).await {
+                if blake3_hex(&bytes) == shard.blake3_hash {
+                    shard_bytes = Some(bytes);
+                    break;
+                }
+            }
+        }
+        if let Some(bytes) = shard_bytes {
+            let target_peer = self.peers.get(&target.id).map(|e| e.value().clone());
+            if let Some(target_peer) = target_peer {
+                if target_peer.put_shard(&shard.blake3_hash, &bytes).await.is_ok() {
+                    let mut new_holders = shard.assigned_nodes.clone();
+                    new_holders.push(target.id.clone());
+                    let _ = self.metadata.update_object_shards(
+                        &meta.bucket,
+                        &meta.key,
+                        &meta.version_id,
+                        shard.index,
+                        new_holders,
+                    );
+                    self.viral_mitosis_clones.fetch_add(1, Ordering::Relaxed);
+                    self.emit_event(
+                        OrganismEventKind::ViralMitosis,
+                        &target.id,
+                        format!(
+                            "Hot object {}/{} ({hits} reads) underwent mitosis -> cloned shard #0 to edge host {}",
+                            meta.bucket, meta.key, target.id
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Macrophage Self-Healing & Continuous Bit-Rot Scrubber
+    // -------------------------------------------------------------------------
+
+    /// Scan all live objects, verify every shard's BLAKE3 digest & host liveness,
+    /// reconstruct missing/corrupt shards via Reed-Solomon, and re-home them onto healthy hosts!
+    pub async fn heal_swarm(&self) -> Result<HealReport> {
+        let objects = self.metadata.all_live_objects();
+        let all_nodes = self.list_nodes();
+        let alive_nodes: Vec<NodeInfo> = all_nodes.into_iter().filter(|n| n.is_routable()).collect();
+
+        let mut report = HealReport {
+            objects_scanned: objects.len(),
+            shards_checked: 0,
+            bit_rot_found: 0,
+            shards_healed: 0,
+            unrecoverable_objects: 0,
+        };
+
+        for obj in objects {
+            let total = obj.shards.len();
+            if total == 0 {
+                continue;
+            }
+            let mut slots: Vec<Option<Vec<u8>>> = vec![None; total];
+            let mut needs_heal: Vec<(usize, Option<NodeId>)> = Vec::new();
+            let expected_hashes: Vec<String> = obj.shards.iter().map(|s| s.blake3_hash.clone()).collect();
+
+            for shard in &obj.shards {
+                report.shards_checked += 1;
+                let mut found_valid = false;
+                let mut bit_rot_host: Option<NodeId> = None;
+
+                for nid in &shard.assigned_nodes {
+                    let Some(peer) = self.peers.get(nid).map(|p| p.value().clone()) else {
+                        continue;
+                    };
+                    if peer.info.state != NodeState::Alive || self.immune.is_quarantined(nid) {
+                        continue;
+                    }
+                    match peer.get_shard_raw(&shard.blake3_hash).await {
+                        Ok((Some(bytes), rtt)) => {
+                            if blake3_hex(&bytes) == shard.blake3_hash {
+                                self.update_peer_rtt(nid, rtt, true);
+                                slots[shard.index] = Some(bytes);
+                                found_valid = true;
+                                break;
+                            } else {
+                                report.bit_rot_found += 1;
+                                bit_rot_host = Some(nid.clone());
+                                let (new_trust, quarantined) =
+                                    self.immune.record_corrupted_shard(nid, &shard.blake3_hash);
+                                self.update_peer_trust(nid, new_trust, quarantined);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
+                if !found_valid {
+                    needs_heal.push((shard.index, bit_rot_host));
+                }
+            }
+
+            if needs_heal.is_empty() {
+                continue;
+            }
+
+            match erasure::heal_shards(obj.erasure_profile, slots, &expected_hashes) {
+                Ok((reconstructed, _)) => {
+                    for (idx, corrupt_host) in needs_heal {
+                        let shard_hash = &expected_hashes[idx];
+                        let bytes = &reconstructed[idx];
+
+                        // If a live host had bit-rot and isn't quarantined, heal it in-place;
+                        // otherwise re-home to an alive host not already holding other shards of this object.
+                        let target_id = if let Some(cid) = corrupt_host {
+                            if !self.immune.is_quarantined(&cid)
+                                && self
+                                    .peers
+                                    .get(&cid)
+                                    .map(|p| p.info.state == NodeState::Alive)
+                                    .unwrap_or(false)
+                            {
+                                Some(cid)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                        .or_else(|| {
+                            let used: std::collections::HashSet<&str> = obj
+                                .shards
+                                .iter()
+                                .flat_map(|s| s.assigned_nodes.iter().map(String::as_str))
+                                .collect();
+                            alive_nodes
+                                .iter()
+                                .find(|n| !used.contains(n.id.as_str()))
+                                .or_else(|| alive_nodes.get(idx % alive_nodes.len().max(1)))
+                                .map(|n| n.id.clone())
+                        });
+
+                        if let Some(tid) = target_id {
+                            let target_peer = self.peers.get(&tid).map(|p| p.value().clone());
+                            if let Some(peer) = target_peer {
+                                if peer.overwrite_healed_shard(shard_hash, bytes).await.is_ok() {
+                                    let _ = self.metadata.update_object_shards(
+                                        &obj.bucket,
+                                        &obj.key,
+                                        &obj.version_id,
+                                        idx,
+                                        vec![tid.clone()],
+                                    );
+                                    report.shards_healed += 1;
+                                    self.total_heals.fetch_add(1, Ordering::Relaxed);
+                                    self.emit_event(
+                                        OrganismEventKind::ShardHealed,
+                                        &tid,
+                                        format!(
+                                            "Macrophage regenerated shard #{idx} ({}..) of {}/{} onto healthy host {tid}",
+                                            &shard_hash[..8],
+                                            obj.bucket,
+                                            obj.key
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(_) => {
+                    report.unrecoverable_objects += 1;
+                }
+            }
+        }
+
+        Ok(report)
+    }
+
+    // -------------------------------------------------------------------------
+    // SWIM Gossip Heartbeats & Peer Sync
+    // -------------------------------------------------------------------------
+
+    pub async fn gossip_tick(&self) {
+        let remotes: Vec<(NodeId, PeerHandle)> = self
+            .peers
+            .iter()
+            .filter(|e| matches!(e.value().backend, PeerBackend::Remote { .. }))
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+
+        for (nid, peer) in remotes {
+            match peer.ping_rtt_ms().await {
+                Ok(rtt) => {
+                    self.update_peer_rtt(&nid, rtt, true);
+                    if let PeerBackend::Remote { base_url, client } = &peer.backend {
+                        let msg = self.build_gossip_message();
+                        let url = format!("{}/_peer/gossip", base_url.trim_end_matches('/'));
+                        if let Ok(resp) = client.post(&url).json(&msg).send().await {
+                            if let Ok(reply) = resp.json::<GossipMessage>().await {
+                                let _ = self.merge_gossip(reply);
+                            }
+                        }
+                    }
+                }
+                Err(_) => {
+                    if let Some(mut entry) = self.peers.get_mut(&nid) {
+                        match entry.info.state {
+                            NodeState::Alive => {
+                                entry.info.state = NodeState::Suspect;
+                                self.emit_event(
+                                    OrganismEventKind::NodeSuspected,
+                                    &nid,
+                                    format!("SWIM probe missed on {nid} -> marked Suspect"),
+                                );
+                            }
+                            NodeState::Suspect => {
+                                entry.info.state = NodeState::Dead;
+                                self.emit_event(
+                                    OrganismEventKind::NodeDead,
+                                    &nid,
+                                    format!("SWIM confirmed {nid} Dead -> healing queued"),
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn build_gossip_message(&self) -> GossipMessage {
+        let sender = self
+            .peers
+            .get(&self.local_node_id)
+            .map(|p| p.info.clone())
+            .unwrap_or_else(|| NodeInfo::new(&self.local_node_id, &self.bind_addr, "az-alpha"));
+        GossipMessage {
+            sender,
+            peers: self.list_nodes(),
+            catalog: self.metadata.export_snapshot(),
+        }
+    }
+
+    pub fn merge_gossip(&self, msg: GossipMessage) -> Result<usize> {
+        for peer in msg.peers {
+            if peer.id == self.local_node_id || peer.is_virtual {
+                continue;
+            }
+            if !self.peers.contains_key(&peer.id) {
+                self.join_remote_peer(&peer.id, &peer.addr, &peer.zone);
+            } else if let Some(mut existing) = self.peers.get_mut(&peer.id) {
+                if peer.incarnation > existing.info.incarnation {
+                    existing.info.state = peer.state;
+                    existing.info.incarnation = peer.incarnation;
+                }
+            }
+        }
+        self.metadata.merge_snapshot(msg.catalog)
+    }
+
+    // -------------------------------------------------------------------------
+    // AI Cortex Evolutionary Loop
+    // -------------------------------------------------------------------------
+
+    pub fn evolve_cortex(&self) -> CortexDecision {
+        let status = self.organism_status();
+        let metrics = OrganismMetrics {
+            p50_latency_ms: status.latency.p50_ms,
+            p99_latency_ms: status.latency.p99_ms,
+            cache_hit_rate: status.cache.hit_rate,
+            durability_nines: status.durability.durability_nines,
+            availability_nines: status.durability.availability_nines,
+            alive_nodes: status.alive_nodes,
+            total_nodes: status.total_nodes,
+            degraded_shards: status.degraded_shards,
+            bit_rot_events: status.immune.bit_rot_neutralized,
+            total_requests: status.latency.total_reads + status.latency.total_writes,
+        };
+
+        let decision = self.cortex.evolve_step(&metrics);
+
+        // Apply newly evolved DNA directly to live subsystems!
+        self.cache
+            .set_max_bytes(decision.genome.hot_cache_mb * 1024 * 1024);
+        self.immune
+            .set_rate_limit_rps(decision.genome.rate_limit_rps);
+
+        self.emit_event(
+            if decision.rolled_back {
+                OrganismEventKind::CortexRollback
+            } else {
+                OrganismEventKind::CortexMutation
+            },
+            &self.local_node_id,
+            format!(
+                "AI Cortex Gen #{}: {} (fitness {:.3} -> {:.3})",
+                decision.generation,
+                decision.rationale,
+                decision.fitness_before,
+                decision.fitness_after
+            ),
+        );
+
+        decision
+    }
+
+    /// Spawn autonomous background biological loops (SWIM Gossip, Macrophage Healing,
+    /// AI Cortex Evolution, and S3 Lifecycle Reaper).
+    pub fn spawn_background_loops(self: &Arc<Self>) -> Vec<JoinHandle<()>> {
+        let mut handles = Vec::new();
+
+        // 1. SWIM Gossip & Heartbeat loop
+        let org1 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(4));
+            loop {
+                interval.tick().await;
+                org1.gossip_tick().await;
+            }
+        }));
+
+        // 2. Macrophage Self-Healing & Bit-Rot Scrubber loop (cadence tuned by AI Cortex!)
+        let org2 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            loop {
+                let secs = org2.cortex.genome().scrub_interval_secs.clamp(5, 60);
+                tokio::time::sleep(Duration::from_secs(secs)).await;
+                let _ = org2.heal_swarm().await;
+            }
+        }));
+
+        // 3. AI Cortex Evolutionary Optimization loop
+        let org3 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(12));
+            interval.tick().await; // skip immediate tick at t=0
+            loop {
+                interval.tick().await;
+                org3.evolve_cortex();
+            }
+        }));
+
+        // 4. S3 Bucket Lifecycle Reaper
+        let org4 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            loop {
+                interval.tick().await;
+                if let Ok(reaped) = org4.metadata.apply_lifecycle_rules(Utc::now()) {
+                    if reaped > 0 {
+                        org4.emit_event(
+                            OrganismEventKind::LifecycleReaped,
+                            &org4.local_node_id,
+                            format!("Lifecycle reaper expired {reaped} aged object version(s)"),
+                        );
+                    }
+                }
+            }
+        }));
+
+        handles
+    }
+
+    // -------------------------------------------------------------------------
+    // Live Telemetry & SLA Computation
+    // -------------------------------------------------------------------------
+
+    pub fn organism_status(&self) -> OrganismStatus {
+        let nodes = self.list_nodes();
+        let total_nodes = nodes.len();
+        let alive_nodes = nodes.iter().filter(|n| n.state == NodeState::Alive).count();
+        let suspect_nodes = nodes.iter().filter(|n| n.state == NodeState::Suspect).count();
+        let dead_nodes = nodes.iter().filter(|n| n.state == NodeState::Dead).count();
+        let quarantined_nodes = nodes
+            .iter()
+            .filter(|n| n.state == NodeState::Quarantined)
+            .count();
+
+        let (bucket_count, object_count, total_logical_bytes) =
+            self.metadata.total_objects_and_bytes();
+        let total_shards_stored: usize = nodes.iter().map(|n| n.shard_count).sum();
+
+        // Count shards currently hosted on Dead or Quarantined nodes
+        let dead_ids: std::collections::HashSet<&str> = nodes
+            .iter()
+            .filter(|n| !n.is_routable())
+            .map(|n| n.id.as_str())
+            .collect();
+        let mut degraded_shards = 0usize;
+        for obj in self.metadata.all_live_objects() {
+            for s in &obj.shards {
+                if s.assigned_nodes.is_empty()
+                    || s.assigned_nodes
+                        .iter()
+                        .all(|id| dead_ids.contains(id.as_str()))
+                {
+                    degraded_shards += 1;
+                }
+            }
+        }
+
+        let genome = self.cortex.genome();
+        let effective_profile = if alive_nodes >= genome.recommended_profile.total_shards() {
+            genome.recommended_profile
+        } else {
+            // Reflect actual live parity margin if hosts are currently offline
+            let live_parity = genome
+                .recommended_profile
+                .parity_shards
+                .saturating_sub(dead_nodes + quarantined_nodes)
+                .max(1);
+            ErasureProfile {
+                data_shards: genome.recommended_profile.data_shards,
+                parity_shards: live_parity,
+            }
+        };
+
+        let mttr_hours = (genome.scrub_interval_secs as f64 / 15.0).clamp(0.25, 2.0);
+        let durability = compute_durability_report(effective_profile, 0.02, mttr_hours, 0.99);
+
+        OrganismStatus {
+            local_node_id: self.local_node_id.clone(),
+            bind_addr: self.bind_addr.clone(),
+            alive_nodes,
+            suspect_nodes,
+            dead_nodes,
+            quarantined_nodes,
+            total_nodes,
+            bucket_count,
+            object_count,
+            total_logical_bytes,
+            total_shards_stored,
+            degraded_shards,
+            total_heals: self.total_heals.load(Ordering::Relaxed),
+            viral_mitosis_clones: self.viral_mitosis_clones.load(Ordering::Relaxed),
+            durability,
+            latency: self.latency.snapshot(),
+            cache: self.cache.stats(),
+            immune: self.immune.status(),
+            cortex: self.cortex.status(),
+        }
+    }
+
+    fn update_peer_rtt(&self, node_id: &str, rtt_ms: f64, success: bool) {
+        if let Some(mut entry) = self.peers.get_mut(node_id) {
+            entry.info.ewma_rtt_ms = entry.info.ewma_rtt_ms * 0.7 + rtt_ms * 0.3;
+            entry.info.last_heartbeat = Utc::now();
+            if success {
+                entry.info.pheromone_score = (entry.info.pheromone_score * 0.85 + 0.15).min(1.0);
+                if entry.info.state == NodeState::Suspect {
+                    entry.info.state = NodeState::Alive;
+                }
+            } else {
+                entry.info.pheromone_score = (entry.info.pheromone_score * 0.75).max(0.05);
+            }
+        }
+    }
+
+    fn update_peer_trust(&self, node_id: &str, new_trust: f64, quarantined: bool) {
+        if let Some(mut entry) = self.peers.get_mut(node_id) {
+            entry.info.trust_score = new_trust;
+            if quarantined {
+                entry.info.state = NodeState::Quarantined;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ten_host_hive_survives_three_dead_nodes_and_bit_rot_then_self_heals() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-hive-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "bee-queen",
+            "127.0.0.1:9000",
+            "az-alpha",
+            9, // 10 total independent on-disk hosts -> RS(6, 4) > 11 nines!
+            "test-cluster-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+
+        hive.create_bucket("bio-vault").unwrap();
+        let payload = Bytes::from("Eleven nines bio-distributed S3-Fly payload! ".repeat(200));
+        let meta = hive
+            .put_object(
+                "bio-vault",
+                "dna/genome.bin",
+                payload.clone(),
+                "application/octet-stream".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(meta.shards.len(), 10);
+
+        // Flush L1 cache so GET must traverse the erasure-coded swarm
+        hive.cache.invalidate_prefix("bio-vault/");
+
+        // Kill 3 hosts + inject silent disk bit-rot on a 4th host = 4 simultaneous faults!
+        hive.kill_node("bee-host-01").unwrap();
+        hive.kill_node("bee-host-04").unwrap();
+        hive.kill_node("bee-host-07").unwrap();
+        let rot = hive.inject_bit_rot().unwrap();
+        assert!(rot.injected);
+
+        // Read MUST STILL SUCCEED via hedged quorum + BLAKE3 immune filter + RS(6,4) reconstruction!
+        let (_, recovered) = hive
+            .get_object("bio-vault", "dna/genome.bin", None)
+            .await
+            .unwrap();
+        assert_eq!(recovered, payload);
+
+        // Revive hosts & trigger Macrophage healing sweep
+        hive.revive_node("bee-host-01").unwrap();
+        hive.revive_node("bee-host-04").unwrap();
+        hive.revive_node("bee-host-07").unwrap();
+        let heal = hive.heal_swarm().await.unwrap();
+        assert!(heal.shards_healed >= 1);
+
+        // Trigger AI Cortex evolutionary optimization step
+        let decision = hive.evolve_cortex();
+        assert_eq!(decision.generation, 1);
+
+        let status = hive.organism_status();
+        assert!(status.durability.meets_eleven_nines);
+        assert!(status.durability.meets_four_nines_availability);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
