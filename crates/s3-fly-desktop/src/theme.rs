@@ -1,107 +1,153 @@
-use gpui::{div, prelude::*, px, rgb, Div, FontWeight};
+use gpui::{div, prelude::*, px, rgb, rgba, Div, FontWeight};
 
-// Discord Project Phoenix–inspired dark palette
-pub const BG_RAIL: u32 = 0x1e1f22;
-pub const BG_SIDEBAR: u32 = 0x2b2d31;
-pub const BG_CANVAS: u32 = 0x313338;
-pub const BG_CARD: u32 = 0x232428;
-pub const BG_ELEVATED: u32 = 0x383a40;
-pub const BG_HOVER: u32 = 0x404249;
-pub const BORDER: u32 = 0x1b1c1f;
+// =============================================================================
+// Obsidian Hive Design System — Restrained, high-craft native macOS dark chrome
+// Inspired by Linear, Zed, Raycast & Discord Project Phoenix (GPUI)
+// =============================================================================
 
-pub const BLURPLE: u32 = 0x5865f2;
-pub const BLURPLE_HOVER: u32 = 0x4752c4;
-pub const GREEN: u32 = 0x23a55a;
-pub const AMBER: u32 = 0xf0b232;
-pub const RED: u32 = 0xda373c;
-pub const CYAN: u32 = 0x00a8fc;
-pub const PURPLE: u32 = 0xa855f7;
+// Surface elevation ladder (subtle 1-step luminance shifts)
+pub const SURFACE_SIDEBAR: u32 = 0x0c0d10;
+pub const SURFACE_CANVAS: u32 = 0x111318;
+pub const SURFACE_CARD: u32 = 0x161920;
+pub const SURFACE_RAISED: u32 = 0x1d212b;
+pub const SURFACE_HOVER: u32 = 0x242936;
+pub const SURFACE_WELL: u32 = 0x0d0f14;
 
-pub const TEXT_PRIMARY: u32 = 0xf2f3f5;
-pub const TEXT_SECONDARY: u32 = 0xb5bac1;
-pub const TEXT_MUTED: u32 = 0x80848e;
+// Hairline borders
+pub const BORDER_SUBTLE: u32 = 0x1f2430;
+pub const BORDER_STRONG: u32 = 0x2d3446;
 
-pub fn pill(label: impl Into<String>, bg_hex: u32, text_hex: u32) -> Div {
+// Typography ink hierarchy
+pub const INK_PRIMARY: u32 = 0xf3f4f6;
+pub const INK_SECONDARY: u32 = 0x9ca3af;
+pub const INK_MUTED: u32 = 0x646c7d;
+
+// Single Primary Brand Accent (Electric Indigo)
+pub const ACCENT_PRIMARY: u32 = 0x6366f1;
+pub const ACCENT_PRIMARY_HOVER: u32 = 0x4f46e5;
+
+// Semantic foreground colors
+pub const SEM_GREEN: u32 = 0x34d399;
+pub const SEM_AMBER: u32 = 0xfbbf24;
+pub const SEM_RED: u32 = 0xfb7185;
+pub const SEM_CYAN: u32 = 0x38bdf8;
+pub const SEM_PURPLE: u32 = 0xc084fc;
+
+// Translucent semantic tints (RRGGBBAA) for calm, non-glaring chips
+pub const TINT_GREEN_BG: u32 = 0x10b9811e;
+pub const TINT_GREEN_BD: u32 = 0x10b98144;
+pub const TINT_INDIGO_BG: u32 = 0x6366f122;
+pub const TINT_INDIGO_BD: u32 = 0x6366f14a;
+pub const TINT_AMBER_BG: u32 = 0xf59e0b1e;
+pub const TINT_AMBER_BD: u32 = 0xf59e0b44;
+pub const TINT_RED_BG: u32 = 0xf43f5e1e;
+pub const TINT_RED_BD: u32 = 0xf43f5e44;
+pub const TINT_CYAN_BG: u32 = 0x0ea5e91e;
+pub const TINT_CYAN_BD: u32 = 0x0ea5e944;
+pub const TINT_PURPLE_BG: u32 = 0xa855f71e;
+pub const TINT_PURPLE_BD: u32 = 0xa855f744;
+
+/// Calm translucent semantic chip (Linear/Raycast style instead of neon solid blobs).
+pub fn soft_chip(label: impl Into<String>, bg_rgba: u32, bd_rgba: u32, ink_rgb: u32) -> Div {
     div()
         .px_2()
         .py(px(2.0))
-        .rounded(px(999.0))
-        .bg(rgb(bg_hex))
-        .text_color(rgb(text_hex))
+        .rounded(px(6.0))
+        .bg(rgba(bg_rgba))
+        .border_1()
+        .border_color(rgba(bd_rgba))
+        .text_color(rgb(ink_rgb))
         .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .child(label.into())
 }
 
-pub fn metric_card(title: &str, value: String, subtitle: String, accent: u32) -> Div {
+/// Neutral quiet tag chip for metadata like sizes, zones, or RS profile.
+pub fn neutral_chip(label: impl Into<String>) -> Div {
+    div()
+        .px_2()
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .bg(rgb(SURFACE_RAISED))
+        .border_1()
+        .border_color(rgb(BORDER_SUBTLE))
+        .text_color(rgb(INK_SECONDARY))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into())
+}
+
+/// Clean elevated KPI stat tile with generous breathing room.
+pub fn stat_tile(label: &str, value: String, detail: String, dot_rgb: u32) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w(px(160.0))
-        .p_3()
-        .rounded_lg()
-        .bg(rgb(BG_CARD))
+        .px_4()
+        .py_3()
+        .rounded(px(10.0))
+        .bg(rgb(SURFACE_CARD))
         .border_1()
-        .border_color(rgb(BORDER))
-        .gap_1()
+        .border_color(rgb(BORDER_SUBTLE))
+        .gap(px(6.0))
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .justify_between()
+                .gap_2()
+                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(rgb(dot_rgb)))
                 .child(
                     div()
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_MUTED))
-                        .child(title.to_string()),
-                )
-                .child(div().w(px(8.0)).h(px(8.0)).rounded(px(99.0)).bg(rgb(accent))),
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(INK_MUTED))
+                        .child(label.to_string()),
+                ),
         )
         .child(
             div()
                 .text_xl()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(TEXT_PRIMARY))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(INK_PRIMARY))
                 .child(value),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(TEXT_SECONDARY))
-                .child(subtitle),
+                .text_color(rgb(INK_SECONDARY))
+                .child(detail),
         )
 }
 
-pub fn progress_bar(ratio: f64, fill_hex: u32) -> Div {
-    let pct = (ratio.clamp(0.0, 1.0) * 100.0) as f32;
+/// Clean surface panel container.
+pub fn panel() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(12.0))
+        .bg(rgb(SURFACE_CARD))
+        .border_1()
+        .border_color(rgb(BORDER_SUBTLE))
+}
+
+/// Slim, refined progress meter.
+pub fn progress_meter(ratio: f64, fill_rgb: u32) -> Div {
+    let clamped = ratio.clamp(0.0, 1.0) as f32;
     div()
         .w_full()
-        .h(px(6.0))
-        .rounded(px(99.0))
-        .bg(rgb(BG_RAIL))
+        .h(px(5.0))
+        .rounded_full()
+        .bg(rgb(SURFACE_WELL))
         .overflow_hidden()
         .child(
             div()
                 .h_full()
-                .w(gpui::relative(pct / 100.0))
-                .rounded(px(99.0))
-                .bg(rgb(fill_hex)),
+                .w(gpui::relative(clamped))
+                .rounded_full()
+                .bg(rgb(fill_rgb)),
         )
-}
-
-pub fn card_container() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .p_4()
-        .rounded_lg()
-        .bg(rgb(BG_CARD))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .gap_3()
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -110,12 +156,26 @@ pub fn format_bytes(bytes: u64) -> String {
     const GB: f64 = MB * 1024.0;
     let b = bytes as f64;
     if b >= GB {
-        format!("{:.2} GiB", b / GB)
+        format!("{:.2} GB", b / GB)
     } else if b >= MB {
-        format!("{:.2} MiB", b / MB)
+        format!("{:.2} MB", b / MB)
     } else if b >= KB {
-        format!("{:.1} KiB", b / KB)
+        format!("{:.1} KB", b / KB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+pub fn file_kind_label(key: &str) -> (&'static str, u32) {
+    let ext = key.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" => ("IMG", SEM_PURPLE),
+        "mp4" | "mov" | "mkv" | "webm" => ("VID", SEM_RED),
+        "mp3" | "wav" | "flac" | "m4a" => ("AUD", SEM_AMBER),
+        "pdf" => ("PDF", SEM_RED),
+        "json" | "yaml" | "yml" | "toml" | "xml" | "csv" => ("DAT", SEM_CYAN),
+        "rs" | "ts" | "js" | "py" | "go" | "md" | "txt" | "log" => ("TXT", SEM_GREEN),
+        "zip" | "tar" | "gz" | "zst" => ("ARC", SEM_AMBER),
+        _ => ("BIN", INK_SECONDARY),
     }
 }
