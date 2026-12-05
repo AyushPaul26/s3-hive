@@ -1,0 +1,25 @@
+[package]
+name = "s3-fly-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "s3-fly-desktop"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+s3-fly-core.workspace = true
+s3-fly-cortex.workspace = true
+s3-fly-immune.workspace = true
+s3-fly-server.workspace = true
+s3-fly-storage.workspace = true
+s3-fly-swarm.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
