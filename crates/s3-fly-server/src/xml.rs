@@ -476,3 +476,32 @@ pub fn parse_cors_xml(xml: &str) -> Vec<CorsRule> {
     }
     rules
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_parsers_roundtrip_tags_lifecycle_cors_and_multipart_parts() {
+        let tags_in = "<Tagging><TagSet><Tag><Key>tier</Key><Value>11-nines</Value></Tag></TagSet></Tagging>";
+        let tags = parse_tags_xml(tags_in);
+        assert_eq!(tags.get("tier").map(String::as_str), Some("11-nines"));
+        assert!(tagging_xml(&tags).contains("<Value>11-nines</Value>"));
+
+        let lc_in = "<LifecycleConfiguration><Rule><ID>r1</ID><Filter><Prefix>tmp/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>7</Days></Expiration></Rule></LifecycleConfiguration>";
+        let lc = parse_lifecycle_xml(lc_in);
+        assert_eq!(lc.len(), 1);
+        assert_eq!(lc[0].prefix, "tmp/");
+        assert_eq!(lc[0].expiration_days, Some(7));
+
+        let cors_in = "<CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>";
+        let cors = parse_cors_xml(cors_in);
+        assert_eq!(cors.len(), 1);
+        assert_eq!(cors[0].max_age_seconds, Some(3600));
+
+        let parts = parse_complete_parts_xml(
+            "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"aaa\"</ETag></Part></CompleteMultipartUpload>",
+        );
+        assert_eq!(parts, vec![(1, "aaa".to_string())]);
+    }
+}
