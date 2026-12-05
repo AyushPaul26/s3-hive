@@ -1,73 +1,104 @@
 use gpui::{div, point, prelude::*, px, rgb, rgba, BoxShadow, Div, FontWeight};
 
 // =============================================================================
-// Aero Hive 3D Design System
-// Velvet cosmic-plum surfaces (JetBrains Toolbox) + Spatial glass & aurora
-// (Apple Arcade) + Calm structural clarity (MongoDB Compass)
+// S3-Hive Executive Slate-Obsidian Design System
+// Calm neutral dark surfaces, crisp 1px specular borders, disciplined accents
 // =============================================================================
 
-// Surface elevation ladder (velvet cosmic-obsidian — never dead flat gray)
-pub const VOID_BASE: u32 = 0x0b0a12;
-pub const SURFACE_RAIL: u32 = 0x100f1b;
-pub const SURFACE_CANVAS: u32 = 0x12111f;
-pub const SURFACE_CARD: u32 = 0x181728;
-pub const SURFACE_ELEVATED: u32 = 0x211f35;
-pub const SURFACE_WELL: u32 = 0x0e0d18;
+// Surface elevation ladder (refined obsidian-slate — crisp, high contrast, calm)
+pub const VOID_BASE: u32 = 0x09090d;
+pub const SURFACE_RAIL: u32 = 0x0e0e14;
+pub const SURFACE_CANVAS: u32 = 0x111118;
+pub const SURFACE_CARD: u32 = 0x16161f;
+pub const SURFACE_ELEVATED: u32 = 0x1d1d28;
+pub const SURFACE_WELL: u32 = 0x0c0c12;
 
-// Translucent glass surfaces (RRGGBBAA)
-pub const GLASS_NAV_BG: u32 = 0x1f1d34d8;
-pub const GLASS_ACTIVE_PILL: u32 = 0xffffff22;
-pub const GLASS_BTN_BG: u32 = 0xffffff0e;
-pub const GLASS_BTN_HOVER: u32 = 0xffffff1a;
+// Translucent interactive button surfaces (RRGGBBAA)
+pub const GLASS_BTN_BG: u32 = 0xffffff0b;
+pub const GLASS_BTN_HOVER: u32 = 0xffffff16;
 
 // Specular hairline rim borders (RRGGBBAA)
 pub const RIM_SUBTLE: u32 = 0xffffff12;
-pub const RIM_MEDIUM: u32 = 0xffffff22;
+pub const RIM_MEDIUM: u32 = 0xffffff20;
 
 // High-contrast legible ink hierarchy
-pub const INK_PRIMARY: u32 = 0xf5f6fa;
-pub const INK_SECONDARY: u32 = 0xb2b4c8;
-pub const INK_MUTED: u32 = 0x7a7d99;
+pub const INK_PRIMARY: u32 = 0xf4f5f8;
+pub const INK_SECONDARY: u32 = 0xa9adbf;
+pub const INK_MUTED: u32 = 0x6f7389;
 
-// Purposeful vibrant brand & semantic accents
-pub const ACCENT_BLUE: u32 = 0x4f7cff;
-pub const ACCENT_BLUE_HOVER: u32 = 0x3d68eb;
-pub const ACCENT_HONEY: u32 = 0xfbbf24;
-pub const ACCENT_EMERALD: u32 = 0x34d399;
-pub const ACCENT_CYAN: u32 = 0x38bdf8;
-pub const ACCENT_VIOLET: u32 = 0xc084fc;
-pub const ACCENT_ROSE: u32 = 0xfb7185;
+// Purposeful brand & semantic accents
+pub const ACCENT_BLUE: u32 = 0x5b7cfa;
+pub const ACCENT_BLUE_HOVER: u32 = 0x4a6be8;
+pub const ACCENT_HONEY: u32 = 0xf2b84b;
+pub const ACCENT_EMERALD: u32 = 0x3ccf91;
+pub const ACCENT_CYAN: u32 = 0x4cb8f0;
+pub const ACCENT_VIOLET: u32 = 0xa98bf5;
+pub const ACCENT_ROSE: u32 = 0xf2697f;
 
 // Soft translucent semantic tints (RRGGBBAA)
-pub const TINT_GREEN_BG: u32 = 0x10b98122;
-pub const TINT_GREEN_BD: u32 = 0x34d39955;
-pub const TINT_BLUE_BG: u32 = 0x4f7cff24;
-pub const TINT_BLUE_BD: u32 = 0x4f7cff66;
-pub const TINT_GOLD_BG: u32 = 0xf59e0b22;
-pub const TINT_GOLD_BD: u32 = 0xfbbf2458;
-pub const TINT_RED_BG: u32 = 0xf43f5e22;
-pub const TINT_RED_BD: u32 = 0xfb718555;
-pub const TINT_CYAN_BG: u32 = 0x0ea5e922;
-pub const TINT_CYAN_BD: u32 = 0x38bdf855;
-pub const TINT_VIOLET_BG: u32 = 0xa855f724;
-pub const TINT_VIOLET_BD: u32 = 0xc084fc58;
+pub const TINT_GREEN_BG: u32 = 0x3ccf911e;
+pub const TINT_GREEN_BD: u32 = 0x3ccf914d;
+pub const TINT_BLUE_BG: u32 = 0x5b7cfa20;
+pub const TINT_BLUE_BD: u32 = 0x5b7cfa58;
+pub const TINT_GOLD_BG: u32 = 0xf2b84b1e;
+pub const TINT_GOLD_BD: u32 = 0xf2b84b4d;
+pub const TINT_RED_BG: u32 = 0xf2697f1e;
+pub const TINT_RED_BD: u32 = 0xf2697f4d;
+pub const TINT_CYAN_BG: u32 = 0x4cb8f01e;
+pub const TINT_CYAN_BD: u32 = 0x4cb8f04d;
+pub const TINT_VIOLET_BG: u32 = 0xa98bf520;
+pub const TINT_VIOLET_BD: u32 = 0xa98bf550;
 
 pub fn card_shadows() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: rgba(0x00000048).into(),
-        offset: point(px(0.0), px(8.0)),
-        blur_radius: px(22.0),
+        color: rgba(0x00000038).into(),
+        offset: point(px(0.0), px(4.0)),
+        blur_radius: px(16.0),
         spread_radius: px(-2.0),
     }]
 }
 
 pub fn float_shadows() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: rgba(0x00000066).into(),
+        color: rgba(0x00000058).into(),
         offset: point(px(0.0), px(12.0)),
-        blur_radius: px(28.0),
+        blur_radius: px(32.0),
         spread_radius: px(0.0),
     }]
+}
+
+/// Clean minimal monochrome-tinted file monogram tile for the Everyday non-tech view.
+pub fn everyday_file_badge(label: &'static str, accent_bg: u32, accent_bd: u32, ink_rgb: u32) -> Div {
+    div()
+        .w(px(34.0))
+        .h(px(34.0))
+        .rounded(px(9.0))
+        .flex_shrink_0()
+        .bg(rgba(accent_bg))
+        .border_1()
+        .border_color(rgba(accent_bd))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(ink_rgb))
+        .child(label)
+}
+
+/// Calm semantic colors for Everyday file tiles.
+pub fn everyday_file_style(key: &str) -> (&'static str, u32, u32, u32) {
+    let ext = key.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" => {
+            ("IMG", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
+        }
+        "mp4" | "mov" | "mkv" | "webm" | "m4v" => ("VID", TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE),
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" => ("AUD", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY),
+        "pdf" | "doc" | "docx" => ("DOC", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN),
+        "txt" | "md" | "json" | "csv" | "log" => ("TXT", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD),
+        _ => ("FILE", GLASS_BTN_BG, RIM_SUBTLE, INK_SECONDARY),
+    }
 }
 
 /// Elevated velvet glass panel with subtle specular rim & soft depth shadow.

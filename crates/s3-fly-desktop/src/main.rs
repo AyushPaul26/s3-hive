@@ -1,3 +1,4 @@
+mod everyday_views;
 mod hive_canvas;
 mod icons_3d;
 mod state;
@@ -26,6 +27,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserMode {
+    Everyday,
     Simple,
     Tech,
 }
@@ -141,7 +143,7 @@ impl S3FlyDesktopApp {
         let app = Self {
             core,
             focus_handle,
-            mode: UserMode::Simple,
+            mode: UserMode::Everyday,
             active_tab: NavTab::Buckets,
             selected_bucket,
             current_prefix: String::new(),
@@ -204,19 +206,31 @@ impl S3FlyDesktopApp {
         self.mode == UserMode::Tech
     }
 
+    pub fn is_everyday(&self) -> bool {
+        self.mode == UserMode::Everyday
+    }
+
     pub fn set_mode(&mut self, mode: UserMode, cx: &mut Context<Self>) {
         if self.mode == mode {
             return;
         }
         self.mode = mode;
-        if mode == UserMode::Simple
+        if mode == UserMode::Everyday
+            && !matches!(
+                self.active_tab,
+                NavTab::Buckets | NavTab::Groups | NavTab::Settings
+            )
+        {
+            self.active_tab = NavTab::Buckets;
+        } else if mode == UserMode::Simple
             && matches!(self.active_tab, NavTab::Cortex | NavTab::Immune | NavTab::Api)
         {
             self.active_tab = NavTab::Buckets;
         }
         let msg = match mode {
-            UserMode::Simple => "Switched to Simple mode — clean personal cloud drive",
-            UserMode::Tech => "Switched to Pro / Tech mode — Swarm, AI Cortex, Immune & S3 API unlocked",
+            UserMode::Everyday => "Everyday view — clean, distraction-free personal cloud drive",
+            UserMode::Simple => "Standard view — family cloud with live 3D Hive & device telemetry",
+            UserMode::Tech => "Pro Workbench — full S3 engineering, AI Cortex, Immune & API tools",
         };
         self.set_toast(msg, false);
         self.refresh();
@@ -225,8 +239,9 @@ impl S3FlyDesktopApp {
 
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
         let next = match self.mode {
+            UserMode::Everyday => UserMode::Simple,
             UserMode::Simple => UserMode::Tech,
-            UserMode::Tech => UserMode::Simple,
+            UserMode::Tech => UserMode::Everyday,
         };
         self.set_mode(next, cx);
     }
@@ -1208,7 +1223,14 @@ impl S3FlyDesktopApp {
     // =========================================================================
 
     fn render_top_chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs: Vec<(NavTab, &'static str)> = if self.is_tech() {
+        let ev = self.is_everyday();
+        let tabs: Vec<(NavTab, &'static str)> = if ev {
+            vec![
+                (NavTab::Buckets, "My Drive"),
+                (NavTab::Groups, "Sharing"),
+                (NavTab::Settings, "Backup & Safety"),
+            ]
+        } else if self.is_tech() {
             vec![
                 (NavTab::Buckets, "Files"),
                 (NavTab::Groups, "Groups"),
@@ -1227,18 +1249,17 @@ impl S3FlyDesktopApp {
             ]
         };
 
-        // Centered Apple Arcade–inspired Floating Translucent Glass Pill
+        // Crisp segmented top navigation bar
         let mut glass_pill = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(4.0))
-            .p(px(4.0))
-            .rounded_full()
-            .bg(rgba(GLASS_NAV_BG))
+            .gap(px(2.0))
+            .p(px(3.0))
+            .rounded(px(10.0))
+            .bg(rgb(SURFACE_WELL))
             .border_1()
-            .border_color(rgba(RIM_MEDIUM))
-            .shadow(float_shadows())
+            .border_color(rgba(RIM_SUBTLE))
             .flex_shrink_0();
 
         for (tab, label) in tabs {
@@ -1247,11 +1268,11 @@ impl S3FlyDesktopApp {
                 div()
                     .id(SharedString::from(format!("pill-nav-{label}")))
                     .cursor_pointer()
-                    .px(px(14.0))
+                    .px(px(13.0))
                     .py(px(6.0))
-                    .rounded_full()
+                    .rounded(px(7.0))
                     .bg(if active {
-                        rgba(GLASS_ACTIVE_PILL)
+                        rgb(SURFACE_ELEVATED).into()
                     } else {
                         rgba(0x00000000)
                     })
@@ -1273,7 +1294,53 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // Right-side Global Search (Cmd+K) + Open Web UI + Mode Pill + Contextual Primary Action
+        // Clean 3-Way Segmented Mode Switcher (Everyday | Standard | Pro)
+        let mut mode_seg = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(3.0))
+            .rounded(px(9.0))
+            .bg(rgb(SURFACE_WELL))
+            .border_1()
+            .border_color(rgba(RIM_SUBTLE))
+            .flex_shrink_0();
+        for (m, lbl, id) in [
+            (UserMode::Everyday, "Everyday", "seg-mode-everyday"),
+            (UserMode::Simple, "Standard", "seg-mode-standard"),
+            (UserMode::Tech, "Pro", "seg-mode-pro"),
+        ] {
+            let act = self.mode == m;
+            mode_seg = mode_seg.child(
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .px(px(9.0))
+                    .py(px(4.0))
+                    .rounded(px(6.0))
+                    .bg(if act {
+                        rgb(SURFACE_ELEVATED).into()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .hover(|s| s.text_color(rgb(INK_PRIMARY)))
+                    .text_xs()
+                    .whitespace_nowrap()
+                    .font_weight(if act {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(rgb(if act { INK_PRIMARY } else { INK_MUTED }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_mode(m, cx);
+                    }))
+                    .child(lbl),
+            );
+        }
+
+        // Right-side Search (Cmd+K) + Web UI + Optional Guest Pill + 3-Way Mode Seg + Primary CTA
         let mut right = div().flex().flex_row().items_center().gap_2().flex_shrink_0();
 
         right = right
@@ -1281,9 +1348,9 @@ impl S3FlyDesktopApp {
                 div()
                     .id("top-search-trigger")
                     .cursor_pointer()
-                    .px(px(11.0))
+                    .px(px(10.0))
                     .py(px(6.0))
-                    .rounded_full()
+                    .rounded(px(8.0))
                     .bg(rgba(GLASS_BTN_BG))
                     .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(RIM_MEDIUM)))
                     .border_1()
@@ -1317,19 +1384,21 @@ impl S3FlyDesktopApp {
                     .py(px(6.0))
                     .rounded(px(8.0))
                     .bg(rgba(GLASS_BTN_BG))
-                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(TINT_CYAN_BD)))
+                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(RIM_MEDIUM)))
                     .border_1()
                     .border_color(rgba(RIM_SUBTLE))
                     .text_xs()
                     .whitespace_nowrap()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(ACCENT_CYAN))
+                    .text_color(rgb(INK_SECONDARY))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.action_open_web_ui(cx);
                     }))
-                    .child("Web UI"),
-            )
-            .child(
+                    .child("Web"),
+            );
+
+        if !ev || self.is_pollinator_preview() {
+            right = right.child(
                 div()
                     .id("top-pollinator-pill")
                     .cursor_pointer()
@@ -1337,24 +1406,14 @@ impl S3FlyDesktopApp {
                         this.action_toggle_pollinator_preview(cx);
                     }))
                     .child(if self.is_pollinator_preview() {
-                        soft_chip("Pollinator Guest", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN)
+                        soft_chip("Guest Mode", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN)
                     } else {
-                        soft_chip("Owner Bee", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
-                    }),
-            )
-            .child(
-                div()
-                    .id("top-mode-pill")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_mode(cx);
-                    }))
-                    .child(if self.is_tech() {
-                        soft_chip("Pro", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
-                    } else {
-                        soft_chip("Simple", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                        soft_chip("Owner", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
                     }),
             );
+        }
+
+        right = right.child(mode_seg);
 
         match self.active_tab {
             NavTab::Buckets => {
@@ -1456,67 +1515,71 @@ impl S3FlyDesktopApp {
             _ => {}
         }
 
-        div()
+        let mut top_bar = div()
             .relative()
             .w_full()
-            .h(px(64.0))
+            .h(px(58.0))
             .flex_shrink_0()
             .bg(rgb(SURFACE_RAIL))
             .border_b_1()
             .border_color(rgba(RIM_SUBTLE))
-            .overflow_hidden()
-            // Subtle atmospheric velvet aurora painted behind the unified chrome
-            .child(
+            .overflow_hidden();
+
+        if !ev {
+            top_bar = top_bar.child(
                 div()
                     .absolute()
                     .inset_0()
                     .child(render_top_aurora_wash(self.anim_time())),
-            )
-            // Interactive foreground row
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .pl(px(82.0)) // Clean clearance for native macOS traffic lights!
-                    .pr_5()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .flex_shrink_0()
-                            .child(render_3d_hive_cube(self.anim_time()))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(INK_PRIMARY))
-                                            .child("S3-Hive"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(INK_MUTED))
-                                            .child(if self.is_tech() {
-                                                "11-Nines Bio-S3"
-                                            } else {
-                                                "Family Hive Cloud"
-                                            }),
-                                    ),
-                            ),
-                    )
-                    .child(glass_pill)
-                    .child(right),
-            )
+            );
+        }
+
+        top_bar.child(
+            div()
+                .relative()
+                .size_full()
+                .pl(px(82.0)) // Clean clearance for native macOS traffic lights!
+                .pr_5()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(render_3d_hive_cube(self.anim_time()))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("S3-Hive"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(if ev {
+                                            "Personal Cloud Drive"
+                                        } else if self.is_tech() {
+                                            "Bio-Distributed S3"
+                                        } else {
+                                            "Family Cloud Drive"
+                                        }),
+                                ),
+                        ),
+                )
+                .child(glass_pill)
+                .child(right),
+        )
     }
 
     // =========================================================================
@@ -1666,9 +1729,74 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // JetBrains Toolbox–inspired bottom status / amber alert banner
+        // Bottom status card (calm plain English in Everyday; full telemetry in Standard/Pro)
+        let ev = self.is_everyday();
         let offline = self.status.total_nodes.saturating_sub(self.status.alive_nodes);
-        let bottom_card = if offline > 0 {
+        let eff_nines = if self.status.durability.effective_durability_nines > 0.0 {
+            self.status.durability.effective_durability_nines
+        } else {
+            self.status.durability.durability_nines
+        };
+        let bottom_card = if ev {
+            let warn = offline > 0 || self.status.durability.quorum_warning.is_some();
+            div()
+                .id("ev-rail-backup-card")
+                .cursor_pointer()
+                .m_3()
+                .p_3()
+                .rounded(px(11.0))
+                .bg(rgb(SURFACE_CARD))
+                .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                .border_1()
+                .border_color(rgba(RIM_SUBTLE))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_tab = NavTab::Settings;
+                    this.refresh();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(8.0))
+                        .h(px(8.0))
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .bg(rgb(if warn { ACCENT_HONEY } else { ACCENT_EMERALD })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child(if warn {
+                                    "Backup Attention"
+                                } else {
+                                    "All Files Backed Up"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .child(format!(
+                                    "Safe across {} device{}",
+                                    self.status.alive_nodes,
+                                    if self.status.alive_nodes == 1 { "" } else { "s" }
+                                )),
+                        ),
+                )
+                .flex_shrink_0()
+                .into_any_element()
+        } else if offline > 0 {
             div()
                 .m_3()
                 .p_3()
@@ -1690,7 +1818,7 @@ impl S3FlyDesktopApp {
                     div()
                         .text_xs()
                         .text_color(rgb(INK_SECONDARY))
-                        .child("Your files remain protected. Restore full 10-cell redundancy:"),
+                        .child("Your files remain protected. Restore full redundancy:"),
                 )
                 .child(
                     div()
@@ -1711,6 +1839,8 @@ impl S3FlyDesktopApp {
                         }))
                         .child("Revive & Heal All"),
                 )
+                .flex_shrink_0()
+                .into_any_element()
         } else {
             div()
                 .m_3()
@@ -1741,7 +1871,7 @@ impl S3FlyDesktopApp {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(INK_PRIMARY))
                                         .child(format!(
-                                            "{}/{} Cells Online",
+                                            "{}/{} Online",
                                             self.status.alive_nodes, self.status.total_nodes
                                         )),
                                 ),
@@ -1751,11 +1881,7 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(ACCENT_EMERALD))
-                                .child(if self.is_tech() {
-                                    format!("{:.1}x9", self.status.durability.durability_nines)
-                                } else {
-                                    "Safe".to_string()
-                                }),
+                                .child(format!("{eff_nines:.1}×9")),
                         ),
                 )
                 .child(
@@ -1769,7 +1895,7 @@ impl S3FlyDesktopApp {
                             INK_MUTED
                         }))
                         .child(if self.p2p_status.iroh_online {
-                            "iroh NAT-P2P · Web UI Ready".to_string()
+                            "iroh P2P · Web UI Ready".to_string()
                         } else if self.is_tech() {
                             format!(
                                 "{} · {}",
@@ -1780,7 +1906,193 @@ impl S3FlyDesktopApp {
                             "Encrypted · Self-Healing".to_string()
                         }),
                 )
+                .flex_shrink_0()
+                .into_any_element()
         };
+
+        let mut rail_scroll = div()
+            .id("left-rail-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_3()
+            .gap_5();
+
+        if ev && !self.is_pollinator_preview() {
+            let common_cnt = self.browse.as_ref().map(|b| b.common_count).unwrap_or(0);
+            let priv_cnt = self.browse.as_ref().map(|b| b.private_count).unwrap_or(0);
+            let local_cnt = self.browse.as_ref().map(|b| b.local_count).unwrap_or(0);
+            let mut lanes = div().flex().flex_col().gap(px(3.0));
+            for (sc, label, dot_rgb, cnt, id) in [
+                (StorageVisibility::Common, "Shared Drive", ACCENT_EMERALD, common_cnt, "ev-rail-common"),
+                (StorageVisibility::PrivateVault, "Private Lockbox", ACCENT_VIOLET, priv_cnt, "ev-rail-private"),
+                (StorageVisibility::LocalOnly, "This Computer", ACCENT_CYAN, local_cnt, "ev-rail-local"),
+            ] {
+                let act = self.active_tab == NavTab::Buckets && self.active_scope == sc;
+                lanes = lanes.child(
+                    div()
+                        .id(id)
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(7.0))
+                        .rounded(px(8.0))
+                        .bg(if act {
+                            rgba(TINT_BLUE_BG)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
+                        .border_1()
+                        .border_color(if act {
+                            rgba(TINT_BLUE_BD)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.active_tab = NavTab::Buckets;
+                            this.action_set_scope(sc, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(dot_rgb)))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(if act {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(rgb(if act { INK_PRIMARY } else { INK_SECONDARY }))
+                                        .child(label),
+                                ),
+                        )
+                        .child(div().text_xs().text_color(rgb(INK_MUTED)).child(format!("{cnt}"))),
+                );
+            }
+            rail_scroll = rail_scroll.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .px_2()
+                            .pb_1()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_MUTED))
+                            .child("MY DRIVE"),
+                    )
+                    .child(lanes),
+            );
+        }
+
+        rail_scroll = rail_scroll.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .gap_1()
+                .child(
+                    div()
+                        .px_2()
+                        .pb_1()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_MUTED))
+                                .child(if ev {
+                                    "FOLDERS"
+                                } else if self.is_tech() {
+                                    "S3 BUCKETS"
+                                } else {
+                                    "SPACES"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("rail-new-space")
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded(px(6.0))
+                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                .text_xs()
+                                .text_color(rgb(ACCENT_BLUE))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.active_tab = NavTab::Buckets;
+                                    this.show_new_space = !this.show_new_space;
+                                    if this.show_new_space {
+                                        this.focus_input(ActiveInput::NewSpace, window, cx);
+                                    } else {
+                                        cx.notify();
+                                    }
+                                }))
+                                .child("+ New"),
+                        ),
+                )
+                .child(spaces_list),
+        );
+
+        if !ev {
+            rail_scroll = rail_scroll.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .px_2()
+                            .pb_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_MUTED))
+                                    .child("SWARM GROUPS"),
+                            )
+                            .child(
+                                div()
+                                    .id("rail-new-grp")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded(px(6.0))
+                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(ACCENT_HONEY))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_create_group(cx);
+                                    }))
+                                    .child("+ New"),
+                            ),
+                    )
+                    .child(groups_list),
+            );
+        }
 
         div()
             .flex()
@@ -1792,106 +2104,8 @@ impl S3FlyDesktopApp {
             .bg(rgb(SURFACE_RAIL))
             .border_r_1()
             .border_color(rgba(RIM_SUBTLE))
-            .child(
-                div()
-                    .id("left-rail-scroll")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_3()
-                    .gap_5()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink_0()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .px_2()
-                                    .pb_1()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_MUTED))
-                                            .child(if self.is_tech() {
-                                                "S3 BUCKETS"
-                                            } else {
-                                                "SPACES"
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("rail-new-space")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded(px(6.0))
-                                            .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(ACCENT_BLUE))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.active_tab = NavTab::Buckets;
-                                                this.show_new_space = !this.show_new_space;
-                                                if this.show_new_space {
-                                                    this.focus_input(ActiveInput::NewSpace, window, cx);
-                                                } else {
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .child("+ New"),
-                                    ),
-                            )
-                            .child(spaces_list),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink_0()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .px_2()
-                                    .pb_1()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_MUTED))
-                                            .child("SWARM GROUPS"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("rail-new-grp")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded(px(6.0))
-                                            .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(ACCENT_HONEY))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.action_create_group(cx);
-                                            }))
-                                            .child("+ New"),
-                                    ),
-                            )
-                            .child(groups_list),
-                    ),
-            )
-            .child(bottom_card.flex_shrink_0())
+            .child(rail_scroll)
+            .child(bottom_card)
     }
 
     fn render_status_bar(&self) -> impl IntoElement {
@@ -1947,13 +2161,19 @@ impl S3FlyDesktopApp {
                     .text_color(rgb(INK_MUTED))
                     .whitespace_nowrap()
                     .flex_shrink_0()
-                    .child(if self.is_tech() {
+                    .child(if self.is_everyday() {
+                        format!(
+                            "Encrypted & backed up across {} device{}",
+                            self.status.alive_nodes,
+                            if self.status.alive_nodes == 1 { "" } else { "s" }
+                        )
+                    } else if self.is_tech() {
                         format!(
                             "p99 {:.2}ms  ·  {} heals  ·  Metal 3D",
                             self.status.latency.p99_ms, self.status.total_heals
                         )
                     } else {
-                        "Aero Hive 3D  ·  Encrypted & Self-Healing".to_string()
+                        "S3-Hive  ·  Encrypted & Self-Healing".to_string()
                     }),
             )
     }
@@ -2358,15 +2578,30 @@ impl Render for S3FlyDesktopApp {
             cx.notify();
         });
 
-        let inner_content = div().w_full().flex().flex_col().flex_shrink_0().pb_10();
-        let inner_content = match self.active_tab {
-            NavTab::Buckets => inner_content.child(self.render_buckets_view(cx)),
-            NavTab::Groups => inner_content.child(self.render_groups_view(cx)),
-            NavTab::Hive => inner_content.child(self.render_hive_view(cx)),
-            NavTab::Cortex => inner_content.child(self.render_cortex_view(cx)),
-            NavTab::Immune => inner_content.child(self.render_immune_view(cx)),
-            NavTab::Api => inner_content.child(self.render_api_view(cx)),
-            NavTab::Settings => inner_content.child(self.render_settings_view(cx)),
+        let inner_content = div()
+            .w_full()
+            .max_w(px(1240.0))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .pb_10();
+        let inner_content = if self.is_everyday() {
+            match self.active_tab {
+                NavTab::Groups => inner_content.child(self.render_everyday_sharing_view(cx)),
+                NavTab::Settings => inner_content.child(self.render_everyday_safety_view(cx)),
+                _ => inner_content.child(self.render_everyday_files_view(cx)),
+            }
+        } else {
+            match self.active_tab {
+                NavTab::Buckets => inner_content.child(self.render_buckets_view(cx)),
+                NavTab::Groups => inner_content.child(self.render_groups_view(cx)),
+                NavTab::Hive => inner_content.child(self.render_hive_view(cx)),
+                NavTab::Cortex => inner_content.child(self.render_cortex_view(cx)),
+                NavTab::Immune => inner_content.child(self.render_immune_view(cx)),
+                NavTab::Api => inner_content.child(self.render_api_view(cx)),
+                NavTab::Settings => inner_content.child(self.render_settings_view(cx)),
+            }
         };
 
         let stage = div()

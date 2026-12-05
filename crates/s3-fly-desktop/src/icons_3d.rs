@@ -26,15 +26,15 @@ pub fn render_3d_hive_cube(t: f32) -> impl IntoElement {
             let tl = point(px(cx - dx), px(cy - dy));
             let mid = point(px(cx), px(cy));
 
-            // Soft golden-violet ambient glow behind the 3D cube
-            paint_disc(window, cx, cy, r * 1.28, 0xe879f926);
+            // Subtle executive cobalt ambient glow behind the 3D cube
+            paint_disc(window, cx, cy, r * 1.24, 0x5b7cfa1c);
 
-            // Top face (bright honey-magenta lit face)
-            paint_poly(window, &[top, tr, mid, tl], 0xfbbf24ff);
-            // Left face (warm vibrant coral-magenta)
-            paint_poly(window, &[tl, mid, bot, bl], 0xe879f9ee);
-            // Right face (deep shaded velvet obsidian)
-            paint_poly(window, &[mid, tr, br, bot], 0x19172cff);
+            // Top face (warm refined gold)
+            paint_poly(window, &[top, tr, mid, tl], 0xf2b84bff);
+            // Left face (crisp executive cobalt blue)
+            paint_poly(window, &[tl, mid, bot, bl], 0x5b7cfaee);
+            // Right face (deep slate obsidian)
+            paint_poly(window, &[mid, tr, br, bot], 0x1b2033ff);
 
             // Crisp glowing front bevel highlight along the inner 3D ridges
             let mut ridge = PathBuilder::stroke(px(1.2));
@@ -202,10 +202,9 @@ pub fn render_top_aurora_wash(t: f32) -> impl IntoElement {
             let h = f32::from(bounds.size.height);
             let drift = (t * 0.35).sin() * 22.0;
 
-            // Silky feathered multi-ring aurora blooms (zero hard oval/polygon edges)
-            paint_soft_bloom(window, x0 + w * 0.24 + drift, y0 + h * 0.12, w * 0.46, h * 1.65, 0x6d28d9, 34);
-            paint_soft_bloom(window, x0 + w * 0.52 - drift * 0.5, y0 + h * 0.05, w * 0.40, h * 1.50, 0xc026d3, 24);
-            paint_soft_bloom(window, x0 + w * 0.80 + drift * 0.4, y0 + h * 0.16, w * 0.38, h * 1.50, 0xf59e0b, 22);
+            // Whisper-quiet ambient topbar wash (calm, professional, high-contrast)
+            paint_soft_bloom(window, x0 + w * 0.22 + drift, y0 + h * 0.08, w * 0.42, h * 1.45, 0x5b7cfa, 14);
+            paint_soft_bloom(window, x0 + w * 0.78 - drift * 0.4, y0 + h * 0.12, w * 0.36, h * 1.35, 0xf2b84b, 10);
         },
     )
     .size_full()

@@ -9,7 +9,7 @@ use s3_fly_core::{NodeState, OrganismEventKind, StorageVisibility, VersioningSta
 
 impl S3FlyDesktopApp {
     /// Clean Aero Hive 3D native keyboard input box with electric-blue focus ring & blinking cursor.
-    fn render_input_field(
+    pub(crate) fn render_input_field(
         &self,
         id: &'static str,
         target: ActiveInput,
@@ -3701,14 +3701,69 @@ impl S3FlyDesktopApp {
                                 ),
                         ),
                 )
-                // Strictly bounded 2-up comparison cards (min_w_0 + overflow_hidden prevents any text overflow!)
+                // Strictly bounded 3-up view mode comparison cards (Everyday | Standard | Pro)
                 .child(
                     div()
                         .flex()
                         .flex_row()
-                        .gap_4()
+                        .gap_3()
                         .w_full()
                         .min_w_0()
+                        .child(
+                            div()
+                                .id("card-mode-everyday")
+                                .cursor_pointer()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .p_4()
+                                .rounded(px(12.0))
+                                .bg(rgb(if self.is_everyday() {
+                                    SURFACE_ELEVATED
+                                } else {
+                                    SURFACE_WELL
+                                }))
+                                .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                                .border_1()
+                                .border_color(if self.is_everyday() {
+                                    rgba(TINT_BLUE_BD)
+                                } else {
+                                    rgba(RIM_SUBTLE)
+                                })
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_mode(UserMode::Everyday, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(rgb(INK_PRIMARY))
+                                                .child("Everyday"),
+                                        )
+                                        .child(if self.is_everyday() {
+                                            soft_chip("Active", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
+                                        } else {
+                                            neutral_chip("Non-Tech")
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .child("Clean, distraction-free personal cloud drive with zero technical jargon — ideal for family & everyday use."),
+                                ),
+                        )
                         .child(
                             div()
                                 .id("card-mode-simple")
@@ -3718,10 +3773,14 @@ impl S3FlyDesktopApp {
                                 .overflow_hidden()
                                 .p_4()
                                 .rounded(px(12.0))
-                                .bg(rgb(if !tech { SURFACE_ELEVATED } else { SURFACE_WELL }))
+                                .bg(rgb(if self.mode == UserMode::Simple {
+                                    SURFACE_ELEVATED
+                                } else {
+                                    SURFACE_WELL
+                                }))
                                 .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
                                 .border_1()
-                                .border_color(if !tech {
+                                .border_color(if self.mode == UserMode::Simple {
                                     rgba(TINT_GOLD_BD)
                                 } else {
                                     rgba(RIM_SUBTLE)
@@ -3744,12 +3803,12 @@ impl S3FlyDesktopApp {
                                                 .text_sm()
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(rgb(INK_PRIMARY))
-                                                .child("Simple Mode"),
+                                                .child("Standard"),
                                         )
-                                        .child(if !tech {
+                                        .child(if self.mode == UserMode::Simple {
                                             soft_chip("Active", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
                                         } else {
-                                            neutral_chip("Normal User")
+                                            neutral_chip("Hive 3D")
                                         }),
                                 )
                                 .child(
@@ -3757,7 +3816,7 @@ impl S3FlyDesktopApp {
                                         .w_full()
                                         .text_xs()
                                         .text_color(rgb(INK_SECONDARY))
-                                        .child("Clean everyday drive. Drag & drop files, share download links, create private peer groups, and watch your 3D hive keep data safe."),
+                                        .child("Family drive with the interactive 3D Hive visualization, device reliability weights & youth migration."),
                                 ),
                         )
                         .child(
@@ -3795,7 +3854,7 @@ impl S3FlyDesktopApp {
                                                 .text_sm()
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(rgb(INK_PRIMARY))
-                                                .child("Pro / Tech Mode"),
+                                                .child("Pro Workbench"),
                                         )
                                         .child(if tech {
                                             soft_chip("Active", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
@@ -3808,7 +3867,7 @@ impl S3FlyDesktopApp {
                                         .w_full()
                                         .text_xs()
                                         .text_color(rgb(INK_SECONDARY))
-                                        .child("Full S3 workbench: RS(6,4) shards, BLAKE3 proofs, Chaos Lab, BitTorrent metadata torrents, AI Cortex bandit, Immune Defense & REST API."),
+                                        .child("Full S3 workbench: RS shards, BLAKE3 proofs, Chaos Lab, BitTorrent torrents, AI Cortex, Immune & REST API."),
                                 ),
                         ),
                 ),
@@ -3966,14 +4025,14 @@ impl S3FlyDesktopApp {
                                         .text_sm()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(INK_PRIMARY))
-                                        .child("Zero-Knowledge Personal Vault Key"),
+                                        .child("Zero-Knowledge Personal Vault Key (16-Word · 128-bit Argon2id)"),
                                 )
                                 .child(
                                     div()
                                         .w_full()
                                         .text_xs()
                                         .text_color(rgb(INK_SECONDARY))
-                                        .child("Files in Private Vault spaces are encrypted with this personal phrase before RS sharding across group peers. Copy it to unlock your vault on another Mac."),
+                                        .child("Private files are encrypted with this 16-word Argon2id recovery phrase (sealed 0600 keystore) before RS sharding. Copy it to unlock your vault on another Mac."),
                                 ),
                         )
                         .child(soft_chip(
