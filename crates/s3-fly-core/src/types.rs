@@ -1,0 +1,342 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Unique identifier for a host/node in the S3-Fly hive organism.
+pub type NodeId = String;
+
+/// Reed-Solomon erasure coding configuration: `k` data shards + `m` parity shards.
+/// Default `RS(6, 4)` achieves > 15 nines annual durability (far exceeding 11 nines)
+/// and tolerates up to 4 simultaneous node/disk failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErasureProfile {
+    pub data_shards: usize,
+    pub parity_shards: usize,
+}
+
+impl Default for ErasureProfile {
+    fn default() -> Self {
+        Self::eleven_nines()
+    }
+}
+
+impl ErasureProfile {
+    /// Standard 11+ nines profile: RS(6, 4) across 10 shards.
+    pub const fn eleven_nines() -> Self {
+        Self {
+            data_shards: 6,
+            parity_shards: 4,
+        }
+    }
+
+    /// Ultra-dense 12+ nines profile for larger hives (12+ nodes): RS(8, 4).
+    pub const fn high_efficiency() -> Self {
+        Self {
+            data_shards: 8,
+            parity_shards: 4,
+        }
+    }
+
+    /// Compact profile for small dev hives (6 nodes): RS(4, 2).
+    pub const fn compact() -> Self {
+        Self {
+            data_shards: 4,
+            parity_shards: 2,
+        }
+    }
+
+    pub const fn total_shards(&self) -> usize {
+        self.data_shards + self.parity_shards
+    }
+
+    pub fn overhead_ratio(&self) -> f64 {
+        self.total_shards() as f64 / self.data_shards as f64
+    }
+
+    pub fn label(&self) -> String {
+        format!("RS({},{})", self.data_shards, self.parity_shards)
+    }
+}
+
+/// S3 Bucket Versioning state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum VersioningState {
+    #[default]
+    Disabled,
+    Enabled,
+    Suspended,
+}
+
+impl VersioningState {
+    pub fn as_s3_str(&self) -> &'static str {
+        match self {
+            Self::Disabled => "",
+            Self::Enabled => "Enabled",
+            Self::Suspended => "Suspended",
+        }
+    }
+}
+
+/// Server-Side Encryption configuration (SSE-S3 AES-256-GCM).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncryptionConfig {
+    pub enabled: bool,
+    pub algorithm: String,
+}
+
+impl Default for EncryptionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            algorithm: "AES256".to_string(),
+        }
+    }
+}
+
+/// S3 Lifecycle rule for automated expiration of current or non-current versions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LifecycleRule {
+    pub id: String,
+    pub prefix: String,
+    pub enabled: bool,
+    pub expiration_days: Option<u32>,
+    pub noncurrent_expiration_days: Option<u32>,
+}
+
+/// S3 CORS rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorsRule {
+    pub allowed_origins: Vec<String>,
+    pub allowed_methods: Vec<String>,
+    pub allowed_headers: Vec<String>,
+    pub expose_headers: Vec<String>,
+    pub max_age_seconds: Option<u32>,
+}
+
+/// Full S3 bucket metadata & bio-defense settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BucketConfig {
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub region: String,
+    pub versioning: VersioningState,
+    pub encryption: EncryptionConfig,
+    pub lifecycle_rules: Vec<LifecycleRule>,
+    pub tags: BTreeMap<String, String>,
+    pub policy_json: Option<String>,
+    pub cors_rules: Vec<CorsRule>,
+    pub erasure_profile: ErasureProfile,
+    /// When enabled, sudden mass-delete anomalies automatically flip versioning on
+    /// and convert hard deletes into recoverable delete markers.
+    pub ransomware_shield: bool,
+}
+
+impl BucketConfig {
+    pub fn new(name: impl Into<String>, erasure_profile: ErasureProfile) -> Self {
+        Self {
+            name: name.into(),
+            created_at: Utc::now(),
+            region: "us-east-1".to_string(),
+            versioning: VersioningState::Disabled,
+            encryption: EncryptionConfig::default(),
+            lifecycle_rules: Vec::new(),
+            tags: BTreeMap::new(),
+            policy_json: None,
+            cors_rules: Vec::new(),
+            erasure_profile,
+            ransomware_shield: true,
+        }
+    }
+}
+
+/// Metadata describing one Reed-Solomon shard stored across the swarm.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShardDescriptor {
+    pub index: usize,
+    pub is_parity: bool,
+    /// Hex-encoded BLAKE3 digest of the shard bytes (content-addressed key).
+    pub blake3_hash: String,
+    pub size: usize,
+    /// Primary and viral-replica host nodes storing this shard.
+    pub assigned_nodes: Vec<NodeId>,
+}
+
+/// Complete metadata for a single version of an S3 object.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObjectMetadata {
+    pub bucket: String,
+    pub key: String,
+    pub version_id: String,
+    pub is_delete_marker: bool,
+    pub is_latest: bool,
+    pub size: u64,
+    /// Standard S3 ETag (hex MD5 or multipart MD5-parts).
+    pub etag: String,
+    pub content_type: String,
+    /// BLAKE3 Merkle root over all shard digests + plaintext hash.
+    pub blake3_root: String,
+    pub user_metadata: BTreeMap<String, String>,
+    pub tags: BTreeMap<String, String>,
+    pub storage_class: String,
+    pub encrypted: bool,
+    /// Base64-encoded 96-bit AES-GCM nonce when encrypted at rest.
+    pub sse_nonce: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub erasure_profile: ErasureProfile,
+    /// Total byte length of encrypted/raw payload prior to RS padding.
+    pub encoded_payload_len: usize,
+    pub shards: Vec<ShardDescriptor>,
+    /// Access counter used by Viral Mitosis to clone hot objects to edge peers.
+    pub access_count: u64,
+    pub last_accessed: DateTime<Utc>,
+}
+
+/// Multipart upload session state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultipartUpload {
+    pub upload_id: String,
+    pub bucket: String,
+    pub key: String,
+    pub content_type: String,
+    pub user_metadata: BTreeMap<String, String>,
+    pub initiated_at: DateTime<Utc>,
+    pub parts: BTreeMap<u32, MultipartPart>,
+}
+
+/// Single uploaded part in a multipart session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultipartPart {
+    pub part_number: u32,
+    pub etag: String,
+    pub size: u64,
+    pub blake3_hash: String,
+    pub uploaded_at: DateTime<Utc>,
+}
+
+/// SWIM-style biological health state of a peer host in the hive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NodeState {
+    Alive,
+    Suspect,
+    Dead,
+    Quarantined,
+}
+
+/// Live node entry in the hive swarm topology.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeInfo {
+    pub id: NodeId,
+    pub addr: String,
+    pub zone: String,
+    pub state: NodeState,
+    /// Incarnation number for SWIM gossip conflict resolution (CRDT).
+    pub incarnation: u64,
+    /// EWMA round-trip latency in milliseconds (ant-colony pheromone input).
+    pub ewma_rtt_ms: f64,
+    /// Composite pheromone routing score [0.0, 1.0]. Higher = preferred peer.
+    pub pheromone_score: f64,
+    /// Adaptive immune trust score [0.0, 1.0]. Drops on Byzantine/corrupt shards.
+    pub trust_score: f64,
+    pub shard_count: usize,
+    pub bytes_stored: u64,
+    pub capacity_bytes: u64,
+    pub last_heartbeat: DateTime<Utc>,
+    pub joined_at: DateTime<Utc>,
+    /// True if this node is a local in-process virtual peer (for single-machine hive labs).
+    pub is_virtual: bool,
+}
+
+impl NodeInfo {
+    pub fn new(id: impl Into<String>, addr: impl Into<String>, zone: impl Into<String>) -> Self {
+        let now = Utc::now();
+        Self {
+            id: id.into(),
+            addr: addr.into(),
+            zone: zone.into(),
+            state: NodeState::Alive,
+            incarnation: 1,
+            ewma_rtt_ms: 1.2,
+            pheromone_score: 0.95,
+            trust_score: 1.0,
+            shard_count: 0,
+            bytes_stored: 0,
+            capacity_bytes: 100 * 1024 * 1024 * 1024, // 100 GiB default reported capacity
+            last_heartbeat: now,
+            joined_at: now,
+            is_virtual: false,
+        }
+    }
+
+    pub fn is_routable(&self) -> bool {
+        self.state == NodeState::Alive && self.trust_score >= 0.25
+    }
+
+    pub fn free_ratio(&self) -> f64 {
+        if self.capacity_bytes == 0 {
+            return 0.0;
+        }
+        let used = self.bytes_stored.min(self.capacity_bytes) as f64;
+        1.0 - (used / self.capacity_bytes as f64)
+    }
+}
+
+/// Real-time organism event emitted for observability & Desktop UI live feed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganismEvent {
+    pub id: String,
+    pub timestamp: DateTime<Utc>,
+    pub kind: OrganismEventKind,
+    pub source_node: NodeId,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrganismEventKind {
+    NodeJoined,
+    NodeSuspected,
+    NodeDead,
+    NodeRevived,
+    ShardHealed,
+    BitRotDetected,
+    ByzantineQuarantine,
+    ViralMitosis,
+    CortexMutation,
+    CortexRollback,
+    ImmuneThrottle,
+    RansomwareShield,
+    LifecycleReaped,
+}
+
+/// Validate bucket names per AWS S3 naming rules.
+pub fn validate_bucket_name(name: &str) -> crate::Result<()> {
+    if name.len() < 3 || name.len() > 63 {
+        return Err(crate::S3FlyError::InvalidBucketName(format!(
+            "bucket name '{name}' must be between 3 and 63 characters"
+        )));
+    }
+    let bytes = name.as_bytes();
+    if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
+        return Err(crate::S3FlyError::InvalidBucketName(format!(
+            "bucket name '{name}' must start with lowercase letter or digit"
+        )));
+    }
+    if !bytes[bytes.len() - 1].is_ascii_lowercase() && !bytes[bytes.len() - 1].is_ascii_digit() {
+        return Err(crate::S3FlyError::InvalidBucketName(format!(
+            "bucket name '{name}' must end with lowercase letter or digit"
+        )));
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+    {
+        return Err(crate::S3FlyError::InvalidBucketName(format!(
+            "bucket name '{name}' contains invalid characters"
+        )));
+    }
+    if name.contains("..") {
+        return Err(crate::S3FlyError::InvalidBucketName(format!(
+            "bucket name '{name}' cannot contain consecutive dots"
+        )));
+    }
+    Ok(())
+}
