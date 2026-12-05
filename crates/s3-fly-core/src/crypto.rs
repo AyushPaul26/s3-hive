@@ -186,6 +186,20 @@ pub fn generate_presigned_url(
     expires_secs: u64,
     now: DateTime<Utc>,
 ) -> String {
+    generate_presigned_url_with_params(endpoint, method, bucket, key, creds, expires_secs, now, &[])
+}
+
+/// Generate a presigned URL with optional signed S3 query overrides (e.g. `response-content-disposition`).
+pub fn generate_presigned_url_with_params(
+    endpoint: &str,
+    method: &str,
+    bucket: &str,
+    key: &str,
+    creds: &SigV4Credentials,
+    expires_secs: u64,
+    now: DateTime<Utc>,
+    extra_params: &[(&str, &str)],
+) -> String {
     let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
     let date_stamp = now.format("%Y%m%d").to_string();
     let credential_scope = format!("{date_stamp}/{}/s3/aws4_request", creds.region);
@@ -203,6 +217,9 @@ pub fn generate_presigned_url(
     );
 
     let mut params = BTreeMap::new();
+    for (k, v) in extra_params {
+        params.insert((*k).to_string(), (*v).to_string());
+    }
     params.insert("X-Amz-Algorithm".to_string(), "AWS4-HMAC-SHA256".to_string());
     params.insert("X-Amz-Credential".to_string(), credential);
     params.insert("X-Amz-Date".to_string(), amz_date.clone());
@@ -301,9 +318,14 @@ pub fn verify_presigned_query(
         .collect::<Vec<_>>()
         .join("&");
 
+    let normalized_uri = {
+        let decoded = percent_encoding::percent_decode_str(canonical_uri).decode_utf8_lossy();
+        utf8_percent_encode(&decoded, AWS_PATH_ENCODE_SET).to_string()
+    };
+
     let canonical_headers = format!("host:{host}\n");
     let canonical_request = format!(
-        "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\nUNSIGNED-PAYLOAD"
+        "{method}\n{normalized_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\nUNSIGNED-PAYLOAD"
     );
     let scope = format!("{date_stamp}/{region}/s3/aws4_request");
     let string_to_sign = format!(
@@ -439,5 +461,38 @@ mod tests {
             now + Duration::seconds(600),
         )
         .is_err());
+
+        // Download attachment presigned link with spaces & parens in filename verifies cleanly!
+        let dl_url = generate_presigned_url_with_params(
+            "http://127.0.0.1:9000",
+            "GET",
+            "photos",
+            "Screenshot (1) test.png",
+            &creds,
+            300,
+            now,
+            &[(
+                "response-content-disposition",
+                "attachment; filename=\"Screenshot (1) test.png\"",
+            )],
+        );
+        let (_, q2) = dl_url.split_once('?').unwrap();
+        let mut p2 = BTreeMap::new();
+        for pair in q2.split('&') {
+            let (k, v) = pair.split_once('=').unwrap();
+            p2.insert(
+                percent_encoding::percent_decode_str(k).decode_utf8().unwrap().to_string(),
+                percent_encoding::percent_decode_str(v).decode_utf8().unwrap().to_string(),
+            );
+        }
+        verify_presigned_query(
+            "GET",
+            "/photos/Screenshot%20(1)%20test.png",
+            "127.0.0.1:9000",
+            &p2,
+            &creds,
+            now,
+        )
+        .unwrap();
     }
 }

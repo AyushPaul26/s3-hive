@@ -1,6 +1,6 @@
 use crate::xml;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post, put};
@@ -53,6 +53,7 @@ pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
         .route("/{bucket}", any(s3_bucket_dispatch))
         .route("/{bucket}/", any(s3_bucket_dispatch))
         .route("/{bucket}/{*key}", any(s3_object_dispatch))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024))
         .layer(cors)
         .with_state(state)
 }
@@ -580,6 +581,16 @@ async fn s3_object_dispatch(
                 }
 
                 let mut resp_headers = build_object_headers(&meta);
+                if let Some(disp) = query.get("response-content-disposition") {
+                    insert_header(&mut resp_headers, "content-disposition", disp);
+                } else if query.contains_key("download") {
+                    let fname = key.rsplit('/').next().unwrap_or(&key);
+                    insert_header(
+                        &mut resp_headers,
+                        "content-disposition",
+                        &format!("attachment; filename=\"{fname}\""),
+                    );
+                }
 
                 // HTTP Range Request support (206 Partial Content)
                 if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
@@ -612,6 +623,16 @@ async fn s3_object_dispatch(
         Method::HEAD => match state.hive.head_object(&bucket, &key, version_id) {
             Ok(meta) => {
                 let mut resp_headers = build_object_headers(&meta);
+                if let Some(disp) = query.get("response-content-disposition") {
+                    insert_header(&mut resp_headers, "content-disposition", disp);
+                } else if query.contains_key("download") {
+                    let fname = key.rsplit('/').next().unwrap_or(&key);
+                    insert_header(
+                        &mut resp_headers,
+                        "content-disposition",
+                        &format!("attachment; filename=\"{fname}\""),
+                    );
+                }
                 insert_header(&mut resp_headers, "content-length", &meta.size.to_string());
                 (StatusCode::OK, resp_headers).into_response()
             }
