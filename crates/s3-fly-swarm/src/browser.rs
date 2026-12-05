@@ -1,7 +1,7 @@
 use crate::organism::HiveOrganism;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::{DateTime, Utc};
-use s3_fly_core::{Result, S3FlyError, StorageVisibility};
+use s3_fly_core::{Result, S3FlyError, StorageVisibility, ViewerContext};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,21 +37,29 @@ pub struct BrowseFileEntry {
     pub previewable: bool,
     pub is_image: bool,
     pub is_private_vault: bool,
+    pub storage_scope: StorageVisibility,
+    pub uploaded_by_id: String,
+    pub uploaded_by_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowseResponse {
     pub bucket: String,
     pub visibility: StorageVisibility,
+    pub active_scope: Option<StorageVisibility>,
     pub owner_group_id: Option<String>,
     pub vault_locked: bool,
     pub peer_vault_shards_hosted: usize,
     pub peer_vault_bytes_hosted: u64,
+    pub common_count: usize,
+    pub private_count: usize,
+    pub local_count: usize,
+    pub viewer: ViewerContext,
     pub prefix: String,
     pub breadcrumbs: Vec<Breadcrumb>,
     pub folders: Vec<FolderEntry>,
     pub files: Vec<BrowseFileEntry>,
-    /// All known folder prefixes across the bucket for rendering the left folder tree.
+    /// All known folder prefixes across the active lane for rendering the left folder tree.
     pub all_folder_paths: Vec<String>,
     pub total_files: usize,
     pub total_bytes: u64,
@@ -71,6 +79,8 @@ pub struct ObjectPreview {
     pub blake3_root: String,
     pub shard_count: usize,
     pub created_at: DateTime<Utc>,
+    pub storage_scope: StorageVisibility,
+    pub uploaded_by_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +91,8 @@ pub struct SearchFileHit {
     pub folder: String,
     pub size: u64,
     pub visibility: StorageVisibility,
+    pub storage_scope: StorageVisibility,
+    pub uploaded_by_name: String,
     pub created_at: DateTime<Utc>,
     pub score: i32,
 }
@@ -173,25 +185,50 @@ pub fn is_text_previewable(key: &str, content_type: &str) -> bool {
 }
 
 impl HiveOrganism {
-    /// Browse a bucket/space hierarchically at any folder `prefix` (e.g. `""` or `"photos/2026/"`).
-    /// Automatically enforces Zero-Knowledge Private Vault isolation so another peer's encrypted
-    /// vault shows ONLY opaque durability stats, while your own vault unlocks seamlessly.
+    /// Browse a bucket/space as the local owner across all readable lanes.
     pub fn browse_bucket(&self, bucket: &str, raw_prefix: &str) -> Result<BrowseResponse> {
-        let cfg = self.metadata.get_bucket(bucket)?;
-        let my_vault_id = self.vault_owner_id();
-        let norm_prefix = normalize_folder_prefix(raw_prefix);
+        let viewer = self.local_viewer();
+        self.browse_bucket_for_viewer(bucket, raw_prefix, None, &viewer)
+    }
 
+    /// Browse a bucket/space hierarchically at any folder `prefix`, strictly isolated by:
+    /// 1. `viewer` identity (`QueenOwner` / `ColonyBee` vs guest `Pollinator`)
+    /// 2. Optional `scope_filter` (`Common`, `PrivateVault`, or `LocalOnly`)
+    ///
+    /// - Files uploaded to `Common` appear ONLY under `Common`.
+    /// - Files uploaded to `PrivateVault` appear ONLY under `PrivateVault` and ONLY to their uploader!
+    /// - Files uploaded to `LocalOnly` appear ONLY under `LocalOnly` on this Mac and NEVER sync!
+    /// - Visiting **Pollinators** can ONLY see `Common` files — Private & Local are strictly locked/hidden.
+    pub fn browse_bucket_for_viewer(
+        &self,
+        bucket: &str,
+        raw_prefix: &str,
+        scope_filter: Option<StorageVisibility>,
+        viewer: &ViewerContext,
+    ) -> Result<BrowseResponse> {
+        let cfg = self.metadata.get_bucket(bucket)?;
+        let norm_prefix = normalize_folder_prefix(raw_prefix);
         let list = self.metadata.list_objects_v2(bucket, "", None, 10_000, None)?;
 
         let mut peer_vault_shards = 0usize;
         let mut peer_vault_bytes = 0u64;
+        let mut common_count = 0usize;
+        let mut private_count = 0usize;
+        let mut local_count = 0usize;
 
-        let vault_locked = cfg.visibility.is_private_vault()
+        // Pollinators trying to browse Private or Local lanes see a locked notice & zero items
+        let pollinator_blocked_lane = viewer.role.is_pollinator()
+            && matches!(
+                scope_filter,
+                Some(StorageVisibility::PrivateVault | StorageVisibility::LocalOnly)
+            );
+        let bucket_vault_locked = cfg.visibility.is_private_vault()
             && cfg
                 .vault_owner_id
                 .as_deref()
-                .map(|owner| owner != my_vault_id)
-                .unwrap_or(false);
+                .map(|owner| viewer.vault_owner_id.as_deref() != Some(owner))
+                .unwrap_or(viewer.role.is_pollinator());
+        let vault_locked = pollinator_blocked_lane || bucket_vault_locked;
 
         let mut folder_stats: BTreeMap<String, (usize, u64)> = BTreeMap::new();
         let mut all_folders: BTreeSet<String> = BTreeSet::new();
@@ -200,24 +237,38 @@ impl HiveOrganism {
         let mut total_bytes = 0u64;
 
         for obj in &list.contents {
-            // Skip other peers' zero-knowledge vault objects — count only opaque durability hosted!
-            if let Some(owner) = &obj.vault_owner_id {
-                if owner != &my_vault_id {
+            // Strict identity & Zero-Knowledge privacy boundary check FIRST!
+            if !viewer.can_view_object(obj) {
+                if obj.storage_scope.is_private_vault() || obj.vault_owner_id.is_some() {
                     peer_vault_shards += obj.shards.len();
                     peer_vault_bytes += obj.size;
-                    continue;
                 }
-            }
-            if vault_locked {
-                peer_vault_shards += obj.shards.len();
-                peer_vault_bytes += obj.size;
                 continue;
             }
 
             let display_key = self.resolve_readable_key(bucket, obj);
             let marker = is_folder_marker(&display_key);
 
-            // Collect every ancestor folder prefix across the bucket for the sidebar folder tree
+            if !marker {
+                match obj.storage_scope {
+                    StorageVisibility::Common => common_count += 1,
+                    StorageVisibility::PrivateVault => private_count += 1,
+                    StorageVisibility::LocalOnly => local_count += 1,
+                }
+            }
+
+            // Enforce strict per-lane isolation: Common != Private != Local
+            if let Some(want_scope) = scope_filter {
+                if obj.storage_scope != want_scope {
+                    continue;
+                }
+            }
+
+            if vault_locked {
+                continue;
+            }
+
+            // Collect every ancestor folder prefix inside the active lane for the sidebar folder tree
             let parts: Vec<&str> = display_key.split('/').collect();
             if parts.len() > 1 {
                 let mut acc = String::new();
@@ -256,6 +307,11 @@ impl HiveOrganism {
             } else if !marker {
                 let is_img = is_image_file(&display_key, &obj.content_type);
                 let previewable = is_img || is_text_previewable(&display_key, &obj.content_type);
+                let uploader_name = if obj.uploaded_by_name.is_empty() {
+                    "Colony Bee".to_string()
+                } else {
+                    obj.uploaded_by_name.clone()
+                };
                 files.push(BrowseFileEntry {
                     name: rest.to_string(),
                     key: obj.key.clone(),
@@ -269,8 +325,11 @@ impl HiveOrganism {
                     encrypted: obj.encrypted,
                     previewable,
                     is_image: is_img,
-                    is_private_vault: cfg.visibility.is_private_vault()
+                    is_private_vault: obj.storage_scope.is_private_vault()
                         || obj.vault_owner_id.is_some(),
+                    storage_scope: obj.storage_scope,
+                    uploaded_by_id: obj.uploaded_by_id.clone(),
+                    uploaded_by_name: uploader_name,
                 });
             }
         }
@@ -311,10 +370,15 @@ impl HiveOrganism {
         Ok(BrowseResponse {
             bucket: bucket.to_string(),
             visibility: cfg.visibility,
+            active_scope: scope_filter,
             owner_group_id: cfg.owner_group_id,
             vault_locked,
             peer_vault_shards_hosted: peer_vault_shards,
             peer_vault_bytes_hosted: peer_vault_bytes,
+            common_count,
+            private_count,
+            local_count,
+            viewer: viewer.clone(),
             prefix: norm_prefix,
             breadcrumbs,
             folders,
@@ -325,39 +389,74 @@ impl HiveOrganism {
         })
     }
 
-    /// Create an empty folder inside a bucket by storing a tiny marker object `<folder>/.s3fly-folder`.
+    /// Create an empty folder inside a bucket (defaulting to the bucket's scope).
     pub async fn create_folder(
         self: &std::sync::Arc<Self>,
         bucket: &str,
         folder_path: &str,
     ) -> Result<String> {
+        let viewer = self.local_viewer();
+        self.create_folder_scoped(bucket, folder_path, None, &viewer)
+            .await
+    }
+
+    /// Create an empty folder inside a specific privacy lane (`Common`, `PrivateVault`, or `LocalOnly`).
+    pub async fn create_folder_scoped(
+        self: &std::sync::Arc<Self>,
+        bucket: &str,
+        folder_path: &str,
+        scope: Option<StorageVisibility>,
+        viewer: &ViewerContext,
+    ) -> Result<String> {
         let norm = normalize_folder_prefix(folder_path);
         if norm.is_empty() {
-            return Err(S3FlyError::InvalidArgument("folder name cannot be empty".into()));
+            return Err(S3FlyError::InvalidArgument(
+                "folder name cannot be empty".into(),
+            ));
         }
         let marker_key = format!("{norm}{FOLDER_MARKER_SUFFIX}");
-        self.put_object(
+        self.put_object_scoped(
             bucket,
             &marker_key,
             bytes::Bytes::from_static(b"s3fly-folder"),
             "application/x-directory".into(),
             BTreeMap::new(),
             None,
+            scope,
+            Some(viewer),
         )
         .await?;
         Ok(norm)
     }
 
-    /// Read a quick preview (UTF-8 text snippet or inline image data URL) for the File Browser inspector.
+    /// Read a quick preview (UTF-8 text snippet or inline image data URL) as the local owner.
     pub async fn preview_object(
         self: &std::sync::Arc<Self>,
         bucket: &str,
         key: &str,
     ) -> Result<ObjectPreview> {
-        let (meta, bytes) = self.get_object(bucket, key, None).await?;
+        let viewer = self.local_viewer();
+        self.preview_object_for_viewer(bucket, key, &viewer).await
+    }
+
+    /// Read a quick preview enforcing `viewer` identity & Zero-Knowledge Private Vault rules!
+    pub async fn preview_object_for_viewer(
+        self: &std::sync::Arc<Self>,
+        bucket: &str,
+        key: &str,
+        viewer: &ViewerContext,
+    ) -> Result<ObjectPreview> {
+        let (meta, bytes) = self
+            .get_object_for_viewer(bucket, key, None, viewer)
+            .await?;
         let display_key = self.resolve_readable_key(bucket, &meta);
         let is_img = is_image_file(&display_key, &meta.content_type);
         let is_txt = is_text_previewable(&display_key, &meta.content_type);
+        let uploaded_by_name = if meta.uploaded_by_name.is_empty() {
+            "Colony Bee".to_string()
+        } else {
+            meta.uploaded_by_name.clone()
+        };
 
         if is_img && bytes.len() <= 8 * 1024 * 1024 {
             let mime = if meta.content_type.starts_with("image/") {
@@ -378,6 +477,8 @@ impl HiveOrganism {
                 blake3_root: meta.blake3_root,
                 shard_count: meta.shards.len(),
                 created_at: meta.created_at,
+                storage_scope: meta.storage_scope,
+                uploaded_by_name,
             });
         }
 
@@ -398,6 +499,8 @@ impl HiveOrganism {
                 blake3_root: meta.blake3_root,
                 shard_count: meta.shards.len(),
                 created_at: meta.created_at,
+                storage_scope: meta.storage_scope,
+                uploaded_by_name,
             });
         }
 
@@ -413,27 +516,37 @@ impl HiveOrganism {
             blake3_root: meta.blake3_root,
             shard_count: meta.shards.len(),
             created_at: meta.created_at,
+            storage_scope: meta.storage_scope,
+            uploaded_by_name,
         })
     }
 
-    /// Global instant fuzzy/substring search across all readable files, folders, spaces, and groups.
-    /// Automatically respects Zero-Knowledge Private Vault ownership boundaries.
+    /// Global instant fuzzy/substring search as the local owner.
     pub fn search_all(&self, raw_query: &str) -> SearchResponse {
+        let viewer = self.local_viewer();
+        self.search_all_for_viewer(raw_query, &viewer)
+    }
+
+    /// Global instant fuzzy/substring search strictly respecting `viewer` privacy boundaries
+    /// (Pollinators NEVER receive hits for Private Vault or Local files!).
+    pub fn search_all_for_viewer(&self, raw_query: &str, viewer: &ViewerContext) -> SearchResponse {
         let query = raw_query.trim().to_string();
         let q = query.to_ascii_lowercase();
-        let my_vault_id = self.vault_owner_id();
 
         let mut files = Vec::new();
         let mut folders_map: BTreeMap<(String, String), (usize, StorageVisibility)> = BTreeMap::new();
         let mut buckets = Vec::new();
 
         for bcfg in self.metadata.list_buckets() {
-            let vault_locked = bcfg.visibility.is_private_vault()
-                && bcfg
-                    .vault_owner_id
-                    .as_deref()
-                    .map(|owner| owner != my_vault_id)
-                    .unwrap_or(false);
+            if viewer.role.is_pollinator()
+                && !viewer.allowed_buckets.is_empty()
+                && !viewer.allowed_buckets.iter().any(|b| b == &bcfg.name)
+            {
+                continue;
+            }
+            if viewer.role.is_pollinator() && !bcfg.visibility.replicates_to_group() {
+                continue;
+            }
 
             let list = self
                 .metadata
@@ -443,13 +556,8 @@ impl HiveOrganism {
 
             let mut readable_count = 0usize;
             for obj in &list {
-                if vault_locked {
+                if !viewer.can_view_object(obj) {
                     continue;
-                }
-                if let Some(owner) = &obj.vault_owner_id {
-                    if owner != &my_vault_id {
-                        continue;
-                    }
                 }
                 let display_key = self.resolve_readable_key(&bcfg.name, obj);
                 if is_folder_marker(&display_key) {
@@ -457,18 +565,17 @@ impl HiveOrganism {
                         let pref = format!("{parent}/");
                         folders_map
                             .entry((bcfg.name.clone(), pref))
-                            .or_insert((0, bcfg.visibility));
+                            .or_insert((0, obj.storage_scope));
                     }
                     continue;
                 }
                 readable_count += 1;
 
-                // Record folder ancestors
                 if let Some((parent, _)) = display_key.rsplit_once('/') {
                     let pref = format!("{parent}/");
                     let e = folders_map
                         .entry((bcfg.name.clone(), pref))
-                        .or_insert((0, bcfg.visibility));
+                        .or_insert((0, obj.storage_scope));
                     e.0 += 1;
                 }
 
@@ -484,7 +591,13 @@ impl HiveOrganism {
                         name,
                         folder,
                         size: obj.size,
-                        visibility: bcfg.visibility,
+                        visibility: obj.storage_scope,
+                        storage_scope: obj.storage_scope,
+                        uploaded_by_name: if obj.uploaded_by_name.is_empty() {
+                            "Colony Bee".to_string()
+                        } else {
+                            obj.uploaded_by_name.clone()
+                        },
                         created_at: obj.created_at,
                         score,
                     });
@@ -500,7 +613,11 @@ impl HiveOrganism {
             }
         }
 
-        files.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| b.created_at.cmp(&a.created_at)));
+        files.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| b.created_at.cmp(&a.created_at))
+        });
         files.truncate(40);
 
         let mut folders: Vec<SearchFolderHit> = folders_map
@@ -524,25 +641,28 @@ impl HiveOrganism {
             .collect();
         folders.truncate(20);
 
-        let groups: Vec<SearchGroupHit> = self
-            .groups
-            .list()
-            .into_iter()
-            .filter(|g| {
-                q.is_empty()
-                    || g.name.to_ascii_lowercase().contains(&q)
-                    || g.id.to_ascii_lowercase().contains(&q)
-                    || g.buckets
-                        .iter()
-                        .any(|b| b.to_ascii_lowercase().contains(&q))
-            })
-            .map(|g| SearchGroupHit {
-                id: g.id,
-                name: g.name,
-                device_count: g.devices.len(),
-                buckets: g.buckets,
-            })
-            .collect();
+        let groups: Vec<SearchGroupHit> = if viewer.role.is_pollinator() {
+            Vec::new()
+        } else {
+            self.groups
+                .list()
+                .into_iter()
+                .filter(|g| {
+                    q.is_empty()
+                        || g.name.to_ascii_lowercase().contains(&q)
+                        || g.id.to_ascii_lowercase().contains(&q)
+                        || g.buckets
+                            .iter()
+                            .any(|b| b.to_ascii_lowercase().contains(&q))
+                })
+                .map(|g| SearchGroupHit {
+                    id: g.id,
+                    name: g.name,
+                    device_count: g.devices.len(),
+                    buckets: g.buckets,
+                })
+                .collect()
+        };
 
         SearchResponse {
             query,
@@ -593,7 +713,6 @@ fn fuzzy_match_score(q: &str, key: &str, bucket: &str) -> i32 {
     if bucket.to_ascii_lowercase().contains(q) {
         return 30;
     }
-    // Lightweight ordered-subsequence fuzzy match on filename
     let mut chars = q.chars().peekable();
     for c in name_lc.chars() {
         if chars.peek() == Some(&c) {

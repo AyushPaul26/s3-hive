@@ -157,10 +157,10 @@ impl GroupRegistry {
             .collect()
     }
 
-    /// Filter a full `CatalogSnapshot` down to only the group-replicated buckets belonging to `group`.
-    /// - `LocalOnly` buckets are NEVER included in group torrents.
-    /// - `Common` buckets sync full metadata + shards to all group members.
-    /// - `PrivateVault` buckets scrub plaintext keys to opaque `vault/<24hex>.enc` aliases while
+    /// Filter a full `CatalogSnapshot` down to only the group-replicated buckets & objects belonging to `group`.
+    /// - `LocalOnly` buckets or objects are NEVER included in group torrents.
+    /// - `Common` objects sync full metadata + shards to all group members.
+    /// - `PrivateVault` objects scrub plaintext keys to opaque `vault/<24hex>.enc` aliases while
     ///   retaining `encrypted_key_b64`, `vault_owner_id`, and `shards` so peers replicate encrypted
     ///   shards for multi-device durability with zero knowledge of filenames or file contents!
     pub fn slice_catalog_for_group(group: &SwarmGroup, full: &CatalogSnapshot) -> CatalogSnapshot {
@@ -174,12 +174,19 @@ impl GroupRegistry {
             }
             out.buckets.insert(bname.clone(), bcfg.clone());
             if let Some(objs) = full.objects.get(bname) {
-                if bcfg.visibility.is_private_vault() {
-                    let mut scrubbed = BTreeMap::new();
-                    for (orig_key, versions) in objs {
-                        let mut scrubbed_versions = Vec::with_capacity(versions.len());
-                        let mut opaque_map_key = orig_key.clone();
-                        for v in versions {
+                let mut filtered = BTreeMap::new();
+                for (orig_key, versions) in objs {
+                    let mut out_versions = Vec::new();
+                    let mut map_key = orig_key.clone();
+                    for v in versions {
+                        // Never sync LocalOnly objects into the group metadata torrent!
+                        if !v.storage_scope.replicates_to_group() {
+                            continue;
+                        }
+                        let is_private = bcfg.visibility.is_private_vault()
+                            || v.storage_scope.is_private_vault()
+                            || v.vault_owner_id.is_some();
+                        if is_private {
                             let mut cloned = v.clone();
                             if !cloned.key.starts_with("vault/") {
                                 let owner = cloned
@@ -193,21 +200,23 @@ impl GroupRegistry {
                                 );
                                 let digest = s3_fly_core::crypto::blake3_hex(material.as_bytes());
                                 let alias = format!("vault/{}.enc", &digest[..24]);
-                                opaque_map_key = alias.clone();
+                                map_key = alias.clone();
                                 cloned.key = alias;
                             } else {
-                                opaque_map_key = cloned.key.clone();
+                                map_key = cloned.key.clone();
                             }
                             cloned.user_metadata.clear();
                             cloned.tags.clear();
-                            scrubbed_versions.push(cloned);
+                            out_versions.push(cloned);
+                        } else {
+                            out_versions.push(v.clone());
                         }
-                        scrubbed.insert(opaque_map_key, scrubbed_versions);
                     }
-                    out.objects.insert(bname.clone(), scrubbed);
-                } else {
-                    out.objects.insert(bname.clone(), objs.clone());
+                    if !out_versions.is_empty() {
+                        filtered.insert(map_key, out_versions);
+                    }
                 }
+                out.objects.insert(bname.clone(), filtered);
             }
         }
         out
@@ -229,7 +238,7 @@ impl GroupRegistry {
             if let Some(objs) = full_catalog.objects.get(bname) {
                 for versions in objs.values() {
                     for v in versions {
-                        if !v.is_delete_marker {
+                        if !v.is_delete_marker && v.storage_scope.replicates_to_group() {
                             for s in &v.shards {
                                 obj_pieces.insert(s.blake3_hash.clone());
                             }

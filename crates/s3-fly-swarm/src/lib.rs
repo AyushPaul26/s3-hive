@@ -17,7 +17,7 @@ pub use groups::{
 pub use latency::{LatencyStats, LatencyTracker};
 pub use organism::{
     BitRotInjectionResult, GossipMessage, HealReport, HiveOrganism, OrganismStatus, P2pStatus,
-    VaultInfo,
+    VaultInfo, YouthMigrationReport,
 };
 pub use p2p::{detect_lan_ip, IrohP2pNode, P2pRequest, P2pResponse, S3_FLY_P2P_ALPN};
 pub use peer::{PeerBackend, PeerHandle};

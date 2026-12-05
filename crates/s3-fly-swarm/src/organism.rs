@@ -17,10 +17,11 @@ use s3_fly_core::durability::{compute_durability_report, DurabilityReport};
 use s3_fly_core::erasure;
 use s3_fly_core::placement::{rank_peers_for_read, select_placement_nodes};
 use s3_fly_core::{
-    rarest_first_pieces, BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, GroupDevice,
-    GroupMagnet, LifecycleRule, MultipartPart, MultipartUpload, NodeId, NodeInfo, NodeState,
-    ObjectMetadata, OrganismEvent, OrganismEventKind, Result, S3FlyError, ShardDescriptor,
-    StorageVisibility, SwarmGroup, VersioningState,
+    rarest_first_pieces, BucketConfig, CorsRule, DeviceClass, DeviceProfile, EncryptionConfig,
+    ErasureProfile, GroupDevice, GroupMagnet, HiveRole, LifecycleRule, MultipartPart,
+    MultipartUpload, NodeId, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, OrganismEventKind,
+    PollinatorPass, Result, S3FlyError, ShardDescriptor, StorageVisibility, SwarmGroup,
+    VersioningState, ViewerContext,
 };
 use s3_fly_cortex::{AiCortex, CortexDecision, CortexStatus, OrganismMetrics};
 use s3_fly_immune::{ImmuneStatus, ImmuneSystem};
@@ -61,11 +62,22 @@ pub struct OrganismStatus {
     pub degraded_shards: usize,
     pub total_heals: u64,
     pub viral_mitosis_clones: u64,
+    pub total_youth_migrations: u64,
+    pub aging_nodes: usize,
     pub durability: DurabilityReport,
     pub latency: LatencyStats,
     pub cache: CacheStats,
     pub immune: ImmuneStatus,
     pub cortex: CortexStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YouthMigrationReport {
+    pub aging_nodes_scanned: usize,
+    pub youth_targets_available: usize,
+    pub shards_migrated: usize,
+    pub bytes_migrated: u64,
+    pub migrations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,6 +140,8 @@ pub struct HiveOrganism {
     pub http_client: Client,
 
     personal_vault: RwLock<PersonalVaultKey>,
+    bee_display_name: RwLock<String>,
+    pollinator_passes: RwLock<BTreeMap<String, PollinatorPass>>,
     iroh_p2p: RwLock<Option<Arc<IrohP2pNode>>>,
     lan_endpoint: RwLock<String>,
     peers: DashMap<NodeId, PeerHandle>,
@@ -135,6 +149,7 @@ pub struct HiveOrganism {
     latency: LatencyTracker,
     total_heals: AtomicU64,
     viral_mitosis_clones: AtomicU64,
+    total_youth_migrations: AtomicU64,
 }
 
 impl HiveOrganism {
@@ -159,6 +174,8 @@ impl HiveOrganism {
         let groups = Arc::new(GroupRegistry::open(data_dir.join("groups"))?);
         let local_store = DiskShardStore::open(data_dir.join("nodes").join(&node_id))?;
         let personal_vault = load_or_create_personal_vault(&data_dir.join("vault.phrase"));
+        let bee_display_name = load_or_create_bee_name(&data_dir.join("bee_identity.txt"));
+        let pollinator_passes = load_pollinator_passes(&data_dir.join("pollinators.json"));
 
         let lan_endpoint = compute_lan_endpoint(&bind_addr);
 
@@ -174,6 +191,7 @@ impl HiveOrganism {
 
         let peers = DashMap::new();
         let mut local_info = NodeInfo::new(node_id.clone(), bind_addr.clone(), zone);
+        local_info.device_profile = DeviceProfile::detect_local();
         if let Ok(stats) = local_store.stats() {
             local_info.shard_count = stats.shard_count;
             local_info.bytes_stored = stats.total_bytes;
@@ -199,6 +217,8 @@ impl HiveOrganism {
             creds,
             http_client,
             personal_vault: RwLock::new(personal_vault),
+            bee_display_name: RwLock::new(bee_display_name),
+            pollinator_passes: RwLock::new(pollinator_passes),
             iroh_p2p: RwLock::new(None),
             lan_endpoint: RwLock::new(lan_endpoint),
             peers,
@@ -206,20 +226,35 @@ impl HiveOrganism {
             latency: LatencyTracker::default(),
             total_heals: AtomicU64::new(0),
             viral_mitosis_clones: AtomicU64::new(0),
+            total_youth_migrations: AtomicU64::new(0),
         });
 
         org.emit_event(
             OrganismEventKind::NodeJoined,
             &node_id,
-            format!("Primary host {node_id} hatched into S3-Fly hive"),
+            format!("Primary host {node_id} hatched into S3-Hive"),
         );
 
-        // Optionally spawn isolated virtual peer hosts on distinct local directories & zones
+        // Optionally spawn isolated virtual peer hosts with realistic family/friend device
+        // classes & ages so Device-Aware Weightage & Youth Migration work right out of the box!
         let zones = ["az-alpha", "az-beta", "az-gamma", "az-delta", "az-epsilon"];
+        let fleet_profiles = [
+            (DeviceClass::MacDesktop, "Mac Studio M4", 0.4),
+            (DeviceClass::MacLaptop, "MacBook Pro M3", 0.9),
+            (DeviceClass::Phone, "iPhone 16 Pro", 0.5),
+            (DeviceClass::LinuxServerNas, "Home NAS NVMe", 1.4),
+            (DeviceClass::MacLaptop, "MacBook Air M3", 0.7),
+            (DeviceClass::Phone, "iPhone 15", 1.6),
+            (DeviceClass::MacDesktop, "Mac mini M2", 2.1),
+            (DeviceClass::WindowsDesktop, "Family PC 2020", 5.8),
+            (DeviceClass::MacLaptop, "MacBook Pro 2019", 6.5),
+        ];
         for i in 1..=virtual_peers {
             let vid = format!("bee-host-{i:02}");
             let vzone = zones[i % zones.len()];
-            org.add_virtual_host(&vid, vzone)?;
+            let (cls, model, age) = fleet_profiles[(i - 1) % fleet_profiles.len()];
+            let profile = DeviceProfile::preset(cls, model, age);
+            org.add_typed_host(&vid, vzone, profile)?;
         }
 
         Ok(org)
@@ -360,10 +395,25 @@ impl HiveOrganism {
 
     /// Hot-add an isolated local/virtual host disk into the hive ("just add hosts").
     pub fn add_virtual_host(&self, node_id: &str, zone: &str) -> Result<NodeInfo> {
+        self.add_typed_host(
+            node_id,
+            zone,
+            DeviceProfile::preset(DeviceClass::MacLaptop, "MacBook Pro (New)", 0.3),
+        )
+    }
+
+    /// Hot-add a device with explicit hardware class, model & age for Device-Aware Weighted Replication.
+    pub fn add_typed_host(
+        &self,
+        node_id: &str,
+        zone: &str,
+        profile: DeviceProfile,
+    ) -> Result<NodeInfo> {
         let store = DiskShardStore::open(self.data_dir.join("nodes").join(node_id))?;
         let mut info = NodeInfo::new(node_id, format!("local://{node_id}"), zone);
         info.is_virtual = true;
         info.ewma_rtt_ms = 0.4 + (self.peers.len() as f64 * 0.15);
+        info.device_profile = profile;
         if let Ok(stats) = store.stats() {
             info.shard_count = stats.shard_count;
             info.bytes_stored = stats.total_bytes;
@@ -378,9 +428,149 @@ impl HiveOrganism {
         self.emit_event(
             OrganismEventKind::NodeJoined,
             node_id,
-            format!("Host {node_id} joined hive in failure-domain {zone}"),
+            format!(
+                "{} '{}' ({}, {:.1}yr, weight {:.0}%) joined hive ({zone})",
+                info.device_profile.device_class.icon(),
+                info.device_profile.model_name,
+                info.device_profile.device_class.label(),
+                info.device_profile.age_years,
+                info.device_profile.health_weight() * 100.0
+            ),
         );
         Ok(info)
+    }
+
+    /// Update a host's hardware class or age (e.g. simulate aging hardware to test Youth Migration).
+    pub fn update_host_profile(&self, node_id: &str, profile: DeviceProfile) -> Result<NodeInfo> {
+        let mut entry = self
+            .peers
+            .get_mut(node_id)
+            .ok_or_else(|| S3FlyError::InvalidArgument(format!("unknown host '{node_id}'")))?;
+        entry.info.device_profile = profile;
+        Ok(entry.info.clone())
+    }
+
+    // -------------------------------------------------------------------------
+    // Colony Bee Identity & Pollinator Guest Passes
+    // -------------------------------------------------------------------------
+
+    /// Local Queen Bee (owner) identity holding the local Personal Vault key.
+    pub fn local_viewer(&self) -> ViewerContext {
+        let vid = self.vault_owner_id();
+        let short = &vid[..6.min(vid.len())];
+        ViewerContext {
+            bee_id: format!("bee-{short}"),
+            display_name: self.bee_display_name.read().clone(),
+            role: HiveRole::QueenOwner,
+            vault_owner_id: Some(vid),
+            pass_id: None,
+            allowed_buckets: Vec::new(),
+            can_upload_common: true,
+        }
+    }
+
+    /// Update the local Bee owner's display name (shown on uploaded files).
+    pub fn set_local_bee_name(&self, name: &str) -> Result<ViewerContext> {
+        let clean = name.trim();
+        if clean.is_empty() {
+            return Err(S3FlyError::InvalidArgument(
+                "display name cannot be empty".into(),
+            ));
+        }
+        *self.bee_display_name.write() = clean.to_string();
+        let _ = std::fs::write(self.data_dir.join("bee_identity.txt"), clean);
+        Ok(self.local_viewer())
+    }
+
+    /// Resolve a visitor's **Pollinator Pass** (`pol-...`) into a strictly scoped `ViewerContext`.
+    /// Returns `None` if unknown, revoked, or expired.
+    pub fn resolve_viewer_by_pass(&self, pass_id: &str) -> Option<ViewerContext> {
+        let clean = pass_id.trim();
+        if clean.is_empty() {
+            return None;
+        }
+        let guard = self.pollinator_passes.read();
+        let pass = guard.get(clean)?;
+        if !pass.is_active(Utc::now()) {
+            return None;
+        }
+        Some(ViewerContext {
+            bee_id: pass.pass_id.clone(),
+            display_name: format!("{} (Pollinator)", pass.guest_name),
+            role: HiveRole::Pollinator,
+            vault_owner_id: None, // NEVER holds owner's vault key!
+            pass_id: Some(pass.pass_id.clone()),
+            allowed_buckets: pass.allowed_buckets.clone(),
+            can_upload_common: pass.can_upload_common,
+        })
+    }
+
+    /// Mint a revocable **Pollinator Pass** for a visiting friend/family member so they can
+    /// browse/share Common spaces without ever seeing Private Vault or Local files.
+    pub fn issue_pollinator_pass(
+        &self,
+        guest_name: &str,
+        allowed_buckets: Vec<String>,
+        can_upload_common: bool,
+        expires_hours: Option<u64>,
+    ) -> Result<PollinatorPass> {
+        let clean = guest_name.trim();
+        if clean.is_empty() {
+            return Err(S3FlyError::InvalidArgument(
+                "guest name cannot be empty".into(),
+            ));
+        }
+        let now = Utc::now();
+        let token = Uuid::new_v4().to_string().replace('-', "");
+        let pass_id = format!("pol-{}", &token[..10]);
+        let expires_at = expires_hours
+            .filter(|&h| h > 0)
+            .map(|h| now + chrono::Duration::hours(h as i64));
+        let owner = self.local_viewer();
+        let pass = PollinatorPass {
+            pass_id: pass_id.clone(),
+            guest_name: clean.to_string(),
+            issued_by: owner.bee_id,
+            allowed_buckets,
+            can_upload_common,
+            created_at: now,
+            expires_at,
+            revoked: false,
+        };
+        {
+            let mut guard = self.pollinator_passes.write();
+            guard.insert(pass_id.clone(), pass.clone());
+            save_pollinator_passes(&self.data_dir.join("pollinators.json"), &guard)?;
+        }
+        self.emit_event(
+            OrganismEventKind::NodeJoined,
+            &pass_id,
+            format!("Issued Pollinator Pass '{pass_id}' for guest '{clean}' (Common spaces only)"),
+        );
+        Ok(pass)
+    }
+
+    pub fn list_pollinator_passes(&self) -> Vec<PollinatorPass> {
+        let mut passes: Vec<PollinatorPass> =
+            self.pollinator_passes.read().values().cloned().collect();
+        passes.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        passes
+    }
+
+    pub fn revoke_pollinator_pass(&self, pass_id: &str) -> Result<PollinatorPass> {
+        let mut guard = self.pollinator_passes.write();
+        let pass = guard
+            .get_mut(pass_id)
+            .ok_or_else(|| S3FlyError::NoSuchKey(format!("pollinator pass '{pass_id}' not found")))?;
+        pass.revoked = true;
+        let out = pass.clone();
+        save_pollinator_passes(&self.data_dir.join("pollinators.json"), &guard)?;
+        self.emit_event(
+            OrganismEventKind::ImmuneThrottle,
+            pass_id,
+            format!("Revoked Pollinator Pass '{pass_id}' ({})", out.guest_name),
+        );
+        Ok(out)
     }
 
     /// Hot-add a real remote host over HTTP (`http://host:port`) into the live hive mesh.
@@ -651,8 +841,66 @@ impl HiveOrganism {
         user_metadata: BTreeMap<String, String>,
         override_etag: Option<String>,
     ) -> Result<ObjectMetadata> {
+        self.put_object_scoped(
+            bucket,
+            key,
+            data,
+            content_type,
+            user_metadata,
+            override_etag,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Store an object in a specific storage lane (`Common`, `PrivateVault`, or `LocalOnly`)
+    /// stamped with the uploader's Bee ID or Pollinator Pass ID.
+    ///
+    /// - `Common`: encrypted with Group Key, visible to all Colony Bees & Pollinators, synced to group.
+    /// - `PrivateVault`: encrypted with uploader's Zero-Knowledge Personal Vault key, visible ONLY to
+    ///   the uploader (never to Pollinators or other Bees!), yet RS shards replicate across group devices!
+    /// - `LocalOnly`: encrypted locally, visible ONLY on this device, NEVER synced to remote peers!
+    #[allow(clippy::too_many_arguments)]
+    pub async fn put_object_scoped(
+        &self,
+        bucket: &str,
+        key: &str,
+        data: Bytes,
+        content_type: String,
+        user_metadata: BTreeMap<String, String>,
+        override_etag: Option<String>,
+        scope_override: Option<StorageVisibility>,
+        viewer_opt: Option<&ViewerContext>,
+    ) -> Result<ObjectMetadata> {
         let started = Instant::now();
         let bucket_cfg = self.metadata.get_bucket(bucket)?;
+        let default_viewer = self.local_viewer();
+        let viewer = viewer_opt.unwrap_or(&default_viewer);
+
+        let effective_scope = scope_override.unwrap_or(bucket_cfg.visibility);
+
+        // Enforce strict Pollinator permissions: guests may ONLY upload into allowed Common spaces!
+        if viewer.role.is_pollinator() {
+            if !viewer.can_upload_common {
+                return Err(S3FlyError::AccessDenied(
+                    "this Pollinator Pass has read-only access".into(),
+                ));
+            }
+            if effective_scope != StorageVisibility::Common {
+                return Err(S3FlyError::AccessDenied(
+                    "Pollinator visitors can only upload into Common shared spaces".into(),
+                ));
+            }
+            if !viewer.allowed_buckets.is_empty()
+                && !viewer.allowed_buckets.iter().any(|b| b == bucket)
+            {
+                return Err(S3FlyError::AccessDenied(format!(
+                    "this Pollinator Pass does not grant access to space '{bucket}'"
+                )));
+            }
+        }
+
         let version_id = match bucket_cfg.versioning {
             VersioningState::Enabled => Uuid::new_v4().to_string(),
             _ => "null".to_string(),
@@ -663,7 +911,7 @@ impl HiveOrganism {
 
         // 1 & 2. Offload CPU-intensive MD5, AES-256-GCM encryption & Reed-Solomon RS(k,m)
         // encoding to Tokio's blocking thread pool so async workers & UI stay 100% responsive!
-        let is_vault = bucket_cfg.visibility.is_private_vault();
+        let is_vault = effective_scope.is_private_vault();
         let enc_enabled = bucket_cfg.encryption.enabled || is_vault;
         let (vault_owner_id, encrypted_key_b64, encrypted_key_nonce) = if is_vault {
             let v = self.personal_vault.read();
@@ -672,7 +920,7 @@ impl HiveOrganism {
         } else {
             (None, None, None)
         };
-        let sse_key = self.sse_key_for_bucket(bucket);
+        let sse_key = self.sse_key_for_scope(bucket, effective_scope);
         let aad = format!("{bucket}/{key}/{version_id}");
         let data_for_cpu = data.clone();
 
@@ -690,7 +938,7 @@ impl HiveOrganism {
         .await
         .map_err(|e| S3FlyError::Internal(format!("encoding task failed: {e}")))??;
 
-        // 3. HRW failure-domain placement across alive peers
+        // 3. Device-Aware HRW failure-domain placement across alive peers (higher weight for newer Macs/servers!)
         let all_nodes = self.list_nodes();
         let placement_key = format!("{bucket}/{key}#{version_id}");
         let selected = select_placement_nodes(&placement_key, &all_nodes, profile.total_shards());
@@ -780,6 +1028,9 @@ impl HiveOrganism {
             shards: shard_descriptors.into_iter().flatten().collect(),
             access_count: 0,
             last_accessed: now,
+            storage_scope: effective_scope,
+            uploaded_by_id: viewer.bee_id.clone(),
+            uploaded_by_name: viewer.display_name.clone(),
             vault_owner_id,
             encrypted_key_b64,
             encrypted_key_nonce,
@@ -791,8 +1042,9 @@ impl HiveOrganism {
             let ckey = HotCache::make_key(bucket, key, &saved.version_id);
             self.cache.insert(ckey, data);
         }
-        // Automatically update BitTorrent MetadataTorrent & push RS shards to connected group peers!
-        if bucket_cfg.visibility.replicates_to_group() {
+        // Automatically update BitTorrent MetadataTorrent & push RS shards to connected group peers
+        // ONLY for Common & PrivateVault objects (NEVER for LocalOnly!)
+        if effective_scope.replicates_to_group() && bucket_cfg.visibility.replicates_to_group() {
             let shard_hashes: Vec<String> =
                 saved.shards.iter().map(|s| s.blake3_hash.clone()).collect();
             for gid in self.groups.groups_for_bucket(bucket) {
@@ -802,7 +1054,8 @@ impl HiveOrganism {
                 }
             }
         }
-        self.latency.record_write(started.elapsed().as_secs_f64() * 1000.0);
+        self.latency
+            .record_write(started.elapsed().as_secs_f64() * 1000.0);
         Ok(saved)
     }
 
@@ -816,8 +1069,37 @@ impl HiveOrganism {
         key: &str,
         version_id: Option<&str>,
     ) -> Result<(ObjectMetadata, Bytes)> {
+        let viewer = self.local_viewer();
+        self.get_object_for_viewer(bucket, key, version_id, &viewer)
+            .await
+    }
+
+    pub async fn get_object_for_viewer(
+        self: &Arc<Self>,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+        viewer: &ViewerContext,
+    ) -> Result<(ObjectMetadata, Bytes)> {
         let started = Instant::now();
         let meta = self.metadata.get_object_meta(bucket, key, version_id)?;
+
+        // Enforce strict identity & Zero-Knowledge Private Vault / Local boundary BEFORE reading cache or shards!
+        if !viewer.can_view_object(&meta) {
+            return Err(S3FlyError::AccessDenied(match meta.storage_scope {
+                StorageVisibility::PrivateVault => {
+                    "zero-knowledge private file — only visible & decryptable by its uploader"
+                        .into()
+                }
+                StorageVisibility::LocalOnly => {
+                    "local-only file — restricted to the host device owner".into()
+                }
+                StorageVisibility::Common => {
+                    "this Pollinator Pass does not grant access to this space".into()
+                }
+            }));
+        }
+
         let cache_key = HotCache::make_key(bucket, key, &meta.version_id);
         let hits = self
             .metadata
@@ -941,7 +1223,7 @@ impl HiveOrganism {
         }
         let resolved_key = self.resolve_readable_key(&meta.bucket, &meta);
         let aad = format!("{}/{}/{}", meta.bucket, resolved_key, meta.version_id);
-        let sse_key = self.sse_key_for_bucket(&meta.bucket);
+        let sse_key = self.sse_key_for_object(&meta);
 
         // Offload CPU-heavy RS reconstruction & AES-256-GCM decryption to blocking pool
         let plaintext = tokio::task::spawn_blocking(move || {
@@ -1324,6 +1606,163 @@ impl HiveOrganism {
     }
 
     // -------------------------------------------------------------------------
+    // Autonomous Youth Migration: Move Shards from Aging Hardware -> Newer Devices
+    // -------------------------------------------------------------------------
+
+    /// Proactively migrate Reed-Solomon shards off aging devices (`age_years >= 4.0` or
+    /// low `health_weight`) onto newer, higher-weight devices (`MacDesktop`, `MacLaptop`,
+    /// `Phone`, `LinuxServerNas` with `age_years <= 2.5`) before aging drives fail!
+    pub async fn migrate_from_aging_devices(&self) -> Result<YouthMigrationReport> {
+        let nodes = self.list_nodes();
+        let aging_ids: std::collections::HashSet<String> = nodes
+            .iter()
+            .filter(|n| n.is_routable() && n.device_profile.is_aging())
+            .map(|n| n.id.clone())
+            .collect();
+
+        let mut youth_targets: Vec<NodeInfo> = nodes
+            .iter()
+            .filter(|n| n.is_routable() && n.device_profile.is_youth_target())
+            .cloned()
+            .collect();
+        youth_targets.sort_by(|a, b| {
+            b.device_profile
+                .health_weight()
+                .total_cmp(&a.device_profile.health_weight())
+        });
+
+        let mut report = YouthMigrationReport {
+            aging_nodes_scanned: aging_ids.len(),
+            youth_targets_available: youth_targets.len(),
+            shards_migrated: 0,
+            bytes_migrated: 0,
+            migrations: Vec::new(),
+        };
+
+        if aging_ids.is_empty() || youth_targets.is_empty() {
+            return Ok(report);
+        }
+
+        let objects = self.metadata.all_live_objects();
+        let mut target_rr = 0usize;
+
+        for obj in objects {
+            let mut used_in_obj: std::collections::HashSet<String> = obj
+                .shards
+                .iter()
+                .flat_map(|s| s.assigned_nodes.iter().cloned())
+                .collect();
+
+            for shard in &obj.shards {
+                let aging_holder = shard
+                    .assigned_nodes
+                    .iter()
+                    .find(|nid| aging_ids.contains(*nid))
+                    .cloned();
+                let Some(old_id) = aging_holder else {
+                    continue;
+                };
+
+                // Prefer a fresh youth target not yet holding any shard of this object (maintains fault isolation!);
+                // if all youth targets already hold a shard of this object, pick one not holding THIS shard!
+                let candidate = youth_targets
+                    .iter()
+                    .find(|n| !used_in_obj.contains(&n.id))
+                    .or_else(|| {
+                        let len = youth_targets.len();
+                        (0..len).find_map(|off| {
+                            let n = &youth_targets[(target_rr + off) % len];
+                            if !shard.assigned_nodes.contains(&n.id) {
+                                target_rr = (target_rr + off + 1) % len;
+                                Some(n)
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                let Some(dest_node) = candidate else {
+                    continue;
+                };
+
+                // Fetch verified shard bytes from an existing healthy holder
+                let mut shard_bytes = None;
+                for holder in &shard.assigned_nodes {
+                    if let Some(p) = self.peers.get(holder).map(|e| e.value().clone()) {
+                        if let Ok((Some(bytes), _)) = p.get_shard_raw(&shard.blake3_hash).await {
+                            if blake3_hex(&bytes) == shard.blake3_hash {
+                                shard_bytes = Some(bytes);
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                let Some(bytes) = shard_bytes else {
+                    continue;
+                };
+
+                let Some(dest_peer) = self.peers.get(&dest_node.id).map(|e| e.value().clone())
+                else {
+                    continue;
+                };
+                if dest_peer
+                    .put_shard(&shard.blake3_hash, &bytes)
+                    .await
+                    .is_ok()
+                {
+                    // Swap aging node out and place the newer device in assigned_nodes!
+                    let mut next_holders: Vec<String> = shard
+                        .assigned_nodes
+                        .iter()
+                        .filter(|id| *id != &old_id)
+                        .cloned()
+                        .collect();
+                    if !next_holders.contains(&dest_node.id) {
+                        next_holders.push(dest_node.id.clone());
+                    }
+                    let _ = self.metadata.update_object_shards(
+                        &obj.bucket,
+                        &obj.key,
+                        &obj.version_id,
+                        shard.index,
+                        next_holders,
+                    );
+                    used_in_obj.insert(dest_node.id.clone());
+                    report.shards_migrated += 1;
+                    report.bytes_migrated += bytes.len() as u64;
+                    self.total_youth_migrations.fetch_add(1, Ordering::Relaxed);
+
+                    let old_label = nodes
+                        .iter()
+                        .find(|n| n.id == old_id)
+                        .map(|n| {
+                            format!(
+                                "{} ({:.1}yr)",
+                                n.device_profile.model_name, n.device_profile.age_years
+                            )
+                        })
+                        .unwrap_or_else(|| old_id.clone());
+                    let msg = format!(
+                        "Migrated shard #{} ({}..) of {}/{} from aging {} -> newer {} ({:.1}yr, {:.0}% wt)",
+                        shard.index,
+                        &shard.blake3_hash[..8],
+                        obj.bucket,
+                        obj.key,
+                        old_label,
+                        dest_node.device_profile.model_name,
+                        dest_node.device_profile.age_years,
+                        dest_node.device_profile.health_weight() * 100.0
+                    );
+                    self.emit_event(OrganismEventKind::YouthMigration, &dest_node.id, msg.clone());
+                    report.migrations.push(msg);
+                }
+            }
+        }
+
+        Ok(report)
+    }
+
+    // -------------------------------------------------------------------------
     // SWIM Gossip Heartbeats & Peer Sync
     // -------------------------------------------------------------------------
 
@@ -1543,6 +1982,7 @@ impl HiveOrganism {
                                     have_pieces: std::collections::BTreeSet::new(),
                                     uploaded_bytes: 0,
                                     downloaded_bytes: 0,
+                                    device_profile: DeviceProfile::default(),
                                 });
                             if !beacon.http_url.is_empty() {
                                 entry.addr = beacon.http_url.clone();
@@ -1566,6 +2006,17 @@ impl HiveOrganism {
                         }
                     }
                 }
+            }
+        }));
+
+        // 6. Autonomous Youth Migration loop: continuously shift shards off aging drives -> newer devices
+        let org6 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(28));
+            interval.tick().await; // skip immediate tick at boot
+            loop {
+                interval.tick().await;
+                let _ = org6.migrate_from_aging_devices().await;
             }
         }));
 
@@ -1627,7 +2078,25 @@ impl HiveOrganism {
         };
 
         let mttr_hours = (genome.scrub_interval_secs as f64 / 15.0).clamp(0.25, 2.0);
-        let durability = compute_durability_report(effective_profile, 0.02, mttr_hours, 0.99);
+        // Device-Aware Weighted AFR: reliable Macs/NAS & newer hardware directly lower fleet failure rate!
+        let routable: Vec<&NodeInfo> = nodes.iter().filter(|n| n.is_routable()).collect();
+        let weighted_afr = if routable.is_empty() {
+            0.02
+        } else {
+            let mut num = 0.0;
+            let mut den = 0.0;
+            for n in &routable {
+                let w = n.device_profile.health_weight().max(0.05);
+                num += n.device_profile.effective_afr() * w;
+                den += w;
+            }
+            (num / den.max(0.05)).clamp(0.006, 0.12)
+        };
+        let aging_nodes = nodes
+            .iter()
+            .filter(|n| n.is_routable() && n.device_profile.is_aging())
+            .count();
+        let durability = compute_durability_report(effective_profile, weighted_afr, mttr_hours, 0.99);
 
         OrganismStatus {
             local_node_id: self.local_node_id.clone(),
@@ -1644,6 +2113,8 @@ impl HiveOrganism {
             degraded_shards,
             total_heals: self.total_heals.load(Ordering::Relaxed),
             viral_mitosis_clones: self.viral_mitosis_clones.load(Ordering::Relaxed),
+            total_youth_migrations: self.total_youth_migrations.load(Ordering::Relaxed),
+            aging_nodes,
             durability,
             latency: self.latency.snapshot(),
             cache: self.cache.stats(),
@@ -1694,32 +2165,48 @@ impl HiveOrganism {
         self.lan_endpoint.read().clone()
     }
 
-    /// Derive the encryption key for `bucket`:
+    /// Derive the encryption key for a specific `(bucket, scope)` lane:
     /// - `PrivateVault`: strictly YOUR local `PersonalVaultKey` (zero-knowledge to all other peers!)
     /// - `Common` inside a Swarm Group: per-group AES-256-GCM key derived from the group secret
-    /// - `LocalOnly` / standalone bucket: local cluster/vault key
+    /// - `LocalOnly` / standalone bucket: local cluster SSE key
+    pub fn sse_key_for_scope(&self, bucket: &str, scope: StorageVisibility) -> SseKey {
+        match scope {
+            StorageVisibility::PrivateVault => self.personal_vault.read().sse_key().clone(),
+            StorageVisibility::LocalOnly => self.sse_key.clone(),
+            StorageVisibility::Common => {
+                if let Some(gid) = self.groups.groups_for_bucket(bucket).first() {
+                    if let Ok(g) = self.groups.get(gid) {
+                        let magnet = GroupMagnet {
+                            group_id: g.id,
+                            display_name: g.name,
+                            secret_b64: g.secret_b64,
+                            iroh_peers: Vec::new(),
+                            trackers: Vec::new(),
+                        };
+                        return magnet.derive_sse_key();
+                    }
+                }
+                self.sse_key.clone()
+            }
+        }
+    }
+
+    /// Derive the exact encryption key used to encrypt `meta`.
+    pub fn sse_key_for_object(&self, meta: &ObjectMetadata) -> SseKey {
+        if meta.storage_scope.is_private_vault() || meta.vault_owner_id.is_some() {
+            return self.personal_vault.read().sse_key().clone();
+        }
+        self.sse_key_for_scope(&meta.bucket, meta.storage_scope)
+    }
+
+    /// Derive the default encryption key for `bucket` based on bucket visibility.
     pub fn sse_key_for_bucket(&self, bucket: &str) -> SseKey {
-        if let Ok(bcfg) = self.metadata.get_bucket(bucket) {
-            if bcfg.visibility.is_private_vault() {
-                return self.personal_vault.read().sse_key().clone();
-            }
-            if !bcfg.visibility.replicates_to_group() {
-                return self.sse_key.clone();
-            }
-        }
-        if let Some(gid) = self.groups.groups_for_bucket(bucket).first() {
-            if let Ok(g) = self.groups.get(gid) {
-                let magnet = GroupMagnet {
-                    group_id: g.id,
-                    display_name: g.name,
-                    secret_b64: g.secret_b64,
-                    iroh_peers: Vec::new(),
-                    trackers: Vec::new(),
-                };
-                return magnet.derive_sse_key();
-            }
-        }
-        self.sse_key.clone()
+        let scope = self
+            .metadata
+            .get_bucket(bucket)
+            .map(|b| b.visibility)
+            .unwrap_or(StorageVisibility::Common);
+        self.sse_key_for_scope(bucket, scope)
     }
 
     /// Create a brand-new user Swarm Group with optional passphrase and default `Common` S3 bucket.
@@ -1949,6 +2436,7 @@ impl HiveOrganism {
                 have_pieces: std::collections::BTreeSet::new(),
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
+                device_profile: DeviceProfile::detect_local(),
             });
             entry.addr = ep;
             if iroh_id.is_some() {
@@ -2056,6 +2544,7 @@ impl HiveOrganism {
                     have_pieces: std::collections::BTreeSet::new(),
                     uploaded_bytes: 0,
                     downloaded_bytes: 0,
+                    device_profile: DeviceProfile::default(),
                 });
             entry.addr = req.addr.clone();
             if req.iroh_node_id.is_some() {
@@ -2432,6 +2921,7 @@ impl HiveOrganism {
                 have_pieces: std::collections::BTreeSet::new(),
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
+                device_profile: DeviceProfile::detect_local(),
             });
 
         let magnet = updated.magnet_with_iroh(&self.lan_endpoint_url(), iroh_id.as_deref());
@@ -2617,6 +3107,7 @@ impl HiveOrganism {
                     have_pieces: synced_hashes,
                     uploaded_bytes: 0,
                     downloaded_bytes: bytes_synced,
+                    device_profile: DeviceProfile::preset(DeviceClass::MacLaptop, device_name, 0.5),
                 },
             );
             g.clone()
@@ -2642,6 +3133,55 @@ impl HiveOrganism {
             self.iroh_node_id().as_deref(),
         ))
     }
+}
+
+fn load_or_create_bee_name(path: &Path) -> String {
+    if path.exists() {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "Queen Bee".to_string());
+    let pretty = if user.is_empty() {
+        "Queen Bee".to_string()
+    } else {
+        let mut chars = user.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => "Queen Bee".to_string(),
+        }
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, &pretty);
+    pretty
+}
+
+fn load_pollinator_passes(path: &Path) -> BTreeMap<String, PollinatorPass> {
+    if path.exists() {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(parsed) = serde_json::from_str(&raw) {
+                return parsed;
+            }
+        }
+    }
+    BTreeMap::new()
+}
+
+fn save_pollinator_passes(path: &Path, map: &BTreeMap<String, PollinatorPass>) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json =
+        serde_json::to_vec_pretty(map).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+    std::fs::write(path, json)?;
+    Ok(())
 }
 
 fn load_or_create_personal_vault(path: &Path) -> PersonalVaultKey {
@@ -2845,6 +3385,188 @@ mod tests {
         let hits = hive.search_all("beach").files;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "beach-notes.txt");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn per_file_scope_isolation_pollinator_passes_and_youth_migration() {
+        let dir = std::env::temp_dir().join(format!("s3-hive-lanes-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "bee-queen-01",
+            "127.0.0.1:9122",
+            "az-alpha",
+            9, // includes 2 aging devices (bee-host-08 5.8yr, bee-host-09 6.5yr) & 7 fresh Macs/iPhones!
+            "cluster-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+
+        hive.create_bucket("family-hive").unwrap();
+        let owner = hive.local_viewer();
+
+        // Upload 3 distinct files into the SAME bucket under 3 different lanes: Common, Private, Local!
+        hive.put_object_scoped(
+            "family-hive",
+            "vacation.txt",
+            Bytes::from("Shared family photo list"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+            Some(StorageVisibility::Common),
+            Some(&owner),
+        )
+        .await
+        .unwrap();
+
+        hive.put_object_scoped(
+            "family-hive",
+            "passport.txt",
+            Bytes::from("My private passport scan"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+            Some(StorageVisibility::PrivateVault),
+            Some(&owner),
+        )
+        .await
+        .unwrap();
+
+        hive.put_object_scoped(
+            "family-hive",
+            "mac-draft.txt",
+            Bytes::from("Local Mac scratchpad"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+            Some(StorageVisibility::LocalOnly),
+            Some(&owner),
+        )
+        .await
+        .unwrap();
+
+        // 1. Owner sees strict per-lane separation: NO file appears in the wrong tab!
+        let common_view = hive
+            .browse_bucket_for_viewer("family-hive", "", Some(StorageVisibility::Common), &owner)
+            .unwrap();
+        assert_eq!(common_view.files.len(), 1);
+        assert_eq!(common_view.files[0].name, "vacation.txt");
+        assert_eq!(common_view.common_count, 1);
+        assert_eq!(common_view.private_count, 1);
+        assert_eq!(common_view.local_count, 1);
+
+        let private_view = hive
+            .browse_bucket_for_viewer(
+                "family-hive",
+                "",
+                Some(StorageVisibility::PrivateVault),
+                &owner,
+            )
+            .unwrap();
+        assert_eq!(private_view.files.len(), 1);
+        assert_eq!(private_view.files[0].name, "passport.txt");
+
+        let local_view = hive
+            .browse_bucket_for_viewer("family-hive", "", Some(StorageVisibility::LocalOnly), &owner)
+            .unwrap();
+        assert_eq!(local_view.files.len(), 1);
+        assert_eq!(local_view.files[0].name, "mac-draft.txt");
+
+        // 2. Issue a Pollinator Guest Pass for a visiting friend ("Alex")
+        let pass = hive
+            .issue_pollinator_pass("Alex", Vec::new(), true, Some(24))
+            .unwrap();
+        assert!(pass.pass_id.starts_with("pol-"));
+        let pollinator = hive.resolve_viewer_by_pass(&pass.pass_id).unwrap();
+
+        // Pollinator sees Common file ONLY (private_count == 0, local_count == 0!)
+        let guest_common = hive
+            .browse_bucket_for_viewer(
+                "family-hive",
+                "",
+                Some(StorageVisibility::Common),
+                &pollinator,
+            )
+            .unwrap();
+        assert_eq!(guest_common.files.len(), 1);
+        assert_eq!(guest_common.files[0].name, "vacation.txt");
+        assert_eq!(guest_common.private_count, 0);
+        assert_eq!(guest_common.local_count, 0);
+
+        // Pollinator CANNOT view Private or Local files, CANNOT download them, and CANNOT search them!
+        let guest_priv = hive
+            .browse_bucket_for_viewer(
+                "family-hive",
+                "",
+                Some(StorageVisibility::PrivateVault),
+                &pollinator,
+            )
+            .unwrap();
+        assert!(guest_priv.vault_locked);
+        assert!(guest_priv.files.is_empty());
+
+        assert!(hive
+            .get_object_for_viewer("family-hive", "passport.txt", None, &pollinator)
+            .await
+            .is_err());
+        assert!(hive
+            .get_object_for_viewer("family-hive", "mac-draft.txt", None, &pollinator)
+            .await
+            .is_err());
+        assert!(hive
+            .search_all_for_viewer("passport", &pollinator)
+            .files
+            .is_empty());
+
+        // Pollinator CAN upload to Common (tagged as "Alex (Pollinator)"), CANNOT upload to Private!
+        let guest_up = hive
+            .put_object_scoped(
+                "family-hive",
+                "alex-hello.txt",
+                Bytes::from("Hey from Alex!"),
+                "text/plain".into(),
+                BTreeMap::new(),
+                None,
+                Some(StorageVisibility::Common),
+                Some(&pollinator),
+            )
+            .await
+            .unwrap();
+        assert_eq!(guest_up.uploaded_by_name, "Alex (Pollinator)");
+        assert!(hive
+            .put_object_scoped(
+                "family-hive",
+                "sneaky.txt",
+                Bytes::from("nope"),
+                "text/plain".into(),
+                BTreeMap::new(),
+                None,
+                Some(StorageVisibility::PrivateVault),
+                Some(&pollinator),
+            )
+            .await
+            .is_err());
+
+        // Revoking the Pollinator Pass invalidates it immediately
+        hive.revoke_pollinator_pass(&pass.pass_id).unwrap();
+        assert!(hive.resolve_viewer_by_pass(&pass.pass_id).is_none());
+
+        // 3. Autonomous Youth Migration shifts shards off aging 5.8yr / 6.5yr devices -> newer Macs/iPhones!
+        let mig = hive.migrate_from_aging_devices().await.unwrap();
+        assert!(mig.aging_nodes_scanned >= 2);
+        assert!(mig.youth_targets_available >= 5);
+        assert!(
+            mig.shards_migrated >= 1,
+            "expected at least 1 shard migrated off aging drives, got 0"
+        );
+        // Verify objects still decrypt 100% cleanly after Youth Migration!
+        hive.cache.invalidate_prefix("family-hive/");
+        let (_, plain) = hive
+            .get_object_for_viewer("family-hive", "passport.txt", None, &owner)
+            .await
+            .unwrap();
+        assert_eq!(plain, Bytes::from("My private passport scan"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
