@@ -4,6 +4,7 @@ use crate::groups::{
 };
 use crate::latency::{LatencyStats, LatencyTracker};
 use crate::lpd::{self, LpdBeacon};
+use crate::p2p::{detect_lan_ip, IrohP2pNode, P2pRequest, P2pResponse};
 use crate::peer::{PeerBackend, PeerHandle};
 use bytes::Bytes;
 use chrono::Utc;
@@ -11,7 +12,7 @@ use dashmap::DashMap;
 use futures::stream::{FuturesUnordered, StreamExt};
 use parking_lot::RwLock;
 use reqwest::Client;
-use s3_fly_core::crypto::{blake3_hex, md5_etag, SigV4Credentials, SseKey};
+use s3_fly_core::crypto::{blake3_hex, md5_etag, PersonalVaultKey, SigV4Credentials, SseKey};
 use s3_fly_core::durability::{compute_durability_report, DurabilityReport};
 use s3_fly_core::erasure;
 use s3_fly_core::placement::{rank_peers_for_read, select_placement_nodes};
@@ -19,7 +20,7 @@ use s3_fly_core::{
     rarest_first_pieces, BucketConfig, CorsRule, EncryptionConfig, ErasureProfile, GroupDevice,
     GroupMagnet, LifecycleRule, MultipartPart, MultipartUpload, NodeId, NodeInfo, NodeState,
     ObjectMetadata, OrganismEvent, OrganismEventKind, Result, S3FlyError, ShardDescriptor,
-    SwarmGroup, VersioningState,
+    StorageVisibility, SwarmGroup, VersioningState,
 };
 use s3_fly_cortex::{AiCortex, CortexDecision, CortexStatus, OrganismMetrics};
 use s3_fly_immune::{ImmuneStatus, ImmuneSystem};
@@ -84,8 +85,30 @@ pub struct BitRotInjectionResult {
     pub object_key: Option<String>,
 }
 
+/// Zero-Knowledge Personal Vault identity & recovery phrase info (stored locally on this Mac only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultInfo {
+    pub owner_id: String,
+    pub recovery_phrase: String,
+}
+
+/// Live NAT-traversing Internet P2P (`iroh`) + LAN Web UI connectivity info.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct P2pStatus {
+    pub iroh_online: bool,
+    pub iroh_node_id: Option<String>,
+    pub transport_mode: String,
+    pub local_endpoint_url: String,
+    pub lan_endpoint_url: String,
+    pub web_ui_url: String,
+    pub lan_web_ui_url: String,
+    pub vault_owner_id: String,
+}
+
 /// The central living S3-Fly Organism managing:
 /// - Erasure-coded Reed-Solomon shard distribution across a dynamic peer mesh
+/// - NAT-traversing Internet P2P QUIC + N0 DERP relay + UDP hole-punching (`iroh`)
+/// - Per-space `Common`, `PrivateVault` (Zero-Knowledge), and `LocalOnly` storage durability tiers
 /// - Hedged speculative quorum reads + L1 hot cache for ultra-low tail latency
 /// - Macrophage self-healing & continuous BLAKE3 bit-rot scrubbing
 /// - Viral Mitosis (hot-key cloning onto extra edge peers)
@@ -104,6 +127,9 @@ pub struct HiveOrganism {
     pub creds: SigV4Credentials,
     pub http_client: Client,
 
+    personal_vault: RwLock<PersonalVaultKey>,
+    iroh_p2p: RwLock<Option<Arc<IrohP2pNode>>>,
+    lan_endpoint: RwLock<String>,
     peers: DashMap<NodeId, PeerHandle>,
     events: RwLock<VecDeque<OrganismEvent>>,
     latency: LatencyTracker,
@@ -132,6 +158,9 @@ impl HiveOrganism {
         let metadata = Arc::new(MetadataStore::open(data_dir.join("catalog"))?);
         let groups = Arc::new(GroupRegistry::open(data_dir.join("groups"))?);
         let local_store = DiskShardStore::open(data_dir.join("nodes").join(&node_id))?;
+        let personal_vault = load_or_create_personal_vault(&data_dir.join("vault.phrase"));
+
+        let lan_endpoint = compute_lan_endpoint(&bind_addr);
 
         let cache = Arc::new(HotCache::new(64 * 1024 * 1024));
         let immune = Arc::new(ImmuneSystem::default());
@@ -169,6 +198,9 @@ impl HiveOrganism {
             sse_key,
             creds,
             http_client,
+            personal_vault: RwLock::new(personal_vault),
+            iroh_p2p: RwLock::new(None),
+            lan_endpoint: RwLock::new(lan_endpoint),
             peers,
             events: RwLock::new(VecDeque::with_capacity(128)),
             latency: LatencyTracker::default(),
@@ -191,6 +223,121 @@ impl HiveOrganism {
         }
 
         Ok(org)
+    }
+
+    /// Start the real NAT-traversing internet P2P QUIC endpoint (`iroh 1.6` + N0 DERP relays +
+    /// Pkarr/DNS global discovery + UDP hole-punching) and spawn its accept loop.
+    pub async fn start_iroh_p2p(self: &Arc<Self>) -> Result<String> {
+        if let Some(existing) = self.iroh_p2p.read().clone() {
+            return Ok(existing.node_id().to_string());
+        }
+        let node = IrohP2pNode::bind(&self.data_dir).await?;
+        let id_str = node.node_id().to_string();
+        *self.iroh_p2p.write() = Some(Arc::clone(&node));
+        let _ = node.spawn_accept_loop(Arc::clone(self));
+
+        // Stamp our persistent iroh EndpointId onto all local group device records
+        let local_id = self.local_node_id.clone();
+        for g in self.groups.list() {
+            let id_clone = id_str.clone();
+            let lid = local_id.clone();
+            let _ = self.groups.update(&g.id, move |grp| {
+                if let Some(dev) = grp.devices.get_mut(&lid) {
+                    dev.iroh_node_id = Some(id_clone);
+                    dev.transport = "iroh-quic".to_string();
+                }
+            });
+        }
+
+        self.emit_event(
+            OrganismEventKind::NodeJoined,
+            &self.local_node_id,
+            format!(
+                "Internet P2P QUIC online (iroh {}..) — NAT hole-punching & DERP relay active",
+                &id_str[..12.min(id_str.len())]
+            ),
+        );
+        Ok(id_str)
+    }
+
+    pub fn iroh_node_id(&self) -> Option<String> {
+        self.iroh_p2p.read().as_ref().map(|n| n.node_id().to_string())
+    }
+
+    pub fn vault_owner_id(&self) -> String {
+        self.personal_vault.read().owner_id().to_string()
+    }
+
+    pub fn vault_info(&self) -> VaultInfo {
+        let v = self.personal_vault.read();
+        VaultInfo {
+            owner_id: v.owner_id().to_string(),
+            recovery_phrase: v.recovery_phrase().to_string(),
+        }
+    }
+
+    /// Restore a Personal Vault on a new Mac using your 8-word recovery phrase!
+    /// Immediately unlocks any zero-knowledge Private Vault spaces synced from your Swarm Group.
+    pub fn recover_vault(&self, phrase: &str) -> Result<VaultInfo> {
+        let trimmed = phrase.trim();
+        if trimmed.len() < 8 {
+            return Err(S3FlyError::InvalidArgument(
+                "recovery phrase must be at least 8 characters".into(),
+            ));
+        }
+        let next = PersonalVaultKey::from_recovery_phrase(trimmed);
+        let phrase_path = self.data_dir.join("vault.phrase");
+        let _ = std::fs::write(&phrase_path, next.recovery_phrase());
+        let info = VaultInfo {
+            owner_id: next.owner_id().to_string(),
+            recovery_phrase: next.recovery_phrase().to_string(),
+        };
+        *self.personal_vault.write() = next;
+        self.cache.invalidate_prefix("");
+        self.emit_event(
+            OrganismEventKind::NodeRevived,
+            &self.local_node_id,
+            format!(
+                "Personal Zero-Knowledge Vault key restored (owner {})",
+                info.owner_id
+            ),
+        );
+        Ok(info)
+    }
+
+    pub fn p2p_status(&self) -> P2pStatus {
+        let iroh_id = self.iroh_node_id();
+        let local_ep = self.endpoint_url();
+        let lan_ep = self.lan_endpoint.read().clone();
+        P2pStatus {
+            iroh_online: iroh_id.is_some(),
+            transport_mode: if iroh_id.is_some() {
+                "iroh QUIC + N0 Relay + LAN Discovery".to_string()
+            } else {
+                "LAN HTTP + UDP Multicast".to_string()
+            },
+            iroh_node_id: iroh_id,
+            web_ui_url: format!("{}/ui", local_ep.trim_end_matches('/')),
+            lan_web_ui_url: format!("{}/ui", lan_ep.trim_end_matches('/')),
+            local_endpoint_url: local_ep,
+            lan_endpoint_url: lan_ep,
+            vault_owner_id: self.vault_owner_id(),
+        }
+    }
+
+    /// Resolve an object's human-readable key: for your own Private Vault objects synced from
+    /// another Mac (where `meta.key` is opaque `vault/<hex>.enc`), transparently decrypts
+    /// `encrypted_key_b64` using your local `PersonalVaultKey`!
+    pub fn resolve_readable_key(&self, bucket: &str, meta: &ObjectMetadata) -> String {
+        if let (Some(ct_b64), Some(nonce)) = (&meta.encrypted_key_b64, &meta.encrypted_key_nonce) {
+            let vault = self.personal_vault.read();
+            if meta.vault_owner_id.as_deref() == Some(vault.owner_id()) {
+                if let Ok(plain) = vault.decrypt_key(bucket, ct_b64, nonce) {
+                    return plain;
+                }
+            }
+        }
+        meta.key.clone()
     }
 
     pub fn emit_event(&self, kind: OrganismEventKind, source: &str, message: impl Into<String>) {
@@ -370,12 +517,89 @@ impl HiveOrganism {
     }
 
     // -------------------------------------------------------------------------
-    // Bucket APIs
+    // Bucket APIs (Per-Space Storage Visibility: Common / Private Vault / Local Only)
     // -------------------------------------------------------------------------
 
     pub fn create_bucket(&self, name: &str) -> Result<BucketConfig> {
+        self.create_bucket_with_visibility(name, StorageVisibility::Common, None)
+    }
+
+    pub fn create_bucket_with_visibility(
+        &self,
+        name: &str,
+        visibility: StorageVisibility,
+        group_id: Option<&str>,
+    ) -> Result<BucketConfig> {
         let profile = self.cortex.genome().recommended_profile;
-        self.metadata.create_bucket(name, profile)
+        let vault_owner = if visibility.is_private_vault() {
+            Some(self.vault_owner_id())
+        } else {
+            None
+        };
+        let resolved_group = if visibility.replicates_to_group() {
+            group_id
+                .map(String::from)
+                .or_else(|| self.groups.list().first().map(|g| g.id.clone()))
+        } else {
+            None
+        };
+        let cfg = self.metadata.create_bucket_with_visibility(
+            name,
+            profile,
+            visibility,
+            resolved_group.clone(),
+            vault_owner,
+        )?;
+        if let Some(gid) = resolved_group {
+            let _ = self.groups.update(&gid, |g| {
+                if !g.buckets.iter().any(|b| b == name) {
+                    g.buckets.push(name.to_string());
+                }
+            });
+            let _ = self.publish_group_metadata(&gid);
+        }
+        Ok(cfg)
+    }
+
+    pub fn set_bucket_visibility(
+        &self,
+        name: &str,
+        visibility: StorageVisibility,
+        group_id: Option<&str>,
+    ) -> Result<BucketConfig> {
+        let vault_owner = if visibility.is_private_vault() {
+            Some(self.vault_owner_id())
+        } else {
+            None
+        };
+        let resolved_group = if visibility.replicates_to_group() {
+            group_id
+                .map(String::from)
+                .or_else(|| self.groups.groups_for_bucket(name).into_iter().next())
+                .or_else(|| self.groups.list().first().map(|g| g.id.clone()))
+        } else {
+            None
+        };
+        let cfg = self.metadata.set_bucket_visibility(
+            name,
+            visibility,
+            resolved_group.clone(),
+            vault_owner,
+        )?;
+        if let Some(gid) = resolved_group {
+            let _ = self.groups.update(&gid, |g| {
+                if !g.buckets.iter().any(|b| b == name) {
+                    g.buckets.push(name.to_string());
+                }
+            });
+            let _ = self.publish_group_metadata(&gid);
+        } else {
+            // Re-publish any group that used to include this bucket so LocalOnly removes it from torrent
+            for gid in self.groups.groups_for_bucket(name) {
+                let _ = self.publish_group_metadata(&gid);
+            }
+        }
+        Ok(cfg)
     }
 
     pub fn delete_bucket(&self, name: &str) -> Result<()> {
@@ -439,7 +663,15 @@ impl HiveOrganism {
 
         // 1 & 2. Offload CPU-intensive MD5, AES-256-GCM encryption & Reed-Solomon RS(k,m)
         // encoding to Tokio's blocking thread pool so async workers & UI stay 100% responsive!
-        let enc_enabled = bucket_cfg.encryption.enabled;
+        let is_vault = bucket_cfg.visibility.is_private_vault();
+        let enc_enabled = bucket_cfg.encryption.enabled || is_vault;
+        let (vault_owner_id, encrypted_key_b64, encrypted_key_nonce) = if is_vault {
+            let v = self.personal_vault.read();
+            let (ek, en) = v.encrypt_key(bucket, key)?;
+            (Some(v.owner_id().to_string()), Some(ek), Some(en))
+        } else {
+            (None, None, None)
+        };
         let sse_key = self.sse_key_for_bucket(bucket);
         let aad = format!("{bucket}/{key}/{version_id}");
         let data_for_cpu = data.clone();
@@ -548,6 +780,9 @@ impl HiveOrganism {
             shards: shard_descriptors.into_iter().flatten().collect(),
             access_count: 0,
             last_accessed: now,
+            vault_owner_id,
+            encrypted_key_b64,
+            encrypted_key_nonce,
         };
 
         let saved = self.metadata.put_object_meta(meta)?;
@@ -556,9 +791,16 @@ impl HiveOrganism {
             let ckey = HotCache::make_key(bucket, key, &saved.version_id);
             self.cache.insert(ckey, data);
         }
-        // Automatically update BitTorrent MetadataTorrent for any Swarm Group owning this bucket
-        for gid in self.groups.groups_for_bucket(bucket) {
-            let _ = self.publish_group_metadata(&gid);
+        // Automatically update BitTorrent MetadataTorrent & push RS shards to connected group peers!
+        if bucket_cfg.visibility.replicates_to_group() {
+            let shard_hashes: Vec<String> =
+                saved.shards.iter().map(|s| s.blake3_hash.clone()).collect();
+            for gid in self.groups.groups_for_bucket(bucket) {
+                if let Ok(published) = self.publish_group_metadata(&gid) {
+                    self.push_shards_and_sync_group(&published, &shard_hashes)
+                        .await;
+                }
+            }
         }
         self.latency.record_write(started.elapsed().as_secs_f64() * 1000.0);
         Ok(saved)
@@ -688,7 +930,17 @@ impl HiveOrganism {
         let encoded_len = meta.encoded_payload_len;
         let is_encrypted = meta.encrypted;
         let sse_nonce = meta.sse_nonce.clone();
-        let aad = format!("{}/{}/{}", meta.bucket, meta.key, meta.version_id);
+        // Enforce Zero-Knowledge Private Vault ownership boundary on GET!
+        if let Some(owner) = &meta.vault_owner_id {
+            if owner != &self.vault_owner_id() {
+                return Err(S3FlyError::AccessDenied(
+                    "zero-knowledge private vault object — owned by another member's personal key"
+                        .into(),
+                ));
+            }
+        }
+        let resolved_key = self.resolve_readable_key(&meta.bucket, &meta);
+        let aad = format!("{}/{}/{}", meta.bucket, resolved_key, meta.version_id);
         let sse_key = self.sse_key_for_bucket(&meta.bucket);
 
         // Offload CPU-heavy RS reconstruction & AES-256-GCM decryption to blocking pool
@@ -1255,6 +1507,68 @@ impl HiveOrganism {
             }
         }));
 
+        // 5. BEP-14 LAN UDP Multicast Auto-Discovery Listener (same Wi-Fi / LAN auto-join!)
+        let org5 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            let Some(sock) = lpd::bind_lpd_listener().await else {
+                return;
+            };
+            let mut buf = [0u8; 4096];
+            while let Ok((len, _addr)) = sock.recv_from(&mut buf).await {
+                if let Ok(beacon) = serde_json::from_slice::<LpdBeacon>(&buf[..len]) {
+                    if beacon.device_id == org5.local_node_id {
+                        continue;
+                    }
+                    if let Ok(group) = org5.groups.get(&beacon.group_id) {
+                        let known = group.devices.contains_key(&beacon.device_id);
+                        let now = Utc::now();
+                        let _ = org5.groups.update(&beacon.group_id, |g| {
+                            let entry = g
+                                .devices
+                                .entry(beacon.device_id.clone())
+                                .or_insert_with(|| GroupDevice {
+                                    device_id: beacon.device_id.clone(),
+                                    device_name: beacon.device_id.clone(),
+                                    addr: beacon.http_url.clone(),
+                                    iroh_node_id: beacon.iroh_node_id.clone(),
+                                    transport: if beacon.iroh_node_id.is_some() {
+                                        "iroh-quic".into()
+                                    } else {
+                                        "lan-http".into()
+                                    },
+                                    is_local: false,
+                                    online: true,
+                                    joined_at: now,
+                                    last_seen: now,
+                                    have_pieces: std::collections::BTreeSet::new(),
+                                    uploaded_bytes: 0,
+                                    downloaded_bytes: 0,
+                                });
+                            if !beacon.http_url.is_empty() {
+                                entry.addr = beacon.http_url.clone();
+                            }
+                            if beacon.iroh_node_id.is_some() {
+                                entry.iroh_node_id = beacon.iroh_node_id.clone();
+                            }
+                            entry.online = true;
+                            entry.last_seen = now;
+                        });
+                        if !known {
+                            org5.emit_event(
+                                OrganismEventKind::NodeJoined,
+                                &beacon.device_id,
+                                format!(
+                                    "Auto-discovered LAN peer '{}' for group '{}' via BEP-14 multicast",
+                                    beacon.device_id, group.name
+                                ),
+                            );
+                            let _ = org5.sync_group(&beacon.group_id).await;
+                        }
+                    }
+                }
+            }
+        }));
+
         handles
     }
 
@@ -1363,27 +1677,43 @@ impl HiveOrganism {
     }
 
     // =========================================================================
-    // BitTorrent-Style Swarm Groups (Magnet Invites, Metadata Torrents, PEX & Bitfields)
+    // BitTorrent-Style Swarm Groups + NAT-Traversing `iroh` Internet P2P & Vault Replication
     // =========================================================================
 
     pub fn endpoint_url(&self) -> String {
         if self.bind_addr.starts_with("http://") || self.bind_addr.starts_with("https://") {
             self.bind_addr.clone()
+        } else if let Some(rest) = self.bind_addr.strip_prefix("0.0.0.0:") {
+            format!("http://127.0.0.1:{rest}")
         } else {
             format!("http://{}", self.bind_addr)
         }
     }
 
-    /// Derive per-group AES-256-GCM key if `bucket` belongs to a Swarm Group,
-    /// so every authorized device holding the `s3fly://join?...` magnet link can decrypt
-    /// any file in that group while outsiders cannot.
+    pub fn lan_endpoint_url(&self) -> String {
+        self.lan_endpoint.read().clone()
+    }
+
+    /// Derive the encryption key for `bucket`:
+    /// - `PrivateVault`: strictly YOUR local `PersonalVaultKey` (zero-knowledge to all other peers!)
+    /// - `Common` inside a Swarm Group: per-group AES-256-GCM key derived from the group secret
+    /// - `LocalOnly` / standalone bucket: local cluster/vault key
     pub fn sse_key_for_bucket(&self, bucket: &str) -> SseKey {
+        if let Ok(bcfg) = self.metadata.get_bucket(bucket) {
+            if bcfg.visibility.is_private_vault() {
+                return self.personal_vault.read().sse_key().clone();
+            }
+            if !bcfg.visibility.replicates_to_group() {
+                return self.sse_key.clone();
+            }
+        }
         if let Some(gid) = self.groups.groups_for_bucket(bucket).first() {
             if let Ok(g) = self.groups.get(gid) {
                 let magnet = GroupMagnet {
                     group_id: g.id,
                     display_name: g.name,
                     secret_b64: g.secret_b64,
+                    iroh_peers: Vec::new(),
                     trackers: Vec::new(),
                 };
                 return magnet.derive_sse_key();
@@ -1392,32 +1722,49 @@ impl HiveOrganism {
         self.sse_key.clone()
     }
 
-    /// Create a brand-new user Swarm Group with its own BitTorrent-style `s3fly://join?...`
-    /// magnet invite link and default S3 bucket, publishing its initial MetadataTorrent.
+    /// Create a brand-new user Swarm Group with optional passphrase and default `Common` S3 bucket.
     pub fn create_group(
         &self,
         name: &str,
+        bucket_override: Option<&str>,
+    ) -> Result<GroupOverview> {
+        self.create_group_with_passphrase(name, None, bucket_override)
+    }
+
+    /// Create a Swarm Group with an optional human passphrase (deterministic group_id + secret)
+    /// so Person A and Person B entering the same Group Name + Passphrase derive identical keys!
+    pub fn create_group_with_passphrase(
+        &self,
+        name: &str,
+        passphrase: Option<&str>,
         bucket_override: Option<&str>,
     ) -> Result<GroupOverview> {
         let bucket_name = bucket_override
             .map(|b| b.to_string())
             .unwrap_or_else(|| self.groups.make_group_bucket_name(name));
 
-        // Create the group's S3 bucket if it doesn't already exist
-        if self.metadata.get_bucket(&bucket_name).is_err() {
-            let _ = self.create_bucket(&bucket_name)?;
-        }
-
-        let group = SwarmGroup::create(
+        let iroh_id = self.iroh_node_id();
+        let group = SwarmGroup::create_with_passphrase(
             name,
+            passphrase,
             &self.local_node_id,
-            self.endpoint_url(),
+            self.lan_endpoint_url(),
+            iroh_id.clone(),
             &bucket_name,
         );
         let gid = group.id.clone();
         self.groups.upsert(group)?;
-        let published = self.publish_group_metadata(&gid)?;
 
+        // Create the group's default Common bucket if it doesn't already exist
+        if self.metadata.get_bucket(&bucket_name).is_err() {
+            let _ = self.create_bucket_with_visibility(
+                &bucket_name,
+                StorageVisibility::Common,
+                Some(&gid),
+            )?;
+        }
+
+        let published = self.publish_group_metadata(&gid)?;
         self.emit_event(
             OrganismEventKind::NodeJoined,
             &self.local_node_id,
@@ -1434,13 +1781,72 @@ impl HiveOrganism {
             &published,
             &catalog,
             &self.local_node_id,
-            &self.endpoint_url(),
+            &self.lan_endpoint_url(),
+            iroh_id.as_deref(),
+        ))
+    }
+
+    /// Join a Swarm Group by entering the shared `(Group Name, Passphrase)` + optional remote
+    /// `iroh` Peer ID or LAN URL!
+    /// - If `peer_hint` is an `iroh` EndpointId -> dials directly over QUIC/N0 DERP relay through NATs!
+    /// - If `peer_hint` is an `http://...` URL -> joins over HTTP tracker handshake!
+    /// - If `peer_hint` is empty -> creates/joins the deterministic group locally and immediately
+    ///   broadcasts BEP-14 LAN multicast beacons to auto-discover & sync with Macs on the same Wi-Fi!
+    pub async fn join_group_by_passphrase(
+        &self,
+        name: &str,
+        passphrase: &str,
+        peer_hint: Option<&str>,
+    ) -> Result<GroupOverview> {
+        let clean_name = name.trim();
+        let clean_pass = passphrase.trim();
+        if clean_name.is_empty() || clean_pass.is_empty() {
+            return Err(S3FlyError::InvalidArgument(
+                "both Group Name and Passphrase are required".into(),
+            ));
+        }
+
+        let mut iroh_peers = Vec::new();
+        let mut trackers = Vec::new();
+        if let Some(hint) = peer_hint.map(str::trim).filter(|s| !s.is_empty()) {
+            if hint.starts_with("s3fly://join?") || hint.starts_with("magnet:?") {
+                return self.join_group_by_magnet(hint).await;
+            } else if hint.starts_with("http://") || hint.starts_with("https://") {
+                trackers.push(hint.to_string());
+            } else {
+                iroh_peers.push(hint.to_string());
+            }
+        }
+
+        let magnet = GroupMagnet::from_name_and_passphrase(
+            clean_name,
+            clean_pass,
+            iroh_peers.clone(),
+            trackers.clone(),
+        );
+
+        // If a remote peer hint was provided, dial immediately over iroh QUIC / HTTP!
+        if !iroh_peers.is_empty() || !trackers.is_empty() {
+            return self.join_group_by_magnet(&magnet.to_uri()).await;
+        }
+
+        // Otherwise join deterministically & start LAN BEP-14 auto-discovery immediately!
+        let ov = self.create_group_with_passphrase(clean_name, Some(clean_pass), None)?;
+        let _ = self.sync_group(&ov.group.id).await;
+        let latest = self.groups.get(&ov.group.id)?;
+        let catalog = self.metadata.export_snapshot();
+        Ok(GroupRegistry::build_overview(
+            &latest,
+            &catalog,
+            &self.local_node_id,
+            &self.lan_endpoint_url(),
+            self.iroh_node_id().as_deref(),
         ))
     }
 
     pub fn attach_bucket_to_group(&self, group_id: &str, bucket: &str) -> Result<GroupOverview> {
         if self.metadata.get_bucket(bucket).is_err() {
-            self.create_bucket(bucket)?;
+            self.create_bucket_with_visibility(bucket, StorageVisibility::Common, Some(group_id))?;
         }
         self.groups.update(group_id, |g| {
             if !g.buckets.iter().any(|b| b == bucket) {
@@ -1453,27 +1859,39 @@ impl HiveOrganism {
             &published,
             &catalog,
             &self.local_node_id,
-            &self.endpoint_url(),
+            &self.lan_endpoint_url(),
+            self.iroh_node_id().as_deref(),
         ))
     }
 
     pub fn list_groups(&self) -> Vec<GroupOverview> {
         let catalog = self.metadata.export_snapshot();
-        let ep = self.endpoint_url();
+        let ep = self.lan_endpoint_url();
+        let iroh_id = self.iroh_node_id();
         self.groups
             .list()
             .into_iter()
-            .map(|g| GroupRegistry::build_overview(&g, &catalog, &self.local_node_id, &ep))
+            .map(|g| {
+                GroupRegistry::build_overview(
+                    &g,
+                    &catalog,
+                    &self.local_node_id,
+                    &ep,
+                    iroh_id.as_deref(),
+                )
+            })
             .collect()
     }
 
     pub fn inspect_group_torrent(&self, group_id: &str) -> Result<GroupTorrentInspection> {
         let group = self.groups.get(group_id)?;
         let catalog = self.metadata.export_snapshot();
+        let iroh_id = self.iroh_node_id();
         Ok(GroupRegistry::build_inspection(
             &group,
             &catalog,
-            &self.endpoint_url(),
+            &self.lan_endpoint_url(),
+            iroh_id.as_deref(),
         ))
     }
 
@@ -1509,7 +1927,8 @@ impl HiveOrganism {
         }
 
         let local_id = self.local_node_id.clone();
-        let ep = self.endpoint_url();
+        let ep = self.lan_endpoint_url();
+        let iroh_id = self.iroh_node_id();
         self.groups.update(group_id, move |g| {
             g.metadata_torrent = torrent;
             let now = Utc::now();
@@ -1517,6 +1936,12 @@ impl HiveOrganism {
                 device_id: local_id.clone(),
                 device_name: local_id,
                 addr: ep.clone(),
+                iroh_node_id: iroh_id.clone(),
+                transport: if iroh_id.is_some() {
+                    "iroh-quic".into()
+                } else {
+                    "local".into()
+                },
                 is_local: true,
                 online: true,
                 joined_at: now,
@@ -1526,6 +1951,10 @@ impl HiveOrganism {
                 downloaded_bytes: 0,
             });
             entry.addr = ep;
+            if iroh_id.is_some() {
+                entry.iroh_node_id = iroh_id;
+                entry.transport = "iroh-quic".into();
+            }
             entry.online = true;
             entry.last_seen = now;
             for h in local_have {
@@ -1533,6 +1962,31 @@ impl HiveOrganism {
             }
             g.clone()
         })
+    }
+
+    /// Store an incoming RS shard pushed over `iroh` QUIC or HTTP by another member of a group
+    /// (gives real multi-Mac durability for both `Common` and Zero-Knowledge `PrivateVault` files!).
+    pub fn store_incoming_group_piece(
+        &self,
+        group_id: &str,
+        hash: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let store = self
+            .local_shard_store()
+            .ok_or_else(|| S3FlyError::Internal("missing local shard store".into()))?;
+        store.put_shard(hash, bytes)?;
+        let local_id = self.local_node_id.clone();
+        let hash_owned = hash.to_string();
+        let len = bytes.len() as u64;
+        let _ = self.groups.update(group_id, move |g| {
+            if let Some(dev) = g.devices.get_mut(&local_id) {
+                dev.have_pieces.insert(hash_owned);
+                dev.downloaded_bytes += len;
+                dev.last_seen = Utc::now();
+            }
+        });
+        Ok(())
     }
 
     fn has_piece_locally(&self, hash: &str) -> bool {
@@ -1563,8 +2017,8 @@ impl HiveOrganism {
         Ok(None)
     }
 
-    /// Server-side handler for `POST /_peer/torrent/handshake`: authenticates a new device's
-    /// keyed-BLAKE3 proof, adds it to the group's PEX roster, and returns the live torrent state.
+    /// Server-side handler for `Handshake` (over `iroh` QUIC or HTTP): authenticates a joining
+    /// Mac's keyed-BLAKE3 proof, adds it to PEX roster, and returns live torrent metadata.
     pub fn handle_torrent_handshake(&self, req: TorrentHandshakeReq) -> Result<TorrentHandshakeResp> {
         let group = self.groups.get(&req.group_id)?;
         if !group.verify_join_proof(&req.device_id, &req.join_proof) {
@@ -1573,7 +2027,6 @@ impl HiveOrganism {
             ));
         }
 
-        // Register joining remote device in hive routing mesh
         if req.device_id != self.local_node_id
             && (req.addr.starts_with("http://") || req.addr.starts_with("https://"))
         {
@@ -1590,6 +2043,12 @@ impl HiveOrganism {
                     device_id: req.device_id.clone(),
                     device_name: req.device_name.clone(),
                     addr: req.addr.clone(),
+                    iroh_node_id: req.iroh_node_id.clone(),
+                    transport: if req.iroh_node_id.is_some() {
+                        "iroh-quic".into()
+                    } else {
+                        "lan-http".into()
+                    },
                     is_local: false,
                     online: true,
                     joined_at: now,
@@ -1599,6 +2058,10 @@ impl HiveOrganism {
                     downloaded_bytes: 0,
                 });
             entry.addr = req.addr.clone();
+            if req.iroh_node_id.is_some() {
+                entry.iroh_node_id = req.iroh_node_id.clone();
+                entry.transport = "iroh-quic".into();
+            }
             entry.online = true;
             entry.last_seen = now;
             g.clone()
@@ -1608,24 +2071,31 @@ impl HiveOrganism {
             OrganismEventKind::NodeJoined,
             &req.device_id,
             format!(
-                "Device '{}' authenticated & joined group '{}' via BitTorrent magnet",
-                req.device_name, updated.name
+                "Device '{}' authenticated & joined group '{}' ({})",
+                req.device_name,
+                updated.name,
+                if req.iroh_node_id.is_some() {
+                    "iroh QUIC NAT-P2P"
+                } else {
+                    "HTTP/LAN"
+                }
             ),
         );
 
         Ok(TorrentHandshakeResp { group: updated })
     }
 
-    /// Client-side BitTorrent join: parses `s3fly://join?...` magnet link, authenticates against
-    /// tracker seeders, downloads & verifies the 16 KiB MetadataTorrent pieces, merges the group's
-    /// S3 catalog, leeches object shards rarest-first, and announces back as a live 100% Seeder!
+    /// Client-side BitTorrent + `iroh` Internet P2P join:
+    /// 1. Tries NAT-traversing `iroh` QUIC (`magnet.iroh_peers`) FIRST across the internet!
+    /// 2. Falls back seamlessly to HTTP (`magnet.trackers`) for LAN/local seeders!
+    /// 3. Pulls & Merkle-verifies 16 KiB `MetadataTorrent` + rarest-first RS shards!
     pub async fn join_group_by_magnet(&self, magnet_uri: &str) -> Result<GroupOverview> {
         let magnet = GroupMagnet::parse(magnet_uri)?;
         let proof = magnet.compute_join_proof(&self.local_node_id)?;
 
-        if magnet.trackers.is_empty() {
+        if magnet.iroh_peers.is_empty() && magnet.trackers.is_empty() {
             return Err(S3FlyError::InvalidArgument(
-                "magnet link contains no reachable tracker/seed peer URL".into(),
+                "invite link contains no reachable iroh Peer ID or tracker URL".into(),
             ));
         }
 
@@ -1633,33 +2103,66 @@ impl HiveOrganism {
             group_id: magnet.group_id.clone(),
             device_id: self.local_node_id.clone(),
             device_name: self.local_node_id.clone(),
-            addr: self.endpoint_url(),
+            addr: self.lan_endpoint_url(),
+            iroh_node_id: self.iroh_node_id(),
             join_proof: proof.clone(),
         };
 
         let mut handshake_resp = None;
-        let mut last_err = String::from("no tracker responded");
-        for tracker in &magnet.trackers {
-            let url = format!("{}/_peer/torrent/handshake", tracker.trim_end_matches('/'));
-            match self
-                .http_client
-                .post(&url)
-                .timeout(Duration::from_secs(6))
-                .json(&req)
-                .send()
-                .await
-            {
-                Ok(resp) if resp.status().is_success() => {
-                    if let Ok(parsed) = resp.json::<TorrentHandshakeResp>().await {
+        let mut last_err = String::from("no peer responded");
+
+        // Transport 1: Global NAT-traversing `iroh` QUIC (hole-punching + N0 DERP relay!)
+        let p2p_opt = self.iroh_p2p.read().clone();
+        if let Some(p2p) = p2p_opt {
+            for peer_id in &magnet.iroh_peers {
+                if Some(peer_id.as_str()) == self.iroh_node_id().as_deref() {
+                    continue;
+                }
+                match p2p
+                    .request(peer_id, &P2pRequest::Handshake(req.clone()))
+                    .await
+                {
+                    Ok(P2pResponse::Handshake(parsed)) => {
                         handshake_resp = Some(parsed);
                         break;
                     }
+                    Ok(P2pResponse::Error { message }) => {
+                        last_err = format!("iroh peer rejected handshake: {message}");
+                    }
+                    Ok(_) => {
+                        last_err = "unexpected iroh handshake reply".into();
+                    }
+                    Err(e) => {
+                        last_err = format!("iroh dial {peer_id} failed: {e}");
+                    }
                 }
-                Ok(resp) => {
-                    last_err = format!("tracker {tracker} returned HTTP {}", resp.status());
-                }
-                Err(e) => {
-                    last_err = format!("tracker {tracker} unreachable: {e}");
+            }
+        }
+
+        // Transport 2: Direct LAN / HTTP fallback
+        if handshake_resp.is_none() {
+            for tracker in &magnet.trackers {
+                let url = format!("{}/_peer/torrent/handshake", tracker.trim_end_matches('/'));
+                match self
+                    .http_client
+                    .post(&url)
+                    .timeout(Duration::from_secs(6))
+                    .json(&req)
+                    .send()
+                    .await
+                {
+                    Ok(resp) if resp.status().is_success() => {
+                        if let Ok(parsed) = resp.json::<TorrentHandshakeResp>().await {
+                            handshake_resp = Some(parsed);
+                            break;
+                        }
+                    }
+                    Ok(resp) => {
+                        last_err = format!("tracker {tracker} returned HTTP {}", resp.status());
+                    }
+                    Err(e) => {
+                        last_err = format!("tracker {tracker} unreachable: {e}");
+                    }
                 }
             }
         }
@@ -1668,15 +2171,21 @@ impl HiveOrganism {
         let mut group = resp.group;
         group.secret_b64 = magnet.secret_b64.clone();
 
-        // Register all discovered PEX devices in our hive peer table
-        let mut seeder_urls: Vec<String> = magnet.trackers.clone();
+        // Collect all reachable iroh EndpointIds & HTTP URLs from PEX roster
+        let mut iroh_seeders: Vec<String> = magnet.iroh_peers.clone();
+        let mut http_seeders: Vec<String> = magnet.trackers.clone();
         for dev in group.devices.values() {
-            if dev.device_id != self.local_node_id
-                && (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
-            {
-                self.join_remote_peer(&dev.device_id, &dev.addr, "group-peer");
-                if !seeder_urls.contains(&dev.addr) {
-                    seeder_urls.push(dev.addr.clone());
+            if dev.device_id != self.local_node_id {
+                if let Some(ir) = &dev.iroh_node_id {
+                    if !ir.is_empty() && !iroh_seeders.contains(ir) {
+                        iroh_seeders.push(ir.clone());
+                    }
+                }
+                if dev.addr.starts_with("http://") || dev.addr.starts_with("https://") {
+                    self.join_remote_peer(&dev.device_id, &dev.addr, "group-peer");
+                    if !http_seeders.contains(&dev.addr) {
+                        http_seeders.push(dev.addr.clone());
+                    }
                 }
             }
         }
@@ -1684,7 +2193,8 @@ impl HiveOrganism {
         self.groups.upsert(group.clone())?;
 
         // Pull MetadataTorrent pieces, verify Merkle info_hash, merge catalog, and leech object shards!
-        self.pull_group_metadata_and_pieces(&group, &seeder_urls).await?;
+        self.pull_group_metadata_and_pieces(&group, &iroh_seeders, &http_seeders)
+            .await?;
 
         // Publish our local bitfield & announce to group seeders
         let refreshed = self.publish_group_metadata(&group.id)?;
@@ -1695,14 +2205,16 @@ impl HiveOrganism {
             &refreshed,
             &catalog,
             &self.local_node_id,
-            &self.endpoint_url(),
+            &self.lan_endpoint_url(),
+            self.iroh_node_id().as_deref(),
         ))
     }
 
     async fn pull_group_metadata_and_pieces(
         &self,
         group: &SwarmGroup,
-        seeder_urls: &[String],
+        iroh_seeders: &[String],
+        http_seeders: &[String],
     ) -> Result<()> {
         let local_store = self
             .local_shard_store()
@@ -1715,7 +2227,10 @@ impl HiveOrganism {
                 pieces_map.insert(piece_hash.clone(), local_bytes);
                 continue;
             }
-            if let Some(bytes) = self.fetch_piece_from_seeders(piece_hash, seeder_urls).await {
+            if let Some(bytes) = self
+                .fetch_piece_from_seeders(piece_hash, iroh_seeders, http_seeders)
+                .await
+            {
                 local_store.put_shard(piece_hash, &bytes)?;
                 pieces_map.insert(piece_hash.clone(), bytes);
             }
@@ -1735,7 +2250,10 @@ impl HiveOrganism {
             if local_store.has_shard(&piece_hash) {
                 continue;
             }
-            if let Some(bytes) = self.fetch_piece_from_seeders(&piece_hash, seeder_urls).await {
+            if let Some(bytes) = self
+                .fetch_piece_from_seeders(&piece_hash, iroh_seeders, http_seeders)
+                .await
+            {
                 downloaded_bytes += bytes.len() as u64;
                 local_store.put_shard(&piece_hash, &bytes)?;
             }
@@ -1779,8 +2297,40 @@ impl HiveOrganism {
         Ok(())
     }
 
-    async fn fetch_piece_from_seeders(&self, piece_hash: &str, seeders: &[String]) -> Option<Vec<u8>> {
-        for base in seeders {
+    async fn fetch_piece_from_seeders(
+        &self,
+        piece_hash: &str,
+        iroh_seeders: &[String],
+        http_seeders: &[String],
+    ) -> Option<Vec<u8>> {
+        // 1. Try NAT-traversing `iroh` QUIC seeders first
+        let p2p_opt = self.iroh_p2p.read().clone();
+        if let Some(p2p) = p2p_opt {
+            let my_id = self.iroh_node_id();
+            for peer_id in iroh_seeders {
+                if my_id.as_deref() == Some(peer_id.as_str()) {
+                    continue;
+                }
+                if let Ok(P2pResponse::Piece {
+                    bytes: Some(bytes), ..
+                }) = p2p
+                    .request(
+                        peer_id,
+                        &P2pRequest::GetPiece {
+                            hash: piece_hash.to_string(),
+                        },
+                    )
+                    .await
+                {
+                    if blake3_hex(&bytes) == piece_hash {
+                        return Some(bytes);
+                    }
+                }
+            }
+        }
+
+        // 2. HTTP / LAN fallback
+        for base in http_seeders {
             let url = format!(
                 "{}/_peer/torrent/piece/{piece_hash}",
                 base.trim_end_matches('/')
@@ -1804,7 +2354,49 @@ impl HiveOrganism {
         None
     }
 
-    /// Server-side handler for `POST /_peer/torrent/sync` (BitTorrent PEX + Bitfield + Torrent Revision).
+    /// Actively push freshly uploaded RS shards & updated MetadataTorrent to connected remote
+    /// group peers over `iroh` QUIC (or HTTP) for immediate multi-Mac durability!
+    async fn push_shards_and_sync_group(&self, group: &SwarmGroup, shard_hashes: &[String]) {
+        let magnet = group.magnet_with_iroh(&self.lan_endpoint_url(), self.iroh_node_id().as_deref());
+        let Ok(proof) = magnet.compute_join_proof(&self.local_node_id) else {
+            return;
+        };
+
+        let p2p_opt = self.iroh_p2p.read().clone();
+        if let Some(p2p) = p2p_opt {
+            let my_iroh = self.iroh_node_id();
+            for dev in group.devices.values() {
+                if dev.device_id == self.local_node_id || !dev.online {
+                    continue;
+                }
+                if let Some(remote_ir) = &dev.iroh_node_id {
+                    if my_iroh.as_deref() == Some(remote_ir.as_str()) {
+                        continue;
+                    }
+                    for hash in shard_hashes {
+                        if let Ok(Some(bytes)) = self.get_piece_raw(hash) {
+                            let _ = p2p
+                                .request(
+                                    remote_ir,
+                                    &P2pRequest::PutPiece {
+                                        group_id: group.id.clone(),
+                                        device_id: self.local_node_id.clone(),
+                                        join_proof: proof.clone(),
+                                        hash: hash.clone(),
+                                        bytes,
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                }
+            }
+        }
+
+        self.push_torrent_sync_to_peers(group, &proof).await;
+    }
+
+    /// Server-side handler for `Sync` (over `iroh` QUIC or HTTP: BitTorrent PEX + Bitfield + Torrent Revision).
     pub fn handle_torrent_sync(&self, incoming: TorrentSyncMsg) -> Result<TorrentSyncMsg> {
         let group = self.groups.get(&incoming.group_id)?;
         if !group.verify_join_proof(&incoming.device.device_id, &incoming.join_proof) {
@@ -1818,6 +2410,7 @@ impl HiveOrganism {
             g.clone()
         })?;
 
+        let iroh_id = self.iroh_node_id();
         let local_dev = updated
             .devices
             .get(&self.local_node_id)
@@ -1825,7 +2418,13 @@ impl HiveOrganism {
             .unwrap_or_else(|| GroupDevice {
                 device_id: self.local_node_id.clone(),
                 device_name: self.local_node_id.clone(),
-                addr: self.endpoint_url(),
+                addr: self.lan_endpoint_url(),
+                iroh_node_id: iroh_id.clone(),
+                transport: if iroh_id.is_some() {
+                    "iroh-quic".into()
+                } else {
+                    "local".into()
+                },
                 is_local: true,
                 online: true,
                 joined_at: Utc::now(),
@@ -1835,7 +2434,7 @@ impl HiveOrganism {
                 downloaded_bytes: 0,
             });
 
-        let magnet = updated.magnet(&self.endpoint_url());
+        let magnet = updated.magnet_with_iroh(&self.lan_endpoint_url(), iroh_id.as_deref());
         let proof = magnet.compute_join_proof(&self.local_node_id)?;
         Ok(TorrentSyncMsg {
             group_id: updated.id,
@@ -1858,45 +2457,75 @@ impl HiveOrganism {
             join_proof: proof.to_string(),
         };
 
+        let p2p_opt = self.iroh_p2p.read().clone();
+        let my_iroh = self.iroh_node_id();
+
         for dev in group.devices.values() {
-            if dev.device_id == self.local_node_id
-                || !dev.online
-                || !(dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
-            {
+            if dev.device_id == self.local_node_id || !dev.online {
                 continue;
             }
-            let url = format!("{}/_peer/torrent/sync", dev.addr.trim_end_matches('/'));
-            if let Ok(resp) = self
-                .http_client
-                .post(&url)
-                .timeout(Duration::from_secs(4))
-                .json(&msg)
-                .send()
-                .await
+
+            let mut reply_opt: Option<TorrentSyncMsg> = None;
+
+            // Try `iroh` QUIC first if remote has an `iroh_node_id`
+            if let (Some(p2p), Some(remote_ir)) = (&p2p_opt, &dev.iroh_node_id) {
+                if my_iroh.as_deref() != Some(remote_ir.as_str()) {
+                    if let Ok(P2pResponse::Sync(reply)) =
+                        p2p.request(remote_ir, &P2pRequest::Sync(msg.clone())).await
+                    {
+                        reply_opt = Some(reply);
+                    }
+                }
+            }
+
+            // Fallback to direct HTTP/LAN
+            if reply_opt.is_none()
+                && (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
             {
-                if let Ok(reply) = resp.json::<TorrentSyncMsg>().await {
-                    let remote_newer =
-                        reply.metadata_torrent.revision > group.metadata_torrent.revision
-                            || reply.metadata_torrent.metadata_info_hash
-                                != group.metadata_torrent.metadata_info_hash;
+                let url = format!("{}/_peer/torrent/sync", dev.addr.trim_end_matches('/'));
+                if let Ok(resp) = self
+                    .http_client
+                    .post(&url)
+                    .timeout(Duration::from_secs(4))
+                    .json(&msg)
+                    .send()
+                    .await
+                {
+                    if let Ok(reply) = resp.json::<TorrentSyncMsg>().await {
+                        reply_opt = Some(reply);
+                    }
+                }
+            }
 
-                    let _ = self.groups.update(&group.id, |g| {
-                        let mut all = reply.peers.clone();
-                        all.push(reply.device.clone());
-                        GroupRegistry::merge_pex_devices(g, &all);
-                        if reply.metadata_torrent.revision > g.metadata_torrent.revision {
-                            g.metadata_torrent = reply.metadata_torrent.clone();
-                        }
-                    });
+            if let Some(reply) = reply_opt {
+                let remote_newer =
+                    reply.metadata_torrent.revision > group.metadata_torrent.revision
+                        || reply.metadata_torrent.metadata_info_hash
+                            != group.metadata_torrent.metadata_info_hash;
 
-                    if remote_newer {
-                        if let Ok(latest_g) = self.groups.get(&group.id) {
-                            let seeders = vec![dev.addr.clone()];
-                            let _ = self
-                                .pull_group_metadata_and_pieces(&latest_g, &seeders)
-                                .await;
-                            let _ = self.publish_group_metadata(&group.id);
-                        }
+                let _ = self.groups.update(&group.id, |g| {
+                    let mut all = reply.peers.clone();
+                    all.push(reply.device.clone());
+                    GroupRegistry::merge_pex_devices(g, &all);
+                    if reply.metadata_torrent.revision > g.metadata_torrent.revision {
+                        g.metadata_torrent = reply.metadata_torrent.clone();
+                    }
+                });
+
+                if remote_newer {
+                    if let Ok(latest_g) = self.groups.get(&group.id) {
+                        let iroh_seeders: Vec<String> = dev.iroh_node_id.clone().into_iter().collect();
+                        let http_seeders = if dev.addr.starts_with("http://")
+                            || dev.addr.starts_with("https://")
+                        {
+                            vec![dev.addr.clone()]
+                        } else {
+                            Vec::new()
+                        };
+                        let _ = self
+                            .pull_group_metadata_and_pieces(&latest_g, &iroh_seeders, &http_seeders)
+                            .await;
+                        let _ = self.publish_group_metadata(&group.id);
                     }
                 }
             }
@@ -1905,15 +2534,17 @@ impl HiveOrganism {
 
     pub async fn sync_group(&self, group_id: &str) -> Result<GroupOverview> {
         let group = self.publish_group_metadata(group_id)?;
-        let magnet = group.magnet(&self.endpoint_url());
+        let iroh_id = self.iroh_node_id();
+        let magnet = group.magnet_with_iroh(&self.lan_endpoint_url(), iroh_id.as_deref());
         if let Ok(proof) = magnet.compute_join_proof(&self.local_node_id) {
             self.push_torrent_sync_to_peers(&group, &proof).await;
         }
-        // Broadcast optional UDP LAN peer discovery beacon (BEP-14 style)
+        // Broadcast BEP-14 UDP LAN peer discovery beacon (carrying both HTTP URL & iroh EndpointId!)
         lpd::broadcast_beacon(&LpdBeacon {
             group_id: group.id.clone(),
             device_id: self.local_node_id.clone(),
-            http_url: self.endpoint_url(),
+            http_url: self.lan_endpoint_url(),
+            iroh_node_id: iroh_id.clone(),
             metadata_info_hash: group.metadata_torrent.metadata_info_hash.clone(),
             revision: group.metadata_torrent.revision,
         })
@@ -1925,7 +2556,8 @@ impl HiveOrganism {
             &latest,
             &catalog,
             &self.local_node_id,
-            &self.endpoint_url(),
+            &self.lan_endpoint_url(),
+            iroh_id.as_deref(),
         ))
     }
 
@@ -1976,6 +2608,8 @@ impl HiveOrganism {
                     device_id: dev_id.clone(),
                     device_name: device_name.to_string(),
                     addr: format!("lan://{dev_id}"),
+                    iroh_node_id: None,
+                    transport: "local".into(),
                     is_local: true,
                     online: true,
                     joined_at: now,
@@ -2004,9 +2638,44 @@ impl HiveOrganism {
             &updated,
             &catalog,
             &self.local_node_id,
-            &self.endpoint_url(),
+            &self.lan_endpoint_url(),
+            self.iroh_node_id().as_deref(),
         ))
     }
+}
+
+fn load_or_create_personal_vault(path: &Path) -> PersonalVaultKey {
+    if path.exists() {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let trimmed = raw.trim();
+            if trimmed.len() >= 8 {
+                return PersonalVaultKey::from_recovery_phrase(trimmed);
+            }
+        }
+    }
+    let key = PersonalVaultKey::generate();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, key.recovery_phrase());
+    key
+}
+
+fn compute_lan_endpoint(bind_addr: &str) -> String {
+    let clean = bind_addr
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let port = clean.rsplit(':').next().unwrap_or("9000");
+    if clean.starts_with("0.0.0.0:") {
+        if let Some(lan_ip) = detect_lan_ip() {
+            return format!("http://{lan_ip}:{port}");
+        }
+        return format!("http://127.0.0.1:{port}");
+    }
+    if clean.starts_with("127.0.0.1:") {
+        return format!("http://{clean}");
+    }
+    format!("http://{clean}")
 }
 
 #[cfg(test)]
@@ -2073,6 +2742,109 @@ mod tests {
         let status = hive.organism_status();
         assert!(status.durability.meets_eleven_nines);
         assert!(status.durability.meets_four_nines_availability);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn storage_visibility_zero_knowledge_vault_and_folder_browser_search() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-vault-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "mac-alice",
+            "127.0.0.1:9110",
+            "az-alpha",
+            9,
+            "cluster-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+
+        let grp = hive
+            .create_group_with_passphrase("Family Hive", Some("sunflower-99"), Some("family-shared"))
+            .unwrap();
+
+        // 1. Common bucket (shared with group)
+        hive.create_folder("family-shared", "photos/2026").await.unwrap();
+        hive.put_object(
+            "family-shared",
+            "photos/2026/beach-notes.txt",
+            Bytes::from("Hello from Maui!"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+
+        // 2. Private Vault bucket (zero-knowledge encrypted, yet RS shards replicated across group)
+        hive.create_bucket_with_visibility(
+            "alice-private",
+            StorageVisibility::PrivateVault,
+            Some(&grp.group.id),
+        )
+        .unwrap();
+        hive.put_object(
+            "alice-private",
+            "taxes/2026-return.txt",
+            Bytes::from("TOP SECRET TAX RETURN"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+
+        // 3. Local-Only bucket (never included in group torrent!)
+        hive.create_bucket_with_visibility("mac-scratch", StorageVisibility::LocalOnly, None)
+            .unwrap();
+        hive.put_object(
+            "mac-scratch",
+            "temp.txt",
+            Bytes::from("local scratch"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Verify group catalog slicing:
+        // - family-shared keeps plaintext key
+        // - alice-private scrubs plaintext key to opaque vault/<hex>.enc while preserving shards!
+        // - mac-scratch is excluded completely
+        let latest_grp = hive.groups.get(&grp.group.id).unwrap();
+        let snap = hive.metadata.export_snapshot();
+        let sliced = GroupRegistry::slice_catalog_for_group(&latest_grp, &snap);
+        assert!(sliced.buckets.contains_key("family-shared"));
+        assert!(sliced.buckets.contains_key("alice-private"));
+        assert!(!sliced.buckets.contains_key("mac-scratch"));
+
+        let vault_objs = sliced.objects.get("alice-private").unwrap();
+        assert!(!vault_objs.contains_key("taxes/2026-return.txt"));
+        assert!(vault_objs.keys().next().unwrap().starts_with("vault/"));
+
+        // Verify folder browsing & breadcrumbs
+        let root_view = hive.browse_bucket("family-shared", "").unwrap();
+        assert_eq!(root_view.folders.len(), 1);
+        assert_eq!(root_view.folders[0].name, "photos");
+
+        let sub_view = hive.browse_bucket("family-shared", "photos/2026").unwrap();
+        assert_eq!(sub_view.files.len(), 1);
+        assert_eq!(sub_view.files[0].name, "beach-notes.txt");
+        assert!(sub_view.files[0].previewable);
+
+        // Verify preview & global fuzzy search
+        let prev = hive
+            .preview_object("family-shared", "photos/2026/beach-notes.txt")
+            .await
+            .unwrap();
+        assert_eq!(prev.kind, "text");
+        assert_eq!(prev.text_preview.as_deref(), Some("Hello from Maui!"));
+
+        let hits = hive.search_all("beach").files;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "beach-notes.txt");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

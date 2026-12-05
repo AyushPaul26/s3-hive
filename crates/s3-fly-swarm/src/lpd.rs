@@ -11,6 +11,8 @@ pub struct LpdBeacon {
     pub group_id: String,
     pub device_id: String,
     pub http_url: String,
+    #[serde(default)]
+    pub iroh_node_id: Option<String>,
     pub metadata_info_hash: String,
     pub revision: u64,
 }

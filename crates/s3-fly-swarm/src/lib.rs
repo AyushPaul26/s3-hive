@@ -1,13 +1,23 @@
+pub mod browser;
 pub mod groups;
 pub mod latency;
 pub mod lpd;
 pub mod organism;
+pub mod p2p;
 pub mod peer;
 
+pub use browser::{
+    Breadcrumb, BrowseFileEntry, BrowseResponse, FolderEntry, ObjectPreview, SearchBucketHit,
+    SearchFileHit, SearchFolderHit, SearchGroupHit, SearchResponse,
+};
 pub use groups::{
     DeviceBitfieldView, GroupOverview, GroupRegistry, GroupTorrentInspection, TorrentHandshakeReq,
     TorrentHandshakeResp, TorrentSyncMsg,
 };
 pub use latency::{LatencyStats, LatencyTracker};
-pub use organism::{BitRotInjectionResult, GossipMessage, HealReport, HiveOrganism, OrganismStatus};
+pub use organism::{
+    BitRotInjectionResult, GossipMessage, HealReport, HiveOrganism, OrganismStatus, P2pStatus,
+    VaultInfo,
+};
+pub use p2p::{detect_lan_ip, IrohP2pNode, P2pRequest, P2pResponse, S3_FLY_P2P_ALPN};
 pub use peer::{PeerBackend, PeerHandle};

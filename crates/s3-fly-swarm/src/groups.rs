@@ -19,6 +19,9 @@ pub struct TorrentHandshakeReq {
     pub device_id: String,
     pub device_name: String,
     pub addr: String,
+    /// Persistent NAT-traversing `iroh` P2P EndpointId of the joining device.
+    #[serde(default)]
+    pub iroh_node_id: Option<String>,
     /// Keyed BLAKE3 proof derived from the group's 256-bit secret key.
     pub join_proof: String,
 }
@@ -154,15 +157,57 @@ impl GroupRegistry {
             .collect()
     }
 
-    /// Filter a full `CatalogSnapshot` down to only the buckets belonging to `group`.
+    /// Filter a full `CatalogSnapshot` down to only the group-replicated buckets belonging to `group`.
+    /// - `LocalOnly` buckets are NEVER included in group torrents.
+    /// - `Common` buckets sync full metadata + shards to all group members.
+    /// - `PrivateVault` buckets scrub plaintext keys to opaque `vault/<24hex>.enc` aliases while
+    ///   retaining `encrypted_key_b64`, `vault_owner_id`, and `shards` so peers replicate encrypted
+    ///   shards for multi-device durability with zero knowledge of filenames or file contents!
     pub fn slice_catalog_for_group(group: &SwarmGroup, full: &CatalogSnapshot) -> CatalogSnapshot {
         let mut out = CatalogSnapshot::default();
         for bname in &group.buckets {
-            if let Some(bcfg) = full.buckets.get(bname) {
-                out.buckets.insert(bname.clone(), bcfg.clone());
+            let Some(bcfg) = full.buckets.get(bname) else {
+                continue;
+            };
+            if !bcfg.visibility.replicates_to_group() {
+                continue;
             }
+            out.buckets.insert(bname.clone(), bcfg.clone());
             if let Some(objs) = full.objects.get(bname) {
-                out.objects.insert(bname.clone(), objs.clone());
+                if bcfg.visibility.is_private_vault() {
+                    let mut scrubbed = BTreeMap::new();
+                    for (orig_key, versions) in objs {
+                        let mut scrubbed_versions = Vec::with_capacity(versions.len());
+                        let mut opaque_map_key = orig_key.clone();
+                        for v in versions {
+                            let mut cloned = v.clone();
+                            if !cloned.key.starts_with("vault/") {
+                                let owner = cloned
+                                    .vault_owner_id
+                                    .as_deref()
+                                    .or(bcfg.vault_owner_id.as_deref())
+                                    .unwrap_or("vault");
+                                let material = format!(
+                                    "s3fly-opaque-alias-v1::{owner}::{bname}::{}",
+                                    cloned.key
+                                );
+                                let digest = s3_fly_core::crypto::blake3_hex(material.as_bytes());
+                                let alias = format!("vault/{}.enc", &digest[..24]);
+                                opaque_map_key = alias.clone();
+                                cloned.key = alias;
+                            } else {
+                                opaque_map_key = cloned.key.clone();
+                            }
+                            cloned.user_metadata.clear();
+                            cloned.tags.clear();
+                            scrubbed_versions.push(cloned);
+                        }
+                        scrubbed.insert(opaque_map_key, scrubbed_versions);
+                    }
+                    out.objects.insert(bname.clone(), scrubbed);
+                } else {
+                    out.objects.insert(bname.clone(), objs.clone());
+                }
             }
         }
         out
@@ -176,6 +221,11 @@ impl GroupRegistry {
         let meta_pieces = group.metadata_torrent.piece_hashes.clone();
         let mut obj_pieces = BTreeSet::new();
         for bname in &group.buckets {
+            if let Some(bcfg) = full_catalog.buckets.get(bname) {
+                if !bcfg.visibility.replicates_to_group() {
+                    continue;
+                }
+            }
             if let Some(objs) = full_catalog.objects.get(bname) {
                 for versions in objs.values() {
                     for v in versions {
@@ -196,6 +246,7 @@ impl GroupRegistry {
         full_catalog: &CatalogSnapshot,
         local_device_id: &str,
         tracker_url: &str,
+        local_iroh_id: Option<&str>,
     ) -> GroupOverview {
         let (meta_pieces, obj_pieces) = Self::collect_group_pieces(group, full_catalog);
         let mut all_pieces = Vec::with_capacity(meta_pieces.len() + obj_pieces.len());
@@ -212,7 +263,7 @@ impl GroupRegistry {
         let rarest_piece_replicas = rarest.first().map(|(_, c)| *c).unwrap_or(0);
 
         GroupOverview {
-            magnet_uri: group.magnet(tracker_url).to_uri(),
+            magnet_uri: group.magnet_with_iroh(tracker_url, local_iroh_id).to_uri(),
             group: group.clone(),
             total_pieces,
             metadata_pieces: meta_pieces.len(),
@@ -226,6 +277,7 @@ impl GroupRegistry {
         group: &SwarmGroup,
         full_catalog: &CatalogSnapshot,
         tracker_url: &str,
+        local_iroh_id: Option<&str>,
     ) -> GroupTorrentInspection {
         let (meta_pieces, obj_pieces) = Self::collect_group_pieces(group, full_catalog);
         let mut all_pieces = Vec::with_capacity(meta_pieces.len() + obj_pieces.len());
@@ -265,7 +317,7 @@ impl GroupRegistry {
         GroupTorrentInspection {
             group_id: group.id.clone(),
             group_name: group.name.clone(),
-            magnet_uri: group.magnet(tracker_url).to_uri(),
+            magnet_uri: group.magnet_with_iroh(tracker_url, local_iroh_id).to_uri(),
             metadata_torrent: group.metadata_torrent.clone(),
             total_object_pieces: obj_pieces.len(),
             device_bitfields,
@@ -306,6 +358,12 @@ impl GroupRegistry {
                         existing.last_seen = dev.last_seen;
                         if !dev.addr.is_empty() {
                             existing.addr = dev.addr.clone();
+                        }
+                        if dev.iroh_node_id.is_some() {
+                            existing.iroh_node_id = dev.iroh_node_id.clone();
+                        }
+                        if !dev.transport.is_empty() {
+                            existing.transport = dev.transport.clone();
                         }
                     }
                     for h in &dev.have_pieces {

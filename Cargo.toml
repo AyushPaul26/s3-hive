@@ -54,3 +54,4 @@ reed-solomon-erasure = "6"
 percent-encoding = "2"
 base64 = "0.22"
 quick-xml = { version = "0.37", features = ["serialize"] }
+iroh = "1.6"
