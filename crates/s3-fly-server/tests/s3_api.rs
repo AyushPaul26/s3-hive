@@ -321,3 +321,275 @@ async fn bittorrent_style_group_magnet_join_metadata_torrent_and_cross_device_sy
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
 }
+
+#[tokio::test]
+async fn web_ui_search_folder_browser_passcode_and_zero_knowledge_private_vault_sync() {
+    let (mac_a, dir_a) = spawn_test_server(9, "macbook-alice").await;
+    let (mac_b, dir_b) = spawn_test_server(0, "macbook-bob").await;
+    let client = Client::new();
+
+    // 1. Aero Hive 3D Web UI served cleanly at /ui
+    let ui_resp = client.get(format!("{mac_a}/ui")).send().await.unwrap();
+    assert_eq!(ui_resp.status(), 200);
+    let html = ui_resp.text().await.unwrap();
+    assert!(html.contains("S3-Fly — Aero Hive 3D"));
+    assert!(html.contains("openSearch()"));
+
+    // 2. Mac A creates a Passphrase Swarm Group + Common bucket + Zero-Knowledge Private Vault + Local Only
+    let grp: serde_json::Value = client
+        .post(format!("{mac_a}/_fly/groups"))
+        .json(&serde_json::json!({
+            "name": "Family Hive",
+            "passphrase": "golden-honey-2026",
+            "bucket": "family-common"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let gid = grp["group"]["id"].as_str().unwrap().to_string();
+
+    // Create a folder & upload into Common space
+    assert_eq!(
+        client
+            .post(format!("{mac_a}/_fly/folders/family-common"))
+            .json(&serde_json::json!({ "path": "photos/2026" }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .put(format!("{mac_a}/family-common/photos/2026/maui.txt"))
+            .body("Aloha shared family photo notes!")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // Create Alice's Zero-Knowledge Private Vault backed by the group for durability
+    assert_eq!(
+        client
+            .post(format!("{mac_a}/_fly/buckets"))
+            .json(&serde_json::json!({
+                "name": "alice-vault",
+                "visibility": "private_vault",
+                "group_id": gid
+            }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .put(format!("{mac_a}/alice-vault/taxes/2026-return.txt"))
+            .body("ALICE TOP SECRET TAX RETURN")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // Create Local-Only space (must NEVER replicate to Mac B!)
+    assert_eq!(
+        client
+            .post(format!("{mac_a}/_fly/buckets"))
+            .json(&serde_json::json!({
+                "name": "alice-local-only",
+                "visibility": "local_only"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .put(format!("{mac_a}/alice-local-only/scratch.txt"))
+            .body("local only")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // 3. Mac B joins using ONLY Group Name + Passphrase + Mac A's address!
+    let join_resp = client
+        .post(format!("{mac_b}/_fly/groups/join-passphrase"))
+        .json(&serde_json::json!({
+            "name": "Family Hive",
+            "passphrase": "golden-honey-2026",
+            "peer_hint": mac_a
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(join_resp.status(), 200);
+
+    // 4. Mac B can browse, search, preview, and download Common space files!
+    let browse_common: serde_json::Value = client
+        .get(format!("{mac_b}/_fly/browse/family-common?prefix=photos/2026"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(browse_common["files"][0]["name"], "maui.txt");
+
+    let preview: serde_json::Value = client
+        .get(format!("{mac_b}/_fly/preview/family-common/photos/2026/maui.txt"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(preview["kind"], "text");
+    assert_eq!(preview["text_preview"], "Aloha shared family photo notes!");
+
+    let search_common: serde_json::Value = client
+        .get(format!("{mac_b}/_fly/search?q=maui"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(search_common["files"].as_array().unwrap().len(), 1);
+
+    // 5. Zero-Knowledge Check on Mac B:
+    //    - Mac B hosts Alice's encrypted RS shards for durability (`peer_vault_shards_hosted >= 10`)
+    //    - YET `vault_locked == true`, `files == []`, and searching "taxes" returns 0 hits!
+    let browse_vault_locked: serde_json::Value = client
+        .get(format!("{mac_b}/_fly/browse/alice-vault"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(browse_vault_locked["vault_locked"], true);
+    assert!(browse_vault_locked["peer_vault_shards_hosted"].as_u64().unwrap() >= 10);
+    assert_eq!(browse_vault_locked["files"].as_array().unwrap().len(), 0);
+
+    let search_secret: serde_json::Value = client
+        .get(format!("{mac_b}/_fly/search?q=taxes"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(search_secret["files"].as_array().unwrap().len(), 0);
+
+    // Local-Only bucket never synced to Mac B!
+    assert_eq!(
+        client
+            .get(format!("{mac_b}/_fly/browse/alice-local-only"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    // 6. Now restore Alice's 8-word Personal Vault Recovery Phrase onto Mac B ->
+    //    Mac B IMMEDIATELY unlocks Alice's Private Vault & decrypts the filename + file from local replicated shards!
+    let alice_vault: serde_json::Value = client
+        .get(format!("{mac_a}/_fly/vault"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let phrase = alice_vault["recovery_phrase"].as_str().unwrap();
+
+    assert_eq!(
+        client
+            .post(format!("{mac_b}/_fly/vault/recover"))
+            .json(&serde_json::json!({ "phrase": phrase }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    let browse_vault_unlocked: serde_json::Value = client
+        .get(format!("{mac_b}/_fly/browse/alice-vault?prefix=taxes"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(browse_vault_unlocked["vault_locked"], false);
+    assert_eq!(browse_vault_unlocked["files"][0]["name"], "2026-return.txt");
+    let opaque_key = browse_vault_unlocked["files"][0]["key"].as_str().unwrap();
+
+    let unlocked_prev: serde_json::Value = client
+        .get(format!("{mac_b}/_fly/preview/alice-vault/{opaque_key}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unlocked_prev["text_preview"], "ALICE TOP SECRET TAX RETURN");
+
+    // 7. Optional LAN Web UI Passcode lock test
+    assert_eq!(
+        client
+            .post(format!("{mac_a}/_fly/ui/auth/passcode"))
+            .json(&serde_json::json!({ "passcode": "hive-pin-77" }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    // Non-localhost LAN Host header without token gets 401
+    let lan_unauth = client
+        .get(format!("{mac_a}/_fly/search?q=maui"))
+        .header("host", "192.168.1.42:9000")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(lan_unauth.status(), 401);
+
+    // Logging in with passcode returns a valid session token -> 200 OK on LAN!
+    let login: serde_json::Value = client
+        .post(format!("{mac_a}/_fly/ui/auth/login"))
+        .json(&serde_json::json!({ "passcode": "hive-pin-77" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let tok = login["token"].as_str().unwrap();
+    let lan_auth = client
+        .get(format!("{mac_a}/_fly/search?q=maui"))
+        .header("host", "192.168.1.42:9000")
+        .header("x-s3fly-token", tok)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(lan_auth.status(), 200);
+
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}

@@ -29,6 +29,14 @@ pub struct AppState {
 
 pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
     let web_auth = Arc::new(WebUiAuth::open(&hive.data_dir));
+    build_router_with_auth(hive, endpoint_url, web_auth)
+}
+
+pub fn build_router_with_auth(
+    hive: Arc<HiveOrganism>,
+    endpoint_url: String,
+    web_auth: Arc<WebUiAuth>,
+) -> Router {
     let state = AppState {
         hive,
         endpoint_url,
