@@ -36,6 +36,10 @@ struct Args {
     #[arg(long)]
     join: Option<String>,
 
+    /// Optional BitTorrent-style Swarm Group magnet link (`s3fly://join?...`) to join on boot
+    #[arg(long)]
+    join_group: Option<String>,
+
     /// Cluster master secret for SSE-S3 AES-256-GCM at-rest encryption
     #[arg(long, default_value = "s3-fly-organism-secret")]
     cluster_secret: String,
@@ -79,6 +83,18 @@ async fn main() -> Result<()> {
     if let Some(seed) = &args.join {
         hive.join_remote_peer("seed-peer", seed, "az-seed");
         hive.gossip_tick().await;
+    }
+
+    if let Some(magnet) = &args.join_group {
+        match hive.join_group_by_magnet(magnet).await {
+            Ok(ov) => tracing::info!(
+                "🧲 Joined Swarm Group '{}' (info_hash {}.., {} pieces synced)",
+                ov.group.name,
+                &ov.group.metadata_torrent.metadata_info_hash[..10],
+                ov.total_pieces
+            ),
+            Err(e) => tracing::error!("Failed to join group magnet: {e}"),
+        }
     }
 
     let _loops = hive.spawn_background_loops();

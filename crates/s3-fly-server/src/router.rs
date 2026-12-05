@@ -9,7 +9,7 @@ use chrono::Utc;
 use percent_encoding::percent_decode_str;
 use s3_fly_core::crypto::{generate_presigned_url, verify_presigned_query};
 use s3_fly_core::{EncryptionConfig, S3FlyError, VersioningState};
-use s3_fly_swarm::{GossipMessage, HiveOrganism};
+use s3_fly_swarm::{GossipMessage, HiveOrganism, TorrentHandshakeReq, TorrentSyncMsg};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -44,10 +44,19 @@ pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
         .route("/_fly/immune", get(fly_immune))
         .route("/_fly/events", get(fly_events))
         .route("/_fly/presign", get(fly_presign))
-        // Peer-to-Peer Swarm Mesh RPC
+        // BitTorrent-Style Swarm Group APIs
+        .route("/_fly/groups", get(fly_list_groups).post(fly_create_group))
+        .route("/_fly/groups/join", post(fly_join_group))
+        .route("/_fly/groups/{id}/torrent", get(fly_inspect_group_torrent))
+        .route("/_fly/groups/{id}/sync", post(fly_sync_group))
+        .route("/_fly/groups/{id}/devices", post(fly_add_group_device))
+        // Peer-to-Peer Swarm Mesh & BitTorrent Piece RPC
         .route("/_peer/ping", get(peer_ping))
         .route("/_peer/shard/{hash}", put(peer_put_shard).get(peer_get_shard))
         .route("/_peer/gossip", post(peer_gossip))
+        .route("/_peer/torrent/handshake", post(peer_torrent_handshake))
+        .route("/_peer/torrent/sync", post(peer_torrent_sync))
+        .route("/_peer/torrent/piece/{hash}", get(peer_torrent_piece))
         // Full AWS S3 REST XML API
         .route("/", get(s3_list_buckets))
         .route("/{bucket}", any(s3_bucket_dispatch))
@@ -913,4 +922,111 @@ async fn peer_gossip(
 ) -> impl IntoResponse {
     let _ = state.hive.merge_gossip(incoming);
     Json(state.hive.build_gossip_message())
+}
+
+// =============================================================================
+// BitTorrent-Style Swarm Group Control & P2P Piece RPC
+// =============================================================================
+
+async fn fly_list_groups(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.hive.list_groups())
+}
+
+#[derive(Deserialize)]
+struct CreateGroupReq {
+    name: String,
+    bucket: Option<String>,
+}
+
+async fn fly_create_group(
+    State(state): State<AppState>,
+    Json(req): Json<CreateGroupReq>,
+) -> Response {
+    match state.hive.create_group(&req.name, req.bucket.as_deref()) {
+        Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups"),
+    }
+}
+
+#[derive(Deserialize)]
+struct JoinGroupReq {
+    magnet_uri: String,
+}
+
+async fn fly_join_group(
+    State(state): State<AppState>,
+    Json(req): Json<JoinGroupReq>,
+) -> Response {
+    match state.hive.join_group_by_magnet(&req.magnet_uri).await {
+        Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups/join"),
+    }
+}
+
+async fn fly_inspect_group_torrent(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    match state.hive.inspect_group_torrent(&id) {
+        Ok(insp) => (StatusCode::OK, Json(insp)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups/torrent"),
+    }
+}
+
+async fn fly_sync_group(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.hive.sync_group(&id).await {
+        Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups/sync"),
+    }
+}
+
+#[derive(Deserialize)]
+struct AddDeviceReq {
+    device_name: String,
+}
+
+async fn fly_add_group_device(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<AddDeviceReq>,
+) -> Response {
+    match state
+        .hive
+        .add_local_device_to_group(&id, &req.device_name)
+        .await
+    {
+        Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups/devices"),
+    }
+}
+
+async fn peer_torrent_handshake(
+    State(state): State<AppState>,
+    Json(req): Json<TorrentHandshakeReq>,
+) -> Response {
+    match state.hive.handle_torrent_handshake(req) {
+        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Err(e) => s3_err_response(e, "/_peer/torrent/handshake"),
+    }
+}
+
+async fn peer_torrent_sync(
+    State(state): State<AppState>,
+    Json(msg): Json<TorrentSyncMsg>,
+) -> Response {
+    match state.hive.handle_torrent_sync(msg) {
+        Ok(reply) => (StatusCode::OK, Json(reply)).into_response(),
+        Err(e) => s3_err_response(e, "/_peer/torrent/sync"),
+    }
+}
+
+async fn peer_torrent_piece(
+    State(state): State<AppState>,
+    Path(hash): Path<String>,
+) -> Response {
+    match state.hive.get_piece_raw(&hash) {
+        Ok(Some(bytes)) => (StatusCode::OK, Bytes::from(bytes)).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => s3_err_response(e, "/_peer/torrent/piece"),
+    }
 }
