@@ -75,6 +75,7 @@ pub fn glass_panel() -> Div {
     div()
         .flex()
         .flex_col()
+        .flex_shrink_0()
         .min_w_0()
         .rounded(px(14.0))
         .bg(rgb(SURFACE_CARD))
@@ -95,6 +96,7 @@ pub fn soft_chip(label: impl Into<String>, bg_rgba: u32, bd_rgba: u32, ink_rgb: 
         .text_color(rgb(ink_rgb))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
         .flex_shrink_0()
         .child(label.into())
 }
@@ -111,6 +113,7 @@ pub fn neutral_chip(label: impl Into<String>) -> Div {
         .text_color(rgb(INK_SECONDARY))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
         .flex_shrink_0()
         .child(label.into())
 }
@@ -129,12 +132,20 @@ pub fn stat_tile(label: &str, value: String, detail: String, accent_rgb: u32) ->
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(accent_rgb)))
+                .child(
+                    div()
+                        .w(px(7.0))
+                        .h(px(7.0))
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .bg(rgb(accent_rgb)),
+                )
                 .child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_MUTED))
+                        .whitespace_nowrap()
                         .child(label.to_string()),
                 ),
         )
@@ -143,11 +154,12 @@ pub fn stat_tile(label: &str, value: String, detail: String, accent_rgb: u32) ->
                 .text_xl()
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(INK_PRIMARY))
+                .whitespace_nowrap()
                 .child(value),
         )
         .child(
             div()
-                .min_w_0()
+                .w_full()
                 .text_xs()
                 .text_color(rgb(INK_SECONDARY))
                 .child(detail),

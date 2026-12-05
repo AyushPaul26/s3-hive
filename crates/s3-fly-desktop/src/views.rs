@@ -38,6 +38,7 @@ impl S3FlyDesktopApp {
         let mut page = div()
             .flex()
             .flex_col()
+            .flex_shrink_0()
             .gap_5()
             .w_full()
             .min_w_0()
@@ -68,6 +69,7 @@ impl S3FlyDesktopApp {
                         rgba(RIM_SUBTLE)
                     })
                     .text_xs()
+                    .whitespace_nowrap()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(INK_PRIMARY))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -82,14 +84,17 @@ impl S3FlyDesktopApp {
             div()
                 .flex()
                 .flex_row()
-                .items_end()
+                .flex_shrink_0()
+                .items_center()
                 .justify_between()
                 .gap_4()
+                .w_full()
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
+                        .flex_1()
                         .min_w_0()
                         .child(
                             div()
@@ -102,6 +107,7 @@ impl S3FlyDesktopApp {
                                         .text_xl()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(INK_PRIMARY))
+                                        .whitespace_nowrap()
                                         .child(bucket_name.clone()),
                                 )
                                 .child(soft_chip(
@@ -117,6 +123,7 @@ impl S3FlyDesktopApp {
                         )
                         .child(
                             div()
+                                .w_full()
                                 .text_xs()
                                 .text_color(rgb(INK_SECONDARY))
                                 .child(format!(
@@ -247,6 +254,7 @@ impl S3FlyDesktopApp {
                 .id("upload-dropzone")
                 .cursor_pointer()
                 .w_full()
+                .flex_shrink_0()
                 .px_5()
                 .py_4()
                 .rounded(px(16.0))
@@ -281,6 +289,7 @@ impl S3FlyDesktopApp {
                                 .min_w_0()
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(INK_PRIMARY))
@@ -291,6 +300,7 @@ impl S3FlyDesktopApp {
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_xs()
                                         .text_color(rgb(INK_SECONDARY))
                                         .child(drop_sub),
@@ -306,6 +316,7 @@ impl S3FlyDesktopApp {
                         .border_1()
                         .border_color(rgba(RIM_MEDIUM))
                         .text_xs()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_PRIMARY))
                         .flex_shrink_0()
@@ -334,10 +345,21 @@ impl S3FlyDesktopApp {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
+                                    .flex_1()
                                     .min_w_0()
-                                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(ACCENT_HONEY)))
                                     .child(
                                         div()
+                                            .w(px(8.0))
+                                            .h(px(8.0))
+                                            .rounded_full()
+                                            .flex_shrink_0()
+                                            .bg(rgb(ACCENT_HONEY)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(INK_PRIMARY))
@@ -349,12 +371,14 @@ impl S3FlyDesktopApp {
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(ACCENT_BLUE))
+                                    .whitespace_nowrap()
                                     .flex_shrink_0()
                                     .child(format!("{:.0}%", tp.fraction * 100.0)),
                             ),
                     )
                     .child(
                         div()
+                            .w_full()
                             .text_xs()
                             .text_color(rgb(INK_SECONDARY))
                             .child(tp.detail),
@@ -386,10 +410,14 @@ impl S3FlyDesktopApp {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
+                                    .flex_1()
                                     .min_w_0()
                                     .child(soft_chip("Link Ready · 5m", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(INK_PRIMARY))
@@ -466,13 +494,14 @@ impl S3FlyDesktopApp {
                     )
                     .child(
                         div()
+                            .w_full()
                             .px_3()
                             .py_2()
                             .rounded(px(8.0))
                             .bg(rgb(SURFACE_WELL))
                             .border_1()
                             .border_color(rgba(RIM_SUBTLE))
-                            .overflow_hidden()
+                            .truncate()
                             .text_xs()
                             .text_color(rgb(INK_MUTED))
                             .child(link.download_url),
@@ -485,6 +514,7 @@ impl S3FlyDesktopApp {
             div()
                 .px_5()
                 .py_3()
+                .flex_shrink_0()
                 .bg(rgb(SURFACE_WELL))
                 .border_b_1()
                 .border_color(rgba(RIM_SUBTLE))
@@ -497,6 +527,7 @@ impl S3FlyDesktopApp {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_MUTED))
+                        .whitespace_nowrap()
                         .child(format!(
                             "STORED {} ({})",
                             if tech { "OBJECTS" } else { "FILES" },
@@ -508,6 +539,7 @@ impl S3FlyDesktopApp {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_MUTED))
+                        .whitespace_nowrap()
                         .child("SIZE · STATUS · ACTIONS"),
                 ),
         );
@@ -641,6 +673,7 @@ impl S3FlyDesktopApp {
                 let mut row = div()
                     .px_5()
                     .py_3()
+                    .flex_shrink_0()
                     .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
                     .flex()
                     .flex_row()
@@ -671,6 +704,8 @@ impl S3FlyDesktopApp {
                                     .min_w_0()
                                     .child(
                                         div()
+                                            .w_full()
+                                            .truncate()
                                             .text_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(INK_PRIMARY))
@@ -678,6 +713,8 @@ impl S3FlyDesktopApp {
                                     )
                                     .child(
                                         div()
+                                            .w_full()
+                                            .truncate()
                                             .text_xs()
                                             .text_color(rgb(INK_MUTED))
                                             .child(meta_line),
@@ -694,6 +731,7 @@ impl S3FlyDesktopApp {
                             .child(
                                 div()
                                     .text_xs()
+                                    .whitespace_nowrap()
                                     .text_color(rgb(INK_SECONDARY))
                                     .child(format_bytes(obj.size)),
                             )
@@ -725,6 +763,8 @@ impl S3FlyDesktopApp {
             div()
                 .id("mini-hive-3d")
                 .cursor_pointer()
+                .flex_shrink_0()
+                .w_full()
                 .rounded(px(16.0))
                 .bg(rgb(VOID_BASE))
                 .border_1()
@@ -743,6 +783,7 @@ impl S3FlyDesktopApp {
                     div()
                         .px_5()
                         .py_3()
+                        .flex_shrink_0()
                         .bg(rgb(SURFACE_CARD))
                         .border_b_1()
                         .border_color(rgba(RIM_SUBTLE))
@@ -756,18 +797,27 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(ACCENT_HONEY)))
+                                .child(
+                                    div()
+                                        .w(px(8.0))
+                                        .h(px(8.0))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(ACCENT_HONEY)),
+                                )
                                 .child(
                                     div()
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(INK_PRIMARY))
+                                        .whitespace_nowrap()
                                         .child("Live 3D Honeycomb Colony"),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(INK_MUTED))
+                                        .whitespace_nowrap()
                                         .child(format!(
                                             "{}/{} 3D cells active",
                                             self.status.alive_nodes, self.status.total_nodes
@@ -779,6 +829,7 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(ACCENT_HONEY))
+                                .whitespace_nowrap()
                                 .child("Enter 3D Hive ->"),
                         ),
                 )
@@ -786,6 +837,7 @@ impl S3FlyDesktopApp {
                     div()
                         .w_full()
                         .h(px(176.0))
+                        .flex_shrink_0()
                         .child(render_hive_canvas(cells_compact, t, burst, true)),
                 ),
         );
@@ -795,6 +847,7 @@ impl S3FlyDesktopApp {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_shrink_0()
                     .gap_4()
                     .w_full()
                     .child(stat_tile(
@@ -839,23 +892,33 @@ impl S3FlyDesktopApp {
     // =========================================================================
     pub(crate) fn render_groups_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tech = self.is_tech();
-        let mut page = div().flex().flex_col().gap_5().w_full().min_w_0();
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_5()
+            .w_full()
+            .min_w_0();
 
         page = page.child(
             div()
                 .flex()
                 .flex_row()
-                .items_end()
+                .flex_shrink_0()
+                .items_center()
                 .justify_between()
                 .gap_4()
+                .w_full()
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
+                        .flex_1()
                         .min_w_0()
                         .child(
                             div()
+                                .w_full()
                                 .text_xl()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(INK_PRIMARY))
@@ -867,6 +930,7 @@ impl S3FlyDesktopApp {
                         )
                         .child(
                             div()
+                                .w_full()
                                 .text_xs()
                                 .text_color(rgb(INK_SECONDARY))
                                 .child(if tech {
@@ -888,6 +952,7 @@ impl S3FlyDesktopApp {
                         .border_1()
                         .border_color(rgba(RIM_MEDIUM))
                         .text_xs()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_PRIMARY))
                         .flex_shrink_0()
@@ -916,9 +981,11 @@ impl S3FlyDesktopApp {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_shrink_0()
                     .items_center()
                     .justify_between()
                     .gap_4()
+                    .w_full()
                     .child(
                         div()
                             .flex()
@@ -933,6 +1000,7 @@ impl S3FlyDesktopApp {
                                     .flex()
                                     .flex_col()
                                     .gap(px(3.0))
+                                    .flex_1()
                                     .min_w_0()
                                     .child(
                                         div()
@@ -945,6 +1013,7 @@ impl S3FlyDesktopApp {
                                                     .text_base()
                                                     .font_weight(FontWeight::BOLD)
                                                     .text_color(rgb(INK_PRIMARY))
+                                                    .whitespace_nowrap()
                                                     .child(g.name.clone()),
                                             )
                                             .child(soft_chip(
@@ -956,6 +1025,7 @@ impl S3FlyDesktopApp {
                                     )
                                     .child(
                                         div()
+                                            .w_full()
                                             .text_xs()
                                             .text_color(rgb(INK_MUTED))
                                             .child(if tech {
@@ -994,6 +1064,7 @@ impl S3FlyDesktopApp {
                                     .border_1()
                                     .border_color(rgba(RIM_SUBTLE))
                                     .text_xs()
+                                    .whitespace_nowrap()
                                     .text_color(rgb(INK_PRIMARY))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.selected_bucket = b_open.clone();
@@ -1015,6 +1086,7 @@ impl S3FlyDesktopApp {
                                     .border_1()
                                     .border_color(rgba(RIM_SUBTLE))
                                     .text_xs()
+                                    .whitespace_nowrap()
                                     .text_color(rgb(INK_SECONDARY))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.action_add_group_device(&gid_add, cx);
@@ -1033,6 +1105,7 @@ impl S3FlyDesktopApp {
                                     .border_1()
                                     .border_color(rgba(TINT_CYAN_BD))
                                     .text_xs()
+                                    .whitespace_nowrap()
                                     .text_color(rgb(ACCENT_CYAN))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.action_sync_group(&gid_sync, cx);
@@ -1051,6 +1124,7 @@ impl S3FlyDesktopApp {
                                     .border_1()
                                     .border_color(rgba(TINT_GOLD_BD))
                                     .text_xs()
+                                    .whitespace_nowrap()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(ACCENT_HONEY))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1068,20 +1142,22 @@ impl S3FlyDesktopApp {
             if tech {
                 card = card.child(
                     div()
+                        .w_full()
+                        .flex_shrink_0()
                         .px_3()
                         .py_2()
                         .rounded(px(8.0))
                         .bg(rgb(SURFACE_WELL))
                         .border_1()
                         .border_color(rgba(RIM_SUBTLE))
-                        .overflow_hidden()
+                        .truncate()
                         .text_xs()
                         .text_color(rgb(INK_MUTED))
                         .child(ov.magnet_uri.clone()),
                 );
             }
 
-            let mut dev_list = div().flex().flex_col().gap_2();
+            let mut dev_list = div().flex().flex_col().flex_shrink_0().gap_2().w_full();
             for dev in g.devices.values() {
                 let ratio = dev.seed_ratio(ov.total_pieces);
                 let pct = ratio * 100.0;
@@ -1089,6 +1165,7 @@ impl S3FlyDesktopApp {
                     div()
                         .px_4()
                         .py_3()
+                        .flex_shrink_0()
                         .rounded(px(10.0))
                         .bg(rgb(SURFACE_WELL))
                         .border_1()
@@ -1102,20 +1179,33 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
+                                .gap_3()
                                 .child(
                                     div()
                                         .flex()
                                         .flex_row()
                                         .items_center()
                                         .gap_2()
-                                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(
-                                            if dev.online { ACCENT_EMERALD } else { ACCENT_ROSE },
-                                        )))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .w(px(7.0))
+                                                .h(px(7.0))
+                                                .rounded_full()
+                                                .flex_shrink_0()
+                                                .bg(rgb(if dev.online {
+                                                    ACCENT_EMERALD
+                                                } else {
+                                                    ACCENT_ROSE
+                                                })),
+                                        )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(rgb(INK_PRIMARY))
+                                                .whitespace_nowrap()
                                                 .child(dev.device_name.clone()),
                                         )
                                         .child(neutral_chip(if dev.is_local {
@@ -1128,6 +1218,8 @@ impl S3FlyDesktopApp {
                                     div()
                                         .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
+                                        .whitespace_nowrap()
+                                        .flex_shrink_0()
                                         .text_color(rgb(if pct >= 99.0 {
                                             ACCENT_EMERALD
                                         } else {
@@ -1164,7 +1256,13 @@ impl S3FlyDesktopApp {
     // =========================================================================
     pub(crate) fn render_hive_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tech = self.is_tech();
-        let mut page = div().flex().flex_col().gap_5().w_full().min_w_0();
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_5()
+            .w_full()
+            .min_w_0();
 
         let cells = self.hive_cells();
         let t = self.anim_time();
@@ -1173,6 +1271,8 @@ impl S3FlyDesktopApp {
         // Hero 3D Perspective Horizon + Extruded 3D Honeycomb Stage
         page = page.child(
             div()
+                .flex_shrink_0()
+                .w_full()
                 .rounded(px(18.0))
                 .bg(rgb(VOID_BASE))
                 .border_1()
@@ -1185,6 +1285,7 @@ impl S3FlyDesktopApp {
                     div()
                         .px_5()
                         .py_3()
+                        .flex_shrink_0()
                         .bg(rgb(SURFACE_CARD))
                         .border_b_1()
                         .border_color(rgba(RIM_SUBTLE))
@@ -1198,12 +1299,20 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(ACCENT_HONEY)))
+                                .child(
+                                    div()
+                                        .w(px(8.0))
+                                        .h(px(8.0))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(ACCENT_HONEY)),
+                                )
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(INK_PRIMARY))
+                                        .whitespace_nowrap()
                                         .child(if tech {
                                             "3D Isometric Swarm Colony"
                                         } else {
@@ -1231,6 +1340,7 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_4()
+                                .flex_shrink_0()
                                 .child(
                                     div()
                                         .flex()
@@ -1238,7 +1348,7 @@ impl S3FlyDesktopApp {
                                         .items_center()
                                         .gap(px(5.0))
                                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(ACCENT_HONEY)))
-                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Foragers")),
+                                        .child(div().text_xs().whitespace_nowrap().text_color(rgb(INK_SECONDARY)).child("Foragers")),
                                 )
                                 .child(
                                     div()
@@ -1247,7 +1357,7 @@ impl S3FlyDesktopApp {
                                         .items_center()
                                         .gap(px(5.0))
                                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(ACCENT_CYAN)))
-                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Healers")),
+                                        .child(div().text_xs().whitespace_nowrap().text_color(rgb(INK_SECONDARY)).child("Healers")),
                                 )
                                 .child(
                                     div()
@@ -1256,7 +1366,7 @@ impl S3FlyDesktopApp {
                                         .items_center()
                                         .gap(px(5.0))
                                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(ACCENT_VIOLET)))
-                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Guards")),
+                                        .child(div().text_xs().whitespace_nowrap().text_color(rgb(INK_SECONDARY)).child("Guards")),
                                 ),
                         ),
                 )
@@ -1264,6 +1374,7 @@ impl S3FlyDesktopApp {
                     div()
                         .w_full()
                         .h(px(if tech { 340.0 } else { 390.0 }))
+                        .flex_shrink_0()
                         .child(render_hive_canvas(cells, t, burst, false)),
                 ),
         );
@@ -1273,6 +1384,7 @@ impl S3FlyDesktopApp {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_shrink_0()
                     .gap_4()
                     .w_full()
                     .child(stat_tile(
@@ -1379,9 +1491,9 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        let mut grid = div().flex().flex_col().gap_3().w_full();
+        let mut grid = div().flex().flex_col().flex_shrink_0().gap_3().w_full();
         for pair in self.nodes.chunks(2) {
-            let mut row = div().flex().flex_row().gap_3().w_full();
+            let mut row = div().flex().flex_row().flex_shrink_0().gap_3().w_full();
             for node in pair {
                 let (chip, dot_color) = match node.state {
                     NodeState::Alive => (
@@ -1425,13 +1537,22 @@ impl S3FlyDesktopApp {
                                         .flex_row()
                                         .items_center()
                                         .gap_2()
+                                        .flex_1()
                                         .min_w_0()
-                                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(dot_color)))
+                                        .child(
+                                            div()
+                                                .w(px(7.0))
+                                                .h(px(7.0))
+                                                .rounded_full()
+                                                .flex_shrink_0()
+                                                .bg(rgb(dot_color)),
+                                        )
                                         .child(
                                             div()
                                                 .text_sm()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(rgb(INK_PRIMARY))
+                                                .whitespace_nowrap()
                                                 .child(node.id.clone()),
                                         )
                                         .child(neutral_chip(node.zone.clone()))
@@ -1455,6 +1576,7 @@ impl S3FlyDesktopApp {
                                         .border_1()
                                         .border_color(rgba(RIM_SUBTLE))
                                         .text_xs()
+                                        .whitespace_nowrap()
                                         .text_color(rgb(INK_SECONDARY))
                                         .flex_shrink_0()
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1511,14 +1633,16 @@ impl S3FlyDesktopApp {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_3()
                     .py(px(3.0))
-                    .min_w_0()
+                    .w_full()
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(INK_MUTED))
+                            .whitespace_nowrap()
                             .flex_shrink_0()
                             .child(ev.timestamp.format("%H:%M:%S").to_string()),
                     )
@@ -1527,6 +1651,7 @@ impl S3FlyDesktopApp {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .truncate()
                             .text_xs()
                             .text_color(rgb(INK_SECONDARY))
                             .child(ev.message.clone()),
@@ -1544,15 +1669,24 @@ impl S3FlyDesktopApp {
         let cortex = &self.status.cortex;
         let g = &cortex.active_genome;
 
-        let mut page = div().flex().flex_col().gap_5().w_full().min_w_0();
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_5()
+            .w_full()
+            .min_w_0();
 
         page = page.child(
             div()
                 .flex()
                 .flex_col()
+                .flex_shrink_0()
                 .gap(px(4.0))
+                .w_full()
                 .child(
                     div()
+                        .w_full()
                         .text_xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(INK_PRIMARY))
@@ -1560,6 +1694,7 @@ impl S3FlyDesktopApp {
                 )
                 .child(
                     div()
+                        .w_full()
                         .text_xs()
                         .text_color(rgb(INK_SECONDARY))
                         .child("Autonomous UCB1 multi-armed bandit + evolutionary genome optimizer with SLA rollback guard."),
@@ -1570,7 +1705,9 @@ impl S3FlyDesktopApp {
             div()
                 .flex()
                 .flex_row()
+                .flex_shrink_0()
                 .gap_4()
+                .w_full()
                 .child(stat_tile(
                     "GENERATION",
                     format!("Gen #{}", cortex.generation),
@@ -1726,15 +1863,24 @@ impl S3FlyDesktopApp {
         let imm = &self.status.immune;
         let bucket = self.selected_bucket.clone();
 
-        let mut page = div().flex().flex_col().gap_5().w_full().min_w_0();
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_5()
+            .w_full()
+            .min_w_0();
 
         page = page.child(
             div()
                 .flex()
                 .flex_col()
+                .flex_shrink_0()
                 .gap(px(4.0))
+                .w_full()
                 .child(
                     div()
+                        .w_full()
                         .text_xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(INK_PRIMARY))
@@ -1742,6 +1888,7 @@ impl S3FlyDesktopApp {
                 )
                 .child(
                     div()
+                        .w_full()
                         .text_xs()
                         .text_color(rgb(INK_SECONDARY))
                         .child("Byzantine peer quarantine, BLAKE3 bit-rot neutralization, T-Cell rate shield, and Ransomware delete protection."),
@@ -1752,7 +1899,9 @@ impl S3FlyDesktopApp {
             div()
                 .flex()
                 .flex_row()
+                .flex_shrink_0()
                 .gap_4()
+                .w_full()
                 .child(stat_tile(
                     "BIT-ROT CAUGHT",
                     format!("{}", imm.bit_rot_neutralized),
@@ -1958,6 +2107,7 @@ impl S3FlyDesktopApp {
                 div()
                     .px_4()
                     .py_3()
+                    .flex_shrink_0()
                     .rounded(px(10.0))
                     .bg(rgb(SURFACE_WELL))
                     .border_1()
@@ -1974,9 +2124,9 @@ impl S3FlyDesktopApp {
                             .gap(px(4.0))
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
                             .child(
                                 div()
+                                    .w_full()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(INK_MUTED))
@@ -1984,6 +2134,8 @@ impl S3FlyDesktopApp {
                             )
                             .child(
                                 div()
+                                    .w_full()
+                                    .truncate()
                                     .text_xs()
                                     .text_color(rgb(INK_PRIMARY))
                                     .child(cmd),
@@ -2001,6 +2153,7 @@ impl S3FlyDesktopApp {
                             .border_1()
                             .border_color(rgba(RIM_SUBTLE))
                             .text_xs()
+                            .whitespace_nowrap()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(INK_PRIMARY))
                             .flex_shrink_0()
@@ -2012,7 +2165,14 @@ impl S3FlyDesktopApp {
             );
         }
 
-        div().flex().flex_col().gap_5().w_full().min_w_0().child(list)
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_5()
+            .w_full()
+            .min_w_0()
+            .child(list)
     }
 
     // =========================================================================
@@ -2039,15 +2199,24 @@ impl S3FlyDesktopApp {
         let b_sse = bucket_name.clone();
         let ep_copy = self.core.endpoint_url.clone();
 
-        let mut page = div().flex().flex_col().gap_5().w_full().min_w_0();
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_5()
+            .w_full()
+            .min_w_0();
 
         page = page.child(
             div()
                 .flex()
                 .flex_col()
+                .flex_shrink_0()
                 .gap(px(4.0))
+                .w_full()
                 .child(
                     div()
+                        .w_full()
                         .text_xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(INK_PRIMARY))
@@ -2055,6 +2224,7 @@ impl S3FlyDesktopApp {
                 )
                 .child(
                     div()
+                        .w_full()
                         .text_xs()
                         .text_color(rgb(INK_SECONDARY))
                         .child("Tune your S3-Fly experience, space protection, and distributed hive engine."),
@@ -2179,7 +2349,7 @@ impl S3FlyDesktopApp {
                                 )
                                 .child(
                                     div()
-                                        .min_w_0()
+                                        .w_full()
                                         .text_xs()
                                         .text_color(rgb(INK_SECONDARY))
                                         .child("Clean everyday drive. Drag & drop files, share download links, create private peer groups, and watch your 3D hive keep data safe."),
@@ -2230,7 +2400,7 @@ impl S3FlyDesktopApp {
                                 )
                                 .child(
                                     div()
-                                        .min_w_0()
+                                        .w_full()
                                         .text_xs()
                                         .text_color(rgb(INK_SECONDARY))
                                         .child("Full S3 workbench: RS(6,4) shards, BLAKE3 proofs, Chaos Lab, BitTorrent metadata torrents, AI Cortex bandit, Immune Defense & REST API."),

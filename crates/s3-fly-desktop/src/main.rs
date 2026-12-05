@@ -607,7 +607,8 @@ impl S3FlyDesktopApp {
             .bg(rgba(GLASS_NAV_BG))
             .border_1()
             .border_color(rgba(RIM_MEDIUM))
-            .shadow(float_shadows());
+            .shadow(float_shadows())
+            .flex_shrink_0();
 
         for (tab, label) in tabs {
             let active = self.active_tab == tab;
@@ -625,6 +626,7 @@ impl S3FlyDesktopApp {
                     })
                     .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
                     .text_xs()
+                    .whitespace_nowrap()
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -761,6 +763,7 @@ impl S3FlyDesktopApp {
             .relative()
             .w_full()
             .h(px(64.0))
+            .flex_shrink_0()
             .bg(rgb(SURFACE_RAIL))
             .border_b_1()
             .border_color(rgba(RIM_SUBTLE))
@@ -853,6 +856,7 @@ impl S3FlyDesktopApp {
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .flex_shrink_0()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected_bucket = bname.clone();
                         this.active_tab = NavTab::Buckets;
@@ -865,6 +869,7 @@ impl S3FlyDesktopApp {
                             .flex_row()
                             .items_center()
                             .gap_2()
+                            .flex_1()
                             .min_w_0()
                             .child(
                                 div()
@@ -876,6 +881,9 @@ impl S3FlyDesktopApp {
                             )
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_sm()
                                     .font_weight(if active {
                                         FontWeight::SEMIBOLD
@@ -912,6 +920,7 @@ impl S3FlyDesktopApp {
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .flex_shrink_0()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(b) = &primary_bucket {
                             this.selected_bucket = b.clone();
@@ -926,6 +935,7 @@ impl S3FlyDesktopApp {
                             .flex_row()
                             .items_center()
                             .gap_2()
+                            .flex_1()
                             .min_w_0()
                             .child(
                                 div()
@@ -937,6 +947,9 @@ impl S3FlyDesktopApp {
                             )
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_sm()
                                     .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
                                     .child(ov.group.name.clone()),
@@ -1084,6 +1097,7 @@ impl S3FlyDesktopApp {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_shrink_0()
                             .gap_1()
                             .child(
                                 div()
@@ -1126,6 +1140,7 @@ impl S3FlyDesktopApp {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_shrink_0()
                             .gap_1()
                             .child(
                                 div()
@@ -1161,12 +1176,13 @@ impl S3FlyDesktopApp {
                             .child(groups_list),
                     ),
             )
-            .child(bottom_card)
+            .child(bottom_card.flex_shrink_0())
     }
 
     fn render_status_bar(&self) -> impl IntoElement {
         div()
             .h(px(34.0))
+            .flex_shrink_0()
             .px_6()
             .bg(rgb(VOID_BASE))
             .border_t_1()
@@ -1175,12 +1191,14 @@ impl S3FlyDesktopApp {
             .flex_row()
             .items_center()
             .justify_between()
+            .gap_4()
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
+                    .flex_1()
                     .min_w_0()
                     .child(
                         div()
@@ -1196,6 +1214,9 @@ impl S3FlyDesktopApp {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_xs()
                             .text_color(rgb(if self.toast_is_error {
                                 ACCENT_ROSE
@@ -1209,6 +1230,7 @@ impl S3FlyDesktopApp {
                 div()
                     .text_xs()
                     .text_color(rgb(INK_MUTED))
+                    .whitespace_nowrap()
                     .flex_shrink_0()
                     .child(if self.is_tech() {
                         format!(
@@ -1229,8 +1251,22 @@ impl Render for S3FlyDesktopApp {
             cx.notify();
         });
 
-        let mut stage = div()
-            .id("main-stage-scroll")
+        let inner_content = div().w_full().flex().flex_col().flex_shrink_0().pb_10();
+        let inner_content = match self.active_tab {
+            NavTab::Buckets => inner_content.child(self.render_buckets_view(cx)),
+            NavTab::Groups => inner_content.child(self.render_groups_view(cx)),
+            NavTab::Hive => inner_content.child(self.render_hive_view(cx)),
+            NavTab::Cortex => inner_content.child(self.render_cortex_view(cx)),
+            NavTab::Immune => inner_content.child(self.render_immune_view(cx)),
+            NavTab::Api => inner_content.child(self.render_api_view(cx)),
+            NavTab::Settings => inner_content.child(self.render_settings_view(cx)),
+        };
+
+        let stage = div()
+            .id(SharedString::from(format!(
+                "main-stage-scroll-{:?}",
+                self.active_tab
+            )))
             .flex()
             .flex_col()
             .flex_1()
@@ -1238,17 +1274,8 @@ impl Render for S3FlyDesktopApp {
             .min_h_0()
             .overflow_y_scroll()
             .px_7()
-            .py_6();
-
-        stage = match self.active_tab {
-            NavTab::Buckets => stage.child(self.render_buckets_view(cx)),
-            NavTab::Groups => stage.child(self.render_groups_view(cx)),
-            NavTab::Hive => stage.child(self.render_hive_view(cx)),
-            NavTab::Cortex => stage.child(self.render_cortex_view(cx)),
-            NavTab::Immune => stage.child(self.render_immune_view(cx)),
-            NavTab::Api => stage.child(self.render_api_view(cx)),
-            NavTab::Settings => stage.child(self.render_settings_view(cx)),
-        };
+            .py_6()
+            .child(inner_content);
 
         div()
             .flex()

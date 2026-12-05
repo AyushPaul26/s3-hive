@@ -5061,6 +5061,7 @@ dependencies = [
  "bytes",
  "chrono",
  "gpui",
+ "parking_lot 0.12.5",
  "s3-fly-core",
  "s3-fly-cortex",
  "s3-fly-immune",
