@@ -3,9 +3,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Identity role inside an S3-Hive colony.
-/// - `QueenOwner`: local device owner (full access to Common, own Private Vault, and Local files).
-/// - `ColonyBee`: trusted family/friend member device in the same Swarm Group (sees Common + own Private).
+/// Identity role inside an S3-Hive peer-to-peer colony (no central hive owner).
+/// - `QueenOwner`: local member device sitting at this machine (full access to Common, own Private Vault, and Local files).
+/// - `ColonyBee`: trusted peer member device in the same Swarm Group (sees Common + own Private).
 /// - `Pollinator`: invited guest visitor holding a revocable Pollinator Pass (Common spaces ONLY;
 ///   Private Vault and Local files are strictly invisible and inaccessible).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -20,8 +20,8 @@ pub enum HiveRole {
 impl HiveRole {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::QueenOwner => "Queen Bee (Owner)",
-            Self::ColonyBee => "Colony Bee (Member)",
+            Self::QueenOwner => "Colony Bee (This Device)",
+            Self::ColonyBee => "Colony Bee (Peer Member)",
             Self::Pollinator => "Pollinator (Guest)",
         }
     }

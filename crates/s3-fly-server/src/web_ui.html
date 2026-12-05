@@ -455,7 +455,7 @@
         <span>Search</span>
         <span class="kbd">⌘K</span>
       </button>
-      <button class="chip chip-gold" id="viewer-pill" onclick="openIdentityModal()" title="Switch between Owner &amp; Guest preview">Owner</button>
+      <button class="chip chip-gold" id="viewer-pill" onclick="openIdentityModal()" title="Switch between Member &amp; Guest preview">Member</button>
       <div class="mode-seg" id="mode-seg" role="tablist" aria-label="Interface complexity">
         <button class="mode-seg-btn" id="mode-btn-everyday" onclick="setMode('everyday')">Everyday</button>
         <button class="mode-seg-btn" id="mode-btn-standard" onclick="setMode('standard')">Standard</button>
@@ -471,7 +471,7 @@
       <span class="chip chip-cyan">Guest Access</span>
       <span id="pollinator-banner-text">Viewing shared files only — private and local files are completely hidden.</span>
     </div>
-    <button class="btn btn-sm btn-gold" id="exit-pollinator-btn" onclick="exitPollinatorMode()">Return to Owner</button>
+    <button class="btn btn-sm btn-gold" id="exit-pollinator-btn" onclick="exitPollinatorMode()">Exit Guest View</button>
   </div>
 
   <!-- Main Workspace -->
@@ -849,7 +849,7 @@ async function refreshAll(isBackground = false) {
         S.passId = '';
         sessionStorage.removeItem('s3hive_pass');
         S.viewer = await apiGet('/_fly/viewer');
-        toast('Pollinator Pass expired/revoked — returned to Owner Bee', true);
+        toast('Guest pass expired or revoked — returned to your member view', true);
       } else {
         throw e;
       }
@@ -1015,7 +1015,7 @@ function renderChrome() {
     document.getElementById('exit-pollinator-btn').style.display = S.urlLockedPass ? 'none' : 'inline-flex';
   } else {
     vp.style.display = ev ? 'none' : 'inline-flex';
-    vp.textContent = S.viewer?.display_name || 'Owner';
+    vp.textContent = S.viewer?.display_name || 'Colony Bee';
     vp.className = 'chip chip-gold';
     pb.classList.remove('active');
   }
@@ -2370,13 +2370,13 @@ function openIdentityModal() {
       <div class="row-between">
         <div>
           <div style="font-size:11px;color:var(--ink-3);font-weight:700">CURRENT IDENTITY</div>
-          <div style="font-size:15px;font-weight:700;margin-top:3px">${pol ? '🦋 ' : '🐝 '}${esc(S.viewer?.display_name || 'Owner Bee')}</div>
-          <div style="font-size:11.5px;color:var(--ink-2);margin-top:2px">${pol ? 'Pollinator Guest — Common files only; Private & Local completely invisible.' : 'Queen Bee Owner — Full access to Common, Private Vault & Local files.'}</div>
+          <div style="font-size:15px;font-weight:700;margin-top:3px">${pol ? '🦋 ' : '🐝 '}${esc(S.viewer?.display_name || 'Colony Bee')}</div>
+          <div style="font-size:11.5px;color:var(--ink-2);margin-top:2px">${pol ? 'Pollinator Guest — Common shared files only; Private & Local files are hidden.' : 'Colony Member (This Device) — Equal peer in the hive with full access to Common, your own Private Vault & Local files.'}</div>
         </div>
         <span class="chip ${pol?'chip-cyan':'chip-gold'}">${esc(S.viewer?.bee_id || '')}</span>
       </div>
     </div>
-    ${pol && !S.urlLockedPass ? `<button class="btn btn-gold" style="justify-content:center" onclick="closeModals();exitPollinatorMode()">🐝 Return to Owner Bee (Unlock Private &amp; Local)</button>` : ''}
+    ${pol && !S.urlLockedPass ? `<button class="btn btn-gold" style="justify-content:center" onclick="closeModals();exitPollinatorMode()">Exit Guest View (Return to My Device)</button>` : ''}
     ${!pol ? `
       <div class="row-between">
         <strong>🦋 Instant Pollinator Visitor Preview</strong>
@@ -2417,7 +2417,7 @@ async function exitPollinatorMode() {
   S.passId = '';
   sessionStorage.removeItem('s3hive_pass');
   await refreshAll(false);
-  toast('Returned to Owner Bee — full access restored');
+  toast('Returned to your member view — Private & Local folders unlocked');
 }
 
 async function submitIssuePollinator() {

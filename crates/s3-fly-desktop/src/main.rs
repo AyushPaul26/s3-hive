@@ -589,7 +589,7 @@ impl S3FlyDesktopApp {
     pub fn action_toggle_pollinator_preview(&mut self, cx: &mut Context<Self>) {
         if self.active_pollinator_pass.is_some() {
             self.active_pollinator_pass = None;
-            self.set_toast("Returned to Owner Bee — full access to Common, Private & Local", false);
+            self.set_toast("Returned to member view — full access to Common, Private & Local", false);
         } else {
             let pass_id = self
                 .pollinators
@@ -1408,7 +1408,7 @@ impl S3FlyDesktopApp {
                     .child(if self.is_pollinator_preview() {
                         soft_chip("Guest Mode", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN)
                     } else {
-                        soft_chip("Owner", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                        soft_chip("Colony Bee", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
                     }),
             );
         }

@@ -4205,21 +4205,21 @@ fn load_or_create_bee_name(path: &Path) -> String {
     if path.exists() {
         if let Ok(raw) = std::fs::read_to_string(path) {
             let trimmed = raw.trim();
-            if !trimmed.is_empty() {
+            if !trimmed.is_empty() && trimmed != "Queen Bee" {
                 return trimmed.to_string();
             }
         }
     }
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_else(|_| "Queen Bee".to_string());
+        .unwrap_or_else(|_| "Colony Bee".to_string());
     let pretty = if user.is_empty() {
-        "Queen Bee".to_string()
+        "Colony Bee".to_string()
     } else {
         let mut chars = user.chars();
         match chars.next() {
             Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-            None => "Queen Bee".to_string(),
+            None => "Colony Bee".to_string(),
         }
     };
     if let Some(parent) = path.parent() {

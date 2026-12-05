@@ -92,7 +92,7 @@ impl S3FlyDesktopApp {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.action_toggle_pollinator_preview(cx);
                     }))
-                    .child("Return to Owner"),
+                    .child("Exit Guest View"),
             );
         }
 
