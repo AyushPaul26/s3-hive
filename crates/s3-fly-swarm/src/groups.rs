@@ -1,0 +1,328 @@
+use chrono::Utc;
+use parking_lot::RwLock;
+use s3_fly_core::{
+    assemble_metadata_torrent, build_metadata_torrent, rarest_first_pieces, slugify_bucket,
+    GroupDevice, GroupId, GroupMagnet, MetadataTorrent, Result, S3FlyError, SwarmGroup,
+};
+use s3_fly_storage::CatalogSnapshot;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+/// Wire request sent by a device joining a Swarm Group via a `s3fly://join?...` magnet link.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentHandshakeReq {
+    pub group_id: GroupId,
+    pub device_id: String,
+    pub device_name: String,
+    pub addr: String,
+    /// Keyed BLAKE3 proof derived from the group's 256-bit secret key.
+    pub join_proof: String,
+}
+
+/// Wire response returned by a group seeder/tracker upon authenticated handshake.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentHandshakeResp {
+    pub group: SwarmGroup,
+}
+
+/// BitTorrent-style PEX + Bitfield + Metadata Torrent Sync payload exchanged between group devices.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentSyncMsg {
+    pub group_id: GroupId,
+    pub device: GroupDevice,
+    pub metadata_torrent: MetadataTorrent,
+    /// PEX: known member devices in this group.
+    pub peers: Vec<GroupDevice>,
+    pub join_proof: String,
+}
+
+/// Summary view of a group returned by `/_fly/groups` and consumed by the Desktop App.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupOverview {
+    pub group: SwarmGroup,
+    pub magnet_uri: String,
+    pub total_pieces: usize,
+    pub metadata_pieces: usize,
+    pub object_pieces: usize,
+    pub local_seed_percent: f64,
+    pub rarest_piece_replicas: usize,
+}
+
+/// Detailed BitTorrent inspection view of a group's metadata torrent & piece availability.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupTorrentInspection {
+    pub group_id: GroupId,
+    pub group_name: String,
+    pub magnet_uri: String,
+    pub metadata_torrent: MetadataTorrent,
+    pub total_object_pieces: usize,
+    pub device_bitfields: Vec<DeviceBitfieldView>,
+    pub rarest_pieces: Vec<(String, usize)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceBitfieldView {
+    pub device_id: String,
+    pub device_name: String,
+    pub addr: String,
+    pub online: bool,
+    pub have_count: usize,
+    pub total_count: usize,
+    pub seed_percent: f64,
+}
+
+/// Crash-safe persistent registry of Swarm Groups on this device.
+pub struct GroupRegistry {
+    root: PathBuf,
+    path: PathBuf,
+    groups: RwLock<BTreeMap<GroupId, SwarmGroup>>,
+}
+
+impl GroupRegistry {
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        fs::create_dir_all(&root)?;
+        let path = root.join("groups.json");
+        let groups = if path.exists() {
+            let raw = fs::read_to_string(&path)?;
+            serde_json::from_str(&raw).map_err(|e| S3FlyError::Serialization(e.to_string()))?
+        } else {
+            BTreeMap::new()
+        };
+        Ok(Self {
+            root,
+            path,
+            groups: RwLock::new(groups),
+        })
+    }
+
+    fn persist_locked(&self, map: &BTreeMap<GroupId, SwarmGroup>) -> Result<()> {
+        let json =
+            serde_json::to_vec_pretty(map).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+        let tmp = self.root.join(format!("groups.{}.tmp", Uuid::new_v4()));
+        {
+            let mut f = File::create(&tmp)?;
+            f.write_all(&json)?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, &self.path)?;
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<SwarmGroup> {
+        self.groups.read().values().cloned().collect()
+    }
+
+    pub fn get(&self, group_id: &str) -> Result<SwarmGroup> {
+        self.groups
+            .read()
+            .get(group_id)
+            .cloned()
+            .ok_or_else(|| S3FlyError::NoSuchKey(format!("group '{group_id}' not found")))
+    }
+
+    pub fn upsert(&self, group: SwarmGroup) -> Result<()> {
+        let mut guard = self.groups.write();
+        guard.insert(group.id.clone(), group);
+        self.persist_locked(&guard)
+    }
+
+    pub fn update<F, R>(&self, group_id: &str, f: F) -> Result<R>
+    where
+        F: FnOnce(&mut SwarmGroup) -> R,
+    {
+        let mut guard = self.groups.write();
+        let g = guard
+            .get_mut(group_id)
+            .ok_or_else(|| S3FlyError::NoSuchKey(format!("group '{group_id}' not found")))?;
+        let res = f(g);
+        self.persist_locked(&guard)?;
+        Ok(res)
+    }
+
+    /// Find all groups that own a given S3 bucket.
+    pub fn groups_for_bucket(&self, bucket: &str) -> Vec<GroupId> {
+        self.groups
+            .read()
+            .values()
+            .filter(|g| g.buckets.iter().any(|b| b == bucket))
+            .map(|g| g.id.clone())
+            .collect()
+    }
+
+    /// Filter a full `CatalogSnapshot` down to only the buckets belonging to `group`.
+    pub fn slice_catalog_for_group(group: &SwarmGroup, full: &CatalogSnapshot) -> CatalogSnapshot {
+        let mut out = CatalogSnapshot::default();
+        for bname in &group.buckets {
+            if let Some(bcfg) = full.buckets.get(bname) {
+                out.buckets.insert(bname.clone(), bcfg.clone());
+            }
+            if let Some(objs) = full.objects.get(bname) {
+                out.objects.insert(bname.clone(), objs.clone());
+            }
+        }
+        out
+    }
+
+    /// Collect all content-addressed piece hashes belonging to a group (metadata + object shards).
+    pub fn collect_group_pieces(
+        group: &SwarmGroup,
+        full_catalog: &CatalogSnapshot,
+    ) -> (Vec<String>, Vec<String>) {
+        let meta_pieces = group.metadata_torrent.piece_hashes.clone();
+        let mut obj_pieces = BTreeSet::new();
+        for bname in &group.buckets {
+            if let Some(objs) = full_catalog.objects.get(bname) {
+                for versions in objs.values() {
+                    for v in versions {
+                        if !v.is_delete_marker {
+                            for s in &v.shards {
+                                obj_pieces.insert(s.blake3_hash.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (meta_pieces, obj_pieces.into_iter().collect())
+    }
+
+    pub fn build_overview(
+        group: &SwarmGroup,
+        full_catalog: &CatalogSnapshot,
+        local_device_id: &str,
+        tracker_url: &str,
+    ) -> GroupOverview {
+        let (meta_pieces, obj_pieces) = Self::collect_group_pieces(group, full_catalog);
+        let mut all_pieces = Vec::with_capacity(meta_pieces.len() + obj_pieces.len());
+        all_pieces.extend(meta_pieces.iter().cloned());
+        all_pieces.extend(obj_pieces.iter().cloned());
+
+        let total_pieces = all_pieces.len();
+        let local_seed_percent = group
+            .devices
+            .get(local_device_id)
+            .map(|d| d.seed_ratio(total_pieces) * 100.0)
+            .unwrap_or(0.0);
+        let rarest = rarest_first_pieces(&all_pieces, &group.devices);
+        let rarest_piece_replicas = rarest.first().map(|(_, c)| *c).unwrap_or(0);
+
+        GroupOverview {
+            magnet_uri: group.magnet(tracker_url).to_uri(),
+            group: group.clone(),
+            total_pieces,
+            metadata_pieces: meta_pieces.len(),
+            object_pieces: obj_pieces.len(),
+            local_seed_percent,
+            rarest_piece_replicas,
+        }
+    }
+
+    pub fn build_inspection(
+        group: &SwarmGroup,
+        full_catalog: &CatalogSnapshot,
+        tracker_url: &str,
+    ) -> GroupTorrentInspection {
+        let (meta_pieces, obj_pieces) = Self::collect_group_pieces(group, full_catalog);
+        let mut all_pieces = Vec::with_capacity(meta_pieces.len() + obj_pieces.len());
+        all_pieces.extend(meta_pieces.iter().cloned());
+        all_pieces.extend(obj_pieces.iter().cloned());
+        let total = all_pieces.len();
+
+        let device_bitfields = group
+            .devices
+            .values()
+            .map(|d| {
+                let have_count = all_pieces
+                    .iter()
+                    .filter(|h| d.have_pieces.contains(*h))
+                    .count();
+                DeviceBitfieldView {
+                    device_id: d.device_id.clone(),
+                    device_name: d.device_name.clone(),
+                    addr: d.addr.clone(),
+                    online: d.online,
+                    have_count,
+                    total_count: total,
+                    seed_percent: if total == 0 {
+                        100.0
+                    } else {
+                        (have_count as f64 / total as f64) * 100.0
+                    },
+                }
+            })
+            .collect();
+
+        let rarest_pieces = rarest_first_pieces(&all_pieces, &group.devices)
+            .into_iter()
+            .take(12)
+            .collect();
+
+        GroupTorrentInspection {
+            group_id: group.id.clone(),
+            group_name: group.name.clone(),
+            magnet_uri: group.magnet(tracker_url).to_uri(),
+            metadata_torrent: group.metadata_torrent.clone(),
+            total_object_pieces: obj_pieces.len(),
+            device_bitfields,
+            rarest_pieces,
+        }
+    }
+
+    pub fn make_group_bucket_name(&self, group_name: &str) -> String {
+        slugify_bucket(group_name)
+    }
+
+    pub fn serialize_group_torrent(
+        group: &SwarmGroup,
+        full_catalog: &CatalogSnapshot,
+        next_revision: u64,
+    ) -> Result<(MetadataTorrent, Vec<(String, Vec<u8>)>)> {
+        let sliced = Self::slice_catalog_for_group(group, full_catalog);
+        let bytes =
+            serde_json::to_vec(&sliced).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
+        Ok(build_metadata_torrent(&group.id, next_revision, &bytes))
+    }
+
+    pub fn deserialize_group_torrent(
+        torrent: &MetadataTorrent,
+        pieces: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CatalogSnapshot> {
+        let raw = assemble_metadata_torrent(torrent, pieces)?;
+        serde_json::from_slice(&raw).map_err(|e| S3FlyError::Serialization(e.to_string()))
+    }
+
+    pub fn merge_pex_devices(group: &mut SwarmGroup, incoming: &[GroupDevice]) {
+        let now = Utc::now();
+        for dev in incoming {
+            match group.devices.get_mut(&dev.device_id) {
+                Some(existing) => {
+                    if dev.last_seen >= existing.last_seen {
+                        existing.online = dev.online;
+                        existing.last_seen = dev.last_seen;
+                        if !dev.addr.is_empty() {
+                            existing.addr = dev.addr.clone();
+                        }
+                    }
+                    for h in &dev.have_pieces {
+                        existing.have_pieces.insert(h.clone());
+                    }
+                }
+                None => {
+                    let mut d = dev.clone();
+                    d.is_local = false;
+                    d.last_seen = now;
+                    group.devices.insert(d.device_id.clone(), d);
+                }
+            }
+        }
+    }
+
+    pub fn verify_magnet_proof(magnet: &GroupMagnet, device_id: &str) -> Result<String> {
+        magnet.compute_join_proof(device_id)
+    }
+}
