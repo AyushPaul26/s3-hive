@@ -1,6 +1,9 @@
 use bytes::Bytes;
 use chrono::Utc;
-use s3_fly_core::crypto::{generate_presigned_url, SigV4Credentials};
+use parking_lot::RwLock;
+use s3_fly_core::crypto::{
+    generate_presigned_url, generate_presigned_url_with_params, SigV4Credentials,
+};
 use s3_fly_core::{
     BucketConfig, EncryptionConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent,
     VersioningState,
@@ -12,14 +15,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
+use tokio::sync::oneshot;
+
+/// Live non-blocking background transfer state observed by the 60fps GPUI UI.
+#[derive(Debug, Clone)]
+pub struct TransferProgress {
+    pub title: String,
+    pub detail: String,
+    pub fraction: f64,
+}
 
 /// Shared Rust application core (Discord Project Phoenix architecture):
-/// runs the real multi-host S3-Fly Hive Organism + live S3 HTTP server on a background Tokio
-/// runtime while exposing zero-copy snapshots and native file I/O to the GPUI Metal UI thread.
+/// ALL heavy disk I/O, AES-256-GCM encryption, and Reed-Solomon encoding run on the
+/// background Tokio runtime — NEVER blocking the macOS Metal GPUI UI thread!
 pub struct DesktopCore {
     pub rt: Arc<Runtime>,
     pub hive: Arc<HiveOrganism>,
     pub endpoint_url: String,
+    pub transfer: Arc<RwLock<Option<TransferProgress>>>,
     pub next_host_seq: usize,
     pub next_bucket_seq: usize,
     pub next_obj_seq: usize,
@@ -136,10 +149,15 @@ impl DesktopCore {
             rt,
             hive,
             endpoint_url,
+            transfer: Arc::new(RwLock::new(None)),
             next_host_seq: host_count,
             next_bucket_seq: bucket_count + 1,
             next_obj_seq: 1,
         }
+    }
+
+    pub fn active_transfer(&self) -> Option<TransferProgress> {
+        self.transfer.read().clone()
     }
 
     pub fn snapshot(
@@ -181,133 +199,308 @@ impl DesktopCore {
             .map_err(|e| e.to_string())
     }
 
-    /// Upload real files (or recursively uploaded folders) from macOS Finder / Drag-and-Drop
-    /// directly into the target S3 bucket with SSE-S3 encryption & RS(6,4) erasure coding.
-    pub fn upload_local_paths(&self, bucket: &str, paths: &[PathBuf]) -> Result<String, String> {
-        let mut files_to_upload: Vec<(String, PathBuf)> = Vec::new();
-        for p in paths {
-            collect_files(p, p.parent(), &mut files_to_upload)?;
-        }
-        if files_to_upload.is_empty() {
-            return Err("No readable files selected".into());
-        }
-
-        let mut uploaded_count = 0usize;
-        let mut total_bytes = 0u64;
-        let mut last_key = String::new();
-
-        for (key, path) in files_to_upload {
-            let raw = std::fs::read(&path)
-                .map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
-            let content_type = guess_mime(&key).to_string();
-            let mut user_meta = BTreeMap::new();
-            user_meta.insert("uploaded-via".into(), "s3-fly-desktop".into());
-
-            let h = Arc::clone(&self.hive);
-            let b = bucket.to_string();
-            let k = key.clone();
-            let meta = self
-                .rt
-                .block_on(async move {
-                    h.put_object(&b, &k, Bytes::from(raw), content_type, user_meta, None)
-                        .await
-                })
-                .map_err(|e| e.to_string())?;
-
-            uploaded_count += 1;
-            total_bytes += meta.size;
-            last_key = key;
-        }
-
-        if uploaded_count == 1 {
-            Ok(format!(
-                "Uploaded '{last_key}' ({}) — AES-256-GCM + RS(6,4) across 10 hosts",
-                crate::theme::format_bytes(total_bytes)
-            ))
-        } else {
-            Ok(format!(
-                "Uploaded {uploaded_count} files ({}) to '{bucket}' with RS(6,4) protection",
-                crate::theme::format_bytes(total_bytes)
-            ))
-        }
-    }
-
-    /// Download, reconstruct via hedged quorum, verify BLAKE3, decrypt, and save to disk.
-    pub fn download_object_to_path(
+    /// Non-blocking background upload on Tokio: reads files from disk, encrypts (AES-256-GCM),
+    /// Reed-Solomon encodes RS(6,4), and scatters 10 shards in parallel WITHOUT ever freezing UI!
+    pub fn spawn_upload_local_paths(
         &self,
-        bucket: &str,
-        key: &str,
-        dest: &Path,
-    ) -> Result<String, String> {
-        let h = Arc::clone(&self.hive);
-        let b = bucket.to_string();
-        let k = key.to_string();
-        let bytes = self
-            .rt
-            .block_on(async move {
-                let (_, bytes) = h.get_object(&b, &k, None).await?;
-                Ok::<_, s3_fly_core::S3FlyError>(bytes)
+        bucket: String,
+        paths: Vec<PathBuf>,
+        tech_labels: bool,
+    ) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: "Scanning selected files...".into(),
+                detail: format!("Preparing upload into '{bucket}'"),
+                fraction: 0.05,
+            });
+
+            let scan_res = tokio::task::spawn_blocking(move || {
+                let mut files: Vec<(String, PathBuf, u64)> = Vec::new();
+                for p in &paths {
+                    collect_files(p, p.parent(), &mut files)?;
+                }
+                Ok::<_, String>(files)
             })
-            .map_err(|e| e.to_string())?;
+            .await;
 
-        std::fs::write(dest, &bytes)
-            .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
+            let files = match scan_res {
+                Ok(Ok(f)) if !f.is_empty() => f,
+                Ok(Ok(_)) => {
+                    *transfer.write() = None;
+                    let _ = tx.send(Err("No readable files selected".into()));
+                    return;
+                }
+                Ok(Err(e)) => {
+                    *transfer.write() = None;
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+                Err(e) => {
+                    *transfer.write() = None;
+                    let _ = tx.send(Err(e.to_string()));
+                    return;
+                }
+            };
 
-        Ok(format!(
-            "Saved '{}' ({}) to {}",
-            key,
-            crate::theme::format_bytes(bytes.len() as u64),
-            dest.display()
-        ))
+            let total_files = files.len();
+            let total_bytes: u64 = files.iter().map(|(_, _, sz)| *sz).sum();
+            let mut done_bytes = 0u64;
+            let mut last_key = String::new();
+
+            for (idx, (key, path, file_size)) in files.into_iter().enumerate() {
+                let base_frac = if total_bytes > 0 {
+                    done_bytes as f64 / total_bytes as f64
+                } else {
+                    idx as f64 / total_files as f64
+                };
+
+                *transfer.write() = Some(TransferProgress {
+                    title: format!(
+                        "Uploading '{}' ({}/{}) — {}",
+                        key,
+                        idx + 1,
+                        total_files,
+                        crate::theme::format_bytes(file_size)
+                    ),
+                    detail: if tech_labels {
+                        "Reading disk -> AES-256-GCM encrypt -> RS(6,4) shard scatter...".into()
+                    } else {
+                        "Encrypting and distributing safely across your 10-cell hive...".into()
+                    },
+                    fraction: (base_frac * 0.85 + 0.08).clamp(0.08, 0.96),
+                });
+
+                let read_path = path.clone();
+                let raw = match tokio::task::spawn_blocking(move || std::fs::read(&read_path)).await
+                {
+                    Ok(Ok(bytes)) => bytes,
+                    Ok(Err(e)) => {
+                        *transfer.write() = None;
+                        let _ = tx.send(Err(format!("Failed reading {}: {e}", path.display())));
+                        return;
+                    }
+                    Err(e) => {
+                        *transfer.write() = None;
+                        let _ = tx.send(Err(e.to_string()));
+                        return;
+                    }
+                };
+
+                let content_type = guess_mime(&key).to_string();
+                let mut user_meta = BTreeMap::new();
+                user_meta.insert("uploaded-via".into(), "s3-fly-desktop".into());
+
+                match hive
+                    .put_object(&bucket, &key, Bytes::from(raw), content_type, user_meta, None)
+                    .await
+                {
+                    Ok(meta) => {
+                        done_bytes += meta.size;
+                        last_key = key;
+                    }
+                    Err(e) => {
+                        *transfer.write() = None;
+                        let _ = tx.send(Err(e.to_string()));
+                        return;
+                    }
+                }
+            }
+
+            *transfer.write() = None;
+            let summary = if total_files == 1 {
+                if tech_labels {
+                    format!(
+                        "Uploaded '{last_key}' ({}) — AES-256-GCM + RS(6,4) across 10 hosts",
+                        crate::theme::format_bytes(done_bytes)
+                    )
+                } else {
+                    format!(
+                        "Saved '{last_key}' ({}) safely across your hive",
+                        crate::theme::format_bytes(done_bytes)
+                    )
+                }
+            } else if tech_labels {
+                format!(
+                    "Uploaded {total_files} files ({}) to '{bucket}' with RS(6,4) protection",
+                    crate::theme::format_bytes(done_bytes)
+                )
+            } else {
+                format!(
+                    "Saved {total_files} files ({}) safely into '{bucket}'",
+                    crate::theme::format_bytes(done_bytes)
+                )
+            };
+            let _ = tx.send(Ok(summary));
+        });
+
+        rx
     }
 
-    pub fn upload_demo_object(&mut self, bucket: &str) -> Result<String, String> {
+    /// Non-blocking background download: fetches quorum shards, verifies BLAKE3, decrypts,
+    /// and writes to `dest` on Tokio without freezing the UI.
+    pub fn spawn_download_object(
+        &self,
+        bucket: String,
+        key: String,
+        dest: PathBuf,
+    ) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: format!("Downloading '{key}'..."),
+                detail: "Reconstructing verified file from hive cells...".into(),
+                fraction: 0.35,
+            });
+
+            match hive.get_object(&bucket, &key, None).await {
+                Ok((_, bytes)) => {
+                    let len = bytes.len() as u64;
+                    let write_dest = dest.clone();
+                    let write_res = tokio::task::spawn_blocking(move || {
+                        std::fs::write(&write_dest, &bytes)
+                    })
+                    .await;
+                    *transfer.write() = None;
+                    match write_res {
+                        Ok(Ok(())) => {
+                            let _ = tx.send(Ok(format!(
+                                "Saved '{key}' ({}) to {}",
+                                crate::theme::format_bytes(len),
+                                dest.display()
+                            )));
+                        }
+                        Ok(Err(e)) => {
+                            let _ = tx.send(Err(format!("Failed writing {}: {e}", dest.display())));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(e.to_string()));
+                        }
+                    }
+                }
+                Err(e) => {
+                    *transfer.write() = None;
+                    let _ = tx.send(Err(e.to_string()));
+                }
+            }
+        });
+
+        rx
+    }
+
+    pub fn spawn_upload_demo(&mut self, bucket: String) -> oneshot::Receiver<Result<String, String>> {
         let seq = self.next_obj_seq;
         self.next_obj_seq += 1;
         let key = format!("sample-{seq:03}.txt");
-        let body = Bytes::from(
-            format!(
-                "S3-Fly Sample Object #{seq} @ {}\nProtected by Reed-Solomon RS(6,4) + BLAKE3 + AES-256-GCM\n",
-                Utc::now().to_rfc3339()
-            )
-            .repeat(16),
-        );
-        let h = Arc::clone(&self.hive);
-        let b = bucket.to_string();
-        let k = key.clone();
-        self.rt
-            .block_on(async move {
-                h.put_object(&b, &k, body, "text/plain".into(), BTreeMap::new(), None)
-                    .await
-            })
-            .map(|m| {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+
+        self.rt.spawn(async move {
+            let body = Bytes::from(
                 format!(
-                    "Created '{key}' ({}) — {} shards distributed",
-                    crate::theme::format_bytes(m.size),
-                    m.shards.len()
+                    "S3-Fly Sample Object #{seq} @ {}\nProtected by Reed-Solomon RS(6,4) + BLAKE3 + AES-256-GCM\n",
+                    Utc::now().to_rfc3339()
                 )
-            })
-            .map_err(|e| e.to_string())
+                .repeat(16),
+            );
+            let res = hive
+                .put_object(&bucket, &key, body, "text/plain".into(), BTreeMap::new(), None)
+                .await
+                .map(|m| {
+                    format!(
+                        "Created '{key}' ({}) — {} shards distributed",
+                        crate::theme::format_bytes(m.size),
+                        m.shards.len()
+                    )
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+
+        rx
     }
 
-    pub fn read_and_verify_object(&self, bucket: &str, key: &str) -> Result<String, String> {
-        let h = Arc::clone(&self.hive);
-        let b = bucket.to_string();
-        let k = key.to_string();
-        self.rt
-            .block_on(async move {
-                let started = std::time::Instant::now();
-                // Bypass L1 cache on explicit Verify so user verifies live RS quorum + BLAKE3 shards
-                h.cache.invalidate_prefix(&format!("{b}/{k}#"));
-                let (meta, bytes) = h.get_object(&b, &k, None).await?;
-                let ms = started.elapsed().as_secs_f64() * 1000.0;
-                Ok::<_, s3_fly_core::S3FlyError>(format!(
-                    "Verified '{k}' ({}) via RS quorum in {ms:.2}ms • BLAKE3 {}..",
-                    crate::theme::format_bytes(bytes.len() as u64),
-                    &meta.blake3_root[..10]
-                ))
-            })
-            .map_err(|e| e.to_string())
+    pub fn spawn_verify_object(
+        &self,
+        bucket: String,
+        key: String,
+    ) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: format!("Verifying '{key}'..."),
+                detail: "Running hedged quorum read & BLAKE3 integrity verification...".into(),
+                fraction: 0.5,
+            });
+            let started = std::time::Instant::now();
+            hive.cache.invalidate_prefix(&format!("{bucket}/{key}#"));
+            let res = hive
+                .get_object(&bucket, &key, None)
+                .await
+                .map(|(meta, bytes)| {
+                    let ms = started.elapsed().as_secs_f64() * 1000.0;
+                    format!(
+                        "Verified '{key}' ({}) via RS quorum in {ms:.2}ms • BLAKE3 {}..",
+                        crate::theme::format_bytes(bytes.len() as u64),
+                        &meta.blake3_root[..10]
+                    )
+                })
+                .map_err(|e| e.to_string());
+            *transfer.write() = None;
+            let _ = tx.send(res);
+        });
+
+        rx
+    }
+
+    pub fn spawn_heal_swarm(&self, tech_labels: bool) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: if tech_labels {
+                    "Macrophage Self-Healing Sweep...".into()
+                } else {
+                    "Checking Hive Health...".into()
+                },
+                detail: "Verifying all stored pieces and repairing any missing or corrupted shards...".into(),
+                fraction: 0.45,
+            });
+            let res = hive
+                .heal_swarm()
+                .await
+                .map(|rep| {
+                    if tech_labels {
+                        format!(
+                            "Macrophage repair finished: checked {} shards, caught {} bit-rot, healed {} shard(s)",
+                            rep.shards_checked, rep.bit_rot_found, rep.shards_healed
+                        )
+                    } else if rep.shards_healed > 0 {
+                        format!(
+                            "Hive self-repaired {} damaged piece(s) — all files 100% intact",
+                            rep.shards_healed
+                        )
+                    } else {
+                        "Hive health check complete — every file verified 100% intact".into()
+                    }
+                })
+                .map_err(|e| e.to_string());
+            *transfer.write() = None;
+            let _ = tx.send(res);
+        });
+
+        rx
     }
 
     pub fn delete_object(&self, bucket: &str, key: &str) -> Result<String, String> {
@@ -353,16 +546,31 @@ impl DesktopCore {
         ))
     }
 
-    pub fn presign_object(&self, bucket: &str, key: &str) -> String {
-        generate_presigned_url(
+    /// Generate BOTH a browser-inline preview link AND a force-download attachment presigned link.
+    pub fn presign_object_links(&self, bucket: &str, key: &str) -> (String, String) {
+        let now = Utc::now();
+        let preview = generate_presigned_url(
             &self.endpoint_url,
             "GET",
             bucket,
             key,
             &self.hive.creds,
             300,
-            Utc::now(),
-        )
+            now,
+        );
+        let fname = key.rsplit('/').next().unwrap_or(key);
+        let disp = format!("attachment; filename=\"{fname}\"");
+        let download = generate_presigned_url_with_params(
+            &self.endpoint_url,
+            "GET",
+            bucket,
+            key,
+            &self.hive.creds,
+            300,
+            now,
+            &[("response-content-disposition", &disp)],
+        );
+        (download, preview)
     }
 
     pub fn hot_add_host(&mut self) -> Result<String, String> {
@@ -372,7 +580,14 @@ impl DesktopCore {
         self.next_host_seq += 1;
         self.hive
             .add_virtual_host(&id, zone)
-            .map(|n| format!("Added {} ({}) — {} hosts now active", n.id, n.zone, self.hive.list_nodes().len()))
+            .map(|n| {
+                format!(
+                    "Added {} ({}) — {} hosts now active",
+                    n.id,
+                    n.zone,
+                    self.hive.list_nodes().len()
+                )
+            })
             .map_err(|e| e.to_string())
     }
 
@@ -401,18 +616,6 @@ impl DesktopCore {
         } else {
             Err("Upload at least one file first to inject bit-rot".into())
         }
-    }
-
-    pub fn heal_swarm(&self) -> Result<String, String> {
-        let h = Arc::clone(&self.hive);
-        let rep = self
-            .rt
-            .block_on(async move { h.heal_swarm().await })
-            .map_err(|e| e.to_string())?;
-        Ok(format!(
-            "Macrophage repair finished: checked {} shards, caught {} bit-rot, healed {} shard(s)",
-            rep.shards_checked, rep.bit_rot_found, rep.shards_healed
-        ))
     }
 
     pub fn evolve_cortex(&self) -> String {
@@ -447,7 +650,7 @@ impl DesktopCore {
 fn collect_files(
     path: &Path,
     base_dir: Option<&Path>,
-    out: &mut Vec<(String, PathBuf)>,
+    out: &mut Vec<(String, PathBuf, u64)>,
 ) -> Result<(), String> {
     if path.is_file() {
         let key = base_dir
@@ -458,7 +661,8 @@ fn collect_files(
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "uploaded.bin".to_string())
             });
-        out.push((key, path.to_path_buf()));
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        out.push((key, path.to_path_buf(), size));
     } else if path.is_dir() {
         let entries = std::fs::read_dir(path)
             .map_err(|e| format!("Failed listing {}: {e}", path.display()))?;
@@ -492,6 +696,7 @@ fn guess_mime(key: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "pdf" => "application/pdf",
         "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
         "mp3" => "audio/mpeg",
         "zip" => "application/zip",
         _ => "application/octet-stream",

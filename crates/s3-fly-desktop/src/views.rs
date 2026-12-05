@@ -270,6 +270,163 @@ impl S3FlyDesktopApp {
                 ),
         );
 
+        // Live Non-Blocking Transfer Progress Banner (UI & 60fps bees stay silky smooth!)
+        if let Some(tp) = self.core.active_transfer() {
+            page = page.child(
+                panel()
+                    .px_4()
+                    .py_3()
+                    .gap_2()
+                    .border_color(rgba(TINT_INDIGO_BD))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_AMBER)))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .child(tp.title),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_MUTED))
+                                    .child(format!("{:.0}%", tp.fraction * 100.0)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(INK_SECONDARY))
+                            .child(tp.detail),
+                    )
+                    .child(progress_meter(tp.fraction, ACCENT_PRIMARY)),
+            );
+        }
+
+        // Dismissible Share Link Panel (Download Link vs Inline Preview Link)
+        if let Some(link) = self.share_link.clone() {
+            let dl_u = link.download_url.clone();
+            let pv_u = link.preview_url.clone();
+            page = page.child(
+                panel()
+                    .px_4()
+                    .py_3()
+                    .gap_2()
+                    .border_color(rgba(TINT_CYAN_BD))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(soft_chip("Link Ready · 5m", TINT_CYAN_BG, TINT_CYAN_BD, SEM_CYAN))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .child(link.key.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id("share-copy-dl")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .bg(rgb(ACCENT_PRIMARY))
+                                            .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_copy_text(
+                                                    dl_u.clone(),
+                                                    "Copied download link to clipboard (downloads file in browser)",
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Copy Download Link"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("share-copy-pv")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .bg(rgb(SURFACE_RAISED))
+                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .text_xs()
+                                            .text_color(rgb(INK_SECONDARY))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_copy_text(
+                                                    pv_u.clone(),
+                                                    "Copied inline browser preview link to clipboard",
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Copy Preview Link"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("share-dismiss")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(INK_MUTED))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.share_link = None;
+                                                cx.notify();
+                                            }))
+                                            .child("×"),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px_3()
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(SURFACE_WELL))
+                            .text_xs()
+                            .text_color(rgb(INK_MUTED))
+                            .child(link.download_url),
+                    ),
+            );
+        }
+
         // Clean File Table
         let action_col_w = if tech { px(236.0) } else { px(190.0) };
         let mut table = panel().overflow_hidden().child(

@@ -13,6 +13,7 @@ axum.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+parking_lot.workspace = true
 s3-fly-core.workspace = true
 s3-fly-cortex.workspace = true
 s3-fly-immune.workspace = true

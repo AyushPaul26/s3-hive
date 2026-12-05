@@ -35,6 +35,13 @@ pub enum NavTab {
     Settings,
 }
 
+#[derive(Debug, Clone)]
+pub struct ActiveShareLink {
+    pub key: String,
+    pub download_url: String,
+    pub preview_url: String,
+}
+
 pub struct S3FlyDesktopApp {
     pub core: DesktopCore,
     pub mode: UserMode,
@@ -48,6 +55,7 @@ pub struct S3FlyDesktopApp {
     pub events: Vec<OrganismEvent>,
     pub toast_message: String,
     pub toast_is_error: bool,
+    pub share_link: Option<ActiveShareLink>,
     pub anim_start: Instant,
     pub burst_until: Option<Instant>,
 }
@@ -75,6 +83,7 @@ impl S3FlyDesktopApp {
             events,
             toast_message: "Your hive is online and protecting your files".to_string(),
             toast_is_error: false,
+            share_link: None,
             anim_start: Instant::now(),
             burst_until: Some(Instant::now() + Duration::from_secs(3)),
         };
@@ -158,6 +167,9 @@ impl S3FlyDesktopApp {
     }
 
     pub fn burst_intensity(&self) -> f32 {
+        if self.core.active_transfer().is_some() {
+            return 0.85;
+        }
         match self.burst_until {
             Some(until) => {
                 let now = Instant::now();
@@ -203,30 +215,26 @@ impl S3FlyDesktopApp {
             return;
         }
         let bucket = self.selected_bucket.clone();
-        match self.core.upload_local_paths(&bucket, &paths) {
-            Ok(msg) => {
-                if self.is_tech() {
-                    self.set_toast(msg, false);
-                } else {
-                    let count = paths.len();
-                    let label = if count == 1 {
-                        format!(
-                            "Saved '{}' safely across your hive",
-                            paths[0]
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| "file".into())
-                        )
-                    } else {
-                        format!("Saved {count} items safely across your hive")
-                    };
-                    self.set_toast(label, false);
-                }
-            }
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
+        let rx = self
+            .core
+            .spawn_upload_local_paths(bucket, paths, self.is_tech());
+        self.set_toast("Uploading in background — hive bees distributing shards...", false);
         cx.notify();
+
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(result) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match result {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn action_download_object(
@@ -247,13 +255,27 @@ impl S3FlyDesktopApp {
 
         cx.spawn(async move |_, cx| {
             if let Ok(Ok(Some(dest))) = rx.await {
-                let _ = entity.update(cx, |this, cx| {
-                    match this.core.download_object_to_path(&b, &k, &dest) {
-                        Ok(msg) => this.set_toast(msg, false),
-                        Err(e) => this.set_toast(e, true),
+                let done_rx = entity
+                    .update(cx, |this, cx| {
+                        let rx = this.core.spawn_download_object(b.clone(), k.clone(), dest);
+                        this.set_toast(format!("Downloading '{k}' in background..."), false);
+                        cx.notify();
+                        rx
+                    })
+                    .ok();
+
+                if let Some(done_rx) = done_rx {
+                    if let Ok(res) = done_rx.await {
+                        let _ = entity.update(cx, |this, cx| {
+                            match res {
+                                Ok(msg) => this.set_toast(msg, false),
+                                Err(e) => this.set_toast(e, true),
+                            }
+                            this.refresh();
+                            cx.notify();
+                        });
                     }
-                    cx.notify();
-                });
+                }
             }
         })
         .detach();
@@ -265,12 +287,17 @@ impl S3FlyDesktopApp {
         key: &str,
         cx: &mut Context<Self>,
     ) {
-        let url = self.core.presign_object(bucket, key);
-        cx.write_to_clipboard(ClipboardItem::new_string(url));
+        let (download_url, preview_url) = self.core.presign_object_links(bucket, key);
+        cx.write_to_clipboard(ClipboardItem::new_string(download_url.clone()));
+        self.share_link = Some(ActiveShareLink {
+            key: key.to_string(),
+            download_url,
+            preview_url,
+        });
         let msg = if self.is_tech() {
-            format!("Copied 5-minute AWS SigV4 presigned URL for '{key}' to clipboard")
+            format!("Copied 5-min signed download URL for '{key}' (preview link also available above)")
         } else {
-            format!("Share link for '{key}' copied to clipboard (valid 5 min)")
+            format!("Download link for '{key}' copied to clipboard (valid 5 min)")
         };
         self.set_toast(msg, false);
         cx.notify();
@@ -310,21 +337,43 @@ impl S3FlyDesktopApp {
     }
 
     pub(crate) fn action_upload_demo(&mut self, bucket: &str, cx: &mut Context<Self>) {
-        match self.core.upload_demo_object(bucket) {
-            Ok(msg) => self.set_toast(msg, false),
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
-        cx.notify();
+        let rx = self.core.spawn_upload_demo(bucket.to_string());
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn action_verify_object(&mut self, bucket: &str, key: &str, cx: &mut Context<Self>) {
-        match self.core.read_and_verify_object(bucket, key) {
-            Ok(msg) => self.set_toast(msg, false),
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
+        let rx = self
+            .core
+            .spawn_verify_object(bucket.to_string(), key.to_string());
+        self.set_toast(format!("Verifying '{key}' across hive shards..."), false);
         cx.notify();
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn action_delete_object(&mut self, bucket: &str, key: &str, cx: &mut Context<Self>) {
@@ -387,18 +436,23 @@ impl S3FlyDesktopApp {
     }
 
     pub(crate) fn action_heal_swarm(&mut self, cx: &mut Context<Self>) {
-        match self.core.heal_swarm() {
-            Ok(msg) => {
-                if self.is_tech() {
-                    self.set_toast(msg, false);
-                } else {
-                    self.set_toast("Hive health check complete — all files verified intact", false);
-                }
-            }
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
+        let rx = self.core.spawn_heal_swarm(self.is_tech());
+        self.set_toast("Running hive health & self-repair sweep...", false);
         cx.notify();
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn action_evolve_cortex(&mut self, cx: &mut Context<Self>) {
