@@ -239,8 +239,8 @@ impl GroupRegistry {
                 for versions in objs.values() {
                     for v in versions {
                         if !v.is_delete_marker && v.storage_scope.replicates_to_group() {
-                            for s in &v.shards {
-                                obj_pieces.insert(s.blake3_hash.clone());
+                            for h in v.all_shard_hashes() {
+                                obj_pieces.insert(h);
                             }
                         }
                     }
@@ -360,6 +360,9 @@ impl GroupRegistry {
     pub fn merge_pex_devices(group: &mut SwarmGroup, incoming: &[GroupDevice]) {
         let now = Utc::now();
         for dev in incoming {
+            if group.is_device_revoked(&dev.device_id) {
+                continue;
+            }
             match group.devices.get_mut(&dev.device_id) {
                 Some(existing) => {
                     if dev.last_seen >= existing.last_seen {

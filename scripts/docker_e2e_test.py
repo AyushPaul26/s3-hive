@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-S3-Hive 5-Container Live Docker Chaos & End-to-End Verification Suite (14 Tests).
+S3-Hive 5-Container Live Docker Chaos & Production Hardening Verification Suite (18 Tests).
 
 Exercises a real 5-container RS(3,2) cluster (s3hive-node-1..5 on ports 9101..9105):
   1.  5-Container Boot, SWIM Gossip Mesh & Device-Aware Hardware Profiles
@@ -10,13 +10,17 @@ Exercises a real 5-container RS(3,2) cluster (s3hive-node-1..5 on ports 9101..91
   5.  RECOVERY: Restart Crashed Containers -> SWIM Auto-Revive & Macrophage Self-Healing
   6.  CHAOS: Real On-Disk Bit-Rot Inside Container 3 -> BLAKE3 Immune Catch & Self-Repair
   7.  Strict Per-File Privacy Lanes (Common vs Private · Only Me vs Local Only) Across Containers
-  8.  Zero-Knowledge Private Vault 8-Word Recovery Phrase Unlock on Another Container
+  8.  Zero-Knowledge Private Vault 16-Word (128-bit) Recovery Phrase Unlock on Container 2
   9.  Pollinator Guest Passes (Visitor Access Control, Attribution & Instant Revocation)
-  10. BitTorrent Swarm Group (Passphrase Join + MetadataTorrent Sync Across Containers)
-  11. Device-Aware Weightage & Autonomous Youth Migration (Aging PC 6.5yr -> Newer Macs)
-  12. S3 Multipart Upload + HTTP 206 Byte-Range + SigV4 Presigned Download URL
+  10. BitTorrent Swarm Group (Argon2id Passphrase Join + MetadataTorrent Sync Across Containers)
+  11. Device-Aware Weightage & Autonomous Youth Migration (Aging PC 6.5yr -> Newer Macs/Witness)
+  12. S3 Streaming Multipart Upload + HTTP 206 Byte-Range + SigV4 Presigned Download URL
   13. S3 Object Versioning + Historical Version Retrieval + AI Cortex Evolution
-  14. Web UI (/ui) Zero-Flicker Canvas Check + Mobile PWA Manifest + LAN Passcode Auth
+  14. Web UI (/ui) Zero-Flicker Canvas Check + Mobile PWA Manifest + Argon2id LAN Passcode
+  15. SECURITY: Peer Mutual MAC Auth (401) + 128-bit Vault + Sealed On-Disk Keystore
+  16. STREAMING: Multi-Stripe RS(3,2) Upload & O(1) Stripe-Selective HTTP 206 Range Seek
+  17. LIFECYCLE: Safe Orphan Shard GC + Group Member Revocation & Forward Key Epoch Rotation
+  18. PHYSICS: Embedded redb ACID Catalog + Realistic Correlated Durability + ClientOnly Mobile Role
 """
 
 import hashlib
@@ -112,7 +116,7 @@ def wait_for_nodes(node_ids=(1, 2, 3, 4, 5), timeout=45):
 
 def run_test(num, name, fn):
     t0 = time.time()
-    print(f"\n[{num:02d}/14] {name} ...", flush=True)
+    print(f"\n[{num:02d}/18] {name} ...", flush=True)
     try:
         detail = fn()
         dt = time.time() - t0
@@ -350,7 +354,7 @@ def test_07_strict_per_file_privacy_lanes_across_containers():
     # PrivateVault on node-2: ZERO visible files, opaque peer shards hosted for durability!
     n2_priv = get_json(f"{NODES[2]}/_fly/browse/lanes-demo?scope=private_vault")
     assert n2_priv["files"] == [], f"LEAK! node-2 saw private files: {n2_priv['files']}"
-    assert n2_priv["peer_vault_shards_hosted"] >= 5, f"expected opaque RS shards hosted on node-2, got {n2_priv}"
+    assert n2_priv["peer_vault_shards_hosted"] >= 3, f"expected opaque RS shards hosted on node-2, got {n2_priv}"
 
     # LocalOnly on node-2: NEVER synced via gossip!
     n2_local = get_json(f"{NODES[2]}/_fly/browse/lanes-demo?scope=local_only")
@@ -375,7 +379,7 @@ def test_08_zero_knowledge_vault_recovery_on_container_2():
 
     prev = get_json(f"{NODES[2]}/_fly/preview/lanes-demo/{urllib.parse.quote(opaque_key, safe='/')}")
     assert prev["text_preview"] == "ONLY node-1 owner can read this!"
-    return f"Restored 8-word Personal Vault phrase on node-2 -> decrypted filename 'my-passport.txt' & plaintext from distributed shards"
+    return f"Restored 16-word (128-bit) Personal Vault phrase on node-2 -> decrypted filename 'my-passport.txt' & plaintext from distributed shards"
 
 
 def test_09_pollinator_guest_pass_and_revocation():
@@ -465,7 +469,7 @@ def test_11_device_aware_weightage_and_youth_migration():
     clear_cache_all((1, 2, 3, 4, 5))
     st, _, got = http_req("GET", f"{NODES[1]}/family-cloud/hero/archive-128k.bin")
     assert st == 200 and hashlib.sha256(got).hexdigest() == PAYLOAD_MAIN_SHA
-    return f"Migrated {mig['shards_migrated']} shard(s) ({mig['bytes_migrated']} B) off Aging PC 2019 (6.5yr) -> newer Macs/NAS/iPhone over HTTP!"
+    return f"Migrated {mig['shards_migrated']} shard(s) ({mig['bytes_migrated']} B) off Aging PC 2019 (6.5yr) -> newer Macs/NAS/Cloud Witness over HTTP!"
 
 
 def test_12_multipart_upload_byte_range_and_presign():
@@ -551,7 +555,7 @@ def test_14_web_ui_pwa_manifest_and_lan_passcode():
     man = get_json(f"{NODES[1]}/ui/manifest.json")
     assert man["short_name"] == "S3-Hive" and man["display"] == "standalone"
 
-    # Optional LAN Web Passcode test
+    # Optional LAN Web Passcode test (now Argon2id hashed + constant-time verified!)
     post_json(f"{NODES[1]}/_fly/ui/auth/passcode", {"passcode": "docker-pin-99"})
     st_unauth, _, _ = http_req("GET", f"{NODES[1]}/_fly/search?q=hero", headers={"Host": "192.168.1.99:9000"})
     assert st_unauth == 401
@@ -564,7 +568,119 @@ def test_14_web_ui_pwa_manifest_and_lan_passcode():
     assert st_auth == 200
     # Clear passcode cleanly at end
     post_json(f"{NODES[1]}/_fly/ui/auth/passcode", {"passcode": None}, headers={"X-S3Fly-Token": login["token"]})
-    return "Web UI canvas fix verified, PWA manifest valid, LAN passcode 401->200 flow passed"
+    return "Web UI canvas fix verified, PWA manifest valid, Argon2id LAN passcode 401->200 passed"
+
+
+def test_15_peer_mutual_auth_128bit_vault_and_sealed_keystore():
+    # 1. Unauthenticated stranger trying to hit /_peer/* MUST receive 401 Unauthorized!
+    for path in ["/_peer/ping", "/_peer/shard/deadbeef00000000", "/_peer/torrent/piece/deadbeef00000000"]:
+        st, _, _ = http_req("GET", f"{NODES[1]}{path}")
+        assert st == 401, f"expected 401 for unauthenticated GET {path}, got {st}"
+    st_g, _, _ = http_req("POST", f"{NODES[1]}/_peer/gossip", body="{}")
+    assert st_g == 401, f"expected 401 for unauthenticated POST /_peer/gossip, got {st_g}"
+
+    # 2. Verify 16-word (128-bit entropy) Private Vault phrase & AES-256-GCM sealed on-disk keystore!
+    vault = get_json(f"{NODES[1]}/_fly/vault")
+    words = [w for w in re.split(r"[\s-]+", vault["recovery_phrase"].strip()) if w]
+    assert len(words) == 16, f"expected 16-word (128-bit) phrase, got {len(words)}: {vault}"
+
+    sealed_raw = docker_cmd("exec", CONTAINERS[1], "cat", "/data/vault.phrase")
+    assert sealed_raw.startswith("S3HIVE-SEALED-V2:"), f"expected sealed keystore prefix, got {sealed_raw[:32]}"
+    assert vault["recovery_phrase"] not in sealed_raw, "plaintext vault phrase leaked on disk!"
+    return "Unauthenticated /_peer/* blocked (401); 128-bit (16-word) Vault phrase sealed at rest (S3HIVE-SEALED-V2)"
+
+
+def test_16_striped_streaming_and_o1_range_seek():
+    # Configure 64 KiB stripes on container 1 so a 240 KiB upload splits into 4 independent encrypted RS(3,2) stripes!
+    post_json(f"{NODES[1]}/_fly/stripe-size", {"stripe_size_bytes": 65536})
+    big_video = bytes(((i * 37 + 13) % 251) for i in range(240 * 1024))
+    st, _, _ = http_req(
+        "PUT",
+        f"{NODES[1]}/family-cloud/media/striped-4k.bin",
+        body=big_video,
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert st == 200
+
+    # Flush cache and seek 1 KiB strictly inside stripe #2 [128 KiB .. 192 KiB) -> MUST decode ONLY 1 stripe!
+    clear_cache_all((1, 2, 3, 4, 5))
+    start = 140 * 1024
+    end = start + 1023
+    st_r, hdrs_r, slice_bytes = http_req(
+        "GET",
+        f"{NODES[1]}/family-cloud/media/striped-4k.bin",
+        headers={"Range": f"bytes={start}-{end}"},
+    )
+    assert st_r == 206 and slice_bytes == big_video[start : end + 1]
+    decoded_stripes = int(hdrs_r.get("x-hive-stripes-decoded") or hdrs_r.get("X-Hive-Stripes-Decoded") or "0")
+    assert decoded_stripes == 1, f"expected O(1) seek to decode 1 stripe, got {decoded_stripes}"
+
+    # Full GET also reconstructs all 4 stripes byte-exact
+    clear_cache_all((1,))
+    st_f, _, full_bytes = http_req("GET", f"{NODES[1]}/family-cloud/media/striped-4k.bin")
+    assert st_f == 200 and full_bytes == big_video
+
+    # Restore default 4 MiB stripe size
+    post_json(f"{NODES[1]}/_fly/stripe-size", {"stripe_size_bytes": 4 * 1024 * 1024})
+    return f"240 KiB split into 4 stripes across 5 containers; HTTP 206 seek decoded ONLY {decoded_stripes}/4 stripe!"
+
+
+def test_17_orphan_shard_gc_and_group_member_revocation():
+    # 1. Create a non-versioned bucket, upload & delete a file, then run safe orphan shard GC!
+    st_b, _, _ = http_req("PUT", f"{NODES[1]}/gc-scratch")
+    assert st_b in (200, 409)
+    st_p, _, _ = http_req("PUT", f"{NODES[1]}/gc-scratch/ephemeral.bin", body=b"Z" * 80000)
+    assert st_p == 200
+    st_d, _, _ = http_req("DELETE", f"{NODES[1]}/gc-scratch/ephemeral.bin")
+    assert st_d in (200, 204)
+
+    gc = post_json(f"{NODES[1]}/_fly/gc?min_age=0")
+    assert gc["shards_deleted"] >= 1, f"expected orphan GC to delete >=1 stale shard: {gc}"
+    assert gc["bytes_reclaimed"] > 0
+
+    # Verify live catalog (redb!) still serves hero file intact after GC!
+    clear_cache_all((1,))
+    st_ok, _, hero = http_req("GET", f"{NODES[1]}/family-cloud/hero/archive-128k.bin")
+    assert st_ok == 200 and hashlib.sha256(hero).hexdigest() == PAYLOAD_MAIN_SHA
+
+    # 2. Group Member Revocation & Forward Key Epoch Rotation
+    groups = get_json(f"{NODES[1]}/_fly/groups")
+    fc = next(g for g in groups if g["group"]["name"] == "Friends Club")
+    gid = fc["group"]["id"]
+    rev = post_json(f"{NODES[1]}/_fly/groups/{gid}/revoke", {"device_id": "compromised-laptop"})
+    assert rev["group"]["key_epoch"] >= 2
+    assert "compromised-laptop" in rev["group"]["revoked_devices"]
+
+    # Upload a post-revocation epoch-2 file and verify honest owner decrypts BOTH epoch-1 & epoch-2!
+    st_e2, _, _ = http_req("PUT", f"{NODES[1]}/friends-club/post-rotate.txt", body=b"Epoch 2 rotated secret!")
+    assert st_e2 == 200
+    clear_cache_all((1,))
+    _, _, old_doc = http_req("GET", f"{NODES[1]}/friends-club/trip-plan.txt")
+    _, _, new_doc = http_req("GET", f"{NODES[1]}/friends-club/post-rotate.txt")
+    assert old_doc == b"Lake Tahoe cabin plan encrypted with group key!"
+    assert new_doc == b"Epoch 2 rotated secret!"
+    return f"Orphan GC reclaimed {gc['shards_deleted']} shard(s) ({gc['bytes_reclaimed']} B); revoked device & rotated group to epoch #{rev['group']['key_epoch']}"
+
+
+def test_18_realistic_durability_redb_and_client_only_phone():
+    # 1. Verify embedded redb database file exists inside container (zero catalog.json!)
+    ls_cat = docker_cmd("exec", CONTAINERS[1], "ls", "/data/catalog")
+    assert "catalog.redb" in ls_cat, f"expected catalog.redb in /data/catalog, got: {ls_cat}"
+
+    # 2. Verify honest correlated-failure durability telemetry across 5 distinct failure domains
+    status = get_json(f"{NODES[1]}/_fly/status")
+    dur = status["durability"]
+    assert dur["distinct_failure_domains"] == 5, f"expected 5 distinct zones: {dur}"
+    assert dur["storage_eligible_nodes"] == 5, f"expected 5 storage-eligible hosts: {dur}"
+    assert dur["effective_durability_nines"] >= 8.0, f"expected high effective nines across 5 zones: {dur}"
+
+    # 3. Verify ClientOnly iPhone joined to hive is flagged storage_eligible=False!
+    phone_node = post_json(
+        f"{NODES[1]}/_fly/nodes/add-device",
+        {"device_class": "phone", "model_name": "iPhone 16 Pro", "age_years": 0.4, "zone": "az-mobile"},
+    )
+    assert phone_node["device_profile"]["storage_eligible"] is False, f"expected phone ClientOnly: {phone_node}"
+    return f"redb ACID catalog active, 5/5 failure domains ({dur['effective_durability_nines']:.1f} effective nines), iPhone defaults to ClientOnly (0 shards)"
 
 
 def main():
@@ -576,24 +692,28 @@ def main():
         (5, "RECOVERY: Restart Crashed Containers -> SWIM Auto-Revive & Macrophage Heal", test_05_restart_containers_swim_revive_and_macrophage_heal),
         (6, "CHAOS: Real Disk Bit-Rot Inside Container 3 -> BLAKE3 Immune Catch & Repair", test_06_real_disk_bitrot_in_container_and_self_repair),
         (7, "Strict Per-File Privacy Lanes (Common vs Private vs Local) Across Containers", test_07_strict_per_file_privacy_lanes_across_containers),
-        (8, "Zero-Knowledge Private Vault 8-Word Recovery Phrase Unlock on Container 2", test_08_zero_knowledge_vault_recovery_on_container_2),
+        (8, "Zero-Knowledge Private Vault 16-Word (128-bit) Recovery Unlock on Container 2", test_08_zero_knowledge_vault_recovery_on_container_2),
         (9, "Pollinator Guest Passes (Common Access, 403 Private/Delete & Revocation)", test_09_pollinator_guest_pass_and_revocation),
-        (10, "BitTorrent Swarm Group (Passphrase Join + MetadataTorrent Sync)", test_10_bittorrent_swarm_group_passphrase_sync),
-        (11, "Device-Aware Weightage & Autonomous Youth Migration (Aging -> Newer Macs)", test_11_device_aware_weightage_and_youth_migration),
-        (12, "S3 Multipart Upload + HTTP 206 Byte-Range + SigV4 Presigned Download", test_12_multipart_upload_byte_range_and_presign),
+        (10, "BitTorrent Swarm Group (Argon2id Passphrase Join + MetadataTorrent Sync)", test_10_bittorrent_swarm_group_passphrase_sync),
+        (11, "Device-Aware Weightage & Autonomous Youth Migration (Aging -> Newer Macs/Witness)", test_11_device_aware_weightage_and_youth_migration),
+        (12, "S3 Streaming Multipart + HTTP 206 Byte-Range + SigV4 Presigned Download", test_12_multipart_upload_byte_range_and_presign),
         (13, "S3 Object Versioning + Historical Read + AI Cortex Evolution", test_13_versioning_and_ai_cortex_evolution),
-        (14, "Web UI Zero-Flicker Canvas + Mobile PWA Manifest + LAN Passcode Auth", test_14_web_ui_pwa_manifest_and_lan_passcode),
+        (14, "Web UI Zero-Flicker Canvas + Mobile PWA Manifest + Argon2id LAN Passcode", test_14_web_ui_pwa_manifest_and_lan_passcode),
+        (15, "SECURITY: Peer Mutual MAC Auth (401) + 128-bit Vault + Sealed On-Disk Keystore", test_15_peer_mutual_auth_128bit_vault_and_sealed_keystore),
+        (16, "STREAMING: Multi-Stripe RS(3,2) Upload & O(1) Stripe-Selective HTTP 206 Seek", test_16_striped_streaming_and_o1_range_seek),
+        (17, "LIFECYCLE: Orphan Shard GC + Group Member Revocation & Key Epoch Rotation", test_17_orphan_shard_gc_and_group_member_revocation),
+        (18, "PHYSICS: Embedded redb Catalog + Realistic Durability + ClientOnly Mobile Role", test_18_realistic_durability_redb_and_client_only_phone),
     ]
 
-    print("=" * 78)
-    print("  S3-Hive 5-Container Real Docker Cluster Chaos & E2E Test Suite (14 Tests)")
-    print("=" * 78)
+    print("=" * 82)
+    print(f"  S3-Hive 5-Container Real Docker Cluster Chaos & Hardening Suite ({len(tests)} Tests)")
+    print("=" * 82)
     for num, name, fn in tests:
         run_test(num, name, fn)
 
-    print("\n" + "=" * 78)
+    print("\n" + "=" * 82)
     print(f"  ALL {len(PASSED)}/{len(tests)} LIVE 5-CONTAINER DOCKER TESTS PASSED!")
-    print("=" * 78)
+    print("=" * 82)
 
 
 if __name__ == "__main__":

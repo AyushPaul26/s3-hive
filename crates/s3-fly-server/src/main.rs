@@ -73,6 +73,18 @@ struct Args {
     #[arg(long, default_value_t = false)]
     disable_iroh: bool,
 
+    /// Optional per-node hard disk storage quota in MiB (0 = unlimited; env: S3_HIVE_QUOTA_MB)
+    #[arg(long)]
+    storage_quota_mb: Option<u64>,
+
+    /// Optional chunked streaming stripe size in KiB (default 4096 KiB = 4 MiB; env: S3_HIVE_STRIPE_SIZE_KB)
+    #[arg(long)]
+    stripe_size_kb: Option<usize>,
+
+    /// Optional background Macrophage/Youth repair bandwidth cap in MiB/s (default 16; env: S3_HIVE_REPAIR_BUDGET_MBPS)
+    #[arg(long)]
+    repair_budget_mbps: Option<u64>,
+
     /// Cluster master secret for SSE-S3 AES-256-GCM at-rest encryption (env: S3_HIVE_CLUSTER_SECRET)
     #[arg(long)]
     cluster_secret: Option<String>,
@@ -139,6 +151,15 @@ async fn main() -> Result<()> {
         || env_str("S3_HIVE_DISABLE_IROH")
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
             .unwrap_or(false);
+    let storage_quota_mb = args
+        .storage_quota_mb
+        .or_else(|| env_str("S3_HIVE_QUOTA_MB").and_then(|s| s.parse().ok()));
+    let stripe_size_kb = args
+        .stripe_size_kb
+        .or_else(|| env_str("S3_HIVE_STRIPE_SIZE_KB").and_then(|s| s.parse().ok()));
+    let repair_budget_mbps = args
+        .repair_budget_mbps
+        .or_else(|| env_str("S3_HIVE_REPAIR_BUDGET_MBPS").and_then(|s| s.parse().ok()));
     let cluster_secret = args
         .cluster_secret
         .or_else(|| env_str("S3_HIVE_CLUSTER_SECRET"))
@@ -195,6 +216,16 @@ async fn main() -> Result<()> {
                 parity_shards: m,
             });
         }
+    }
+
+    if let Some(mb) = storage_quota_mb {
+        hive.set_local_quota_bytes(mb.saturating_mul(1024 * 1024));
+    }
+    if let Some(kb) = stripe_size_kb {
+        hive.set_stripe_size(kb.saturating_mul(1024));
+    }
+    if let Some(mbps) = repair_budget_mbps {
+        hive.set_repair_budget_bps(mbps.saturating_mul(1024 * 1024));
     }
 
     if !disable_iroh {

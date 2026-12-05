@@ -5,7 +5,7 @@
 #   hive-node-1 -> http://127.0.0.1:9101  (Mac Studio M4 · 0.3yr · Prime)
 #   hive-node-2 -> http://127.0.0.1:9102  (MacBook Pro M4 · 0.5yr · Prime)
 #   hive-node-3 -> http://127.0.0.1:9103  (Home NAS NVMe · 1.0yr · Prime)
-#   hive-node-4 -> http://127.0.0.1:9104  (iPhone 16 Pro · 0.4yr · Prime)
+#   hive-node-4 -> http://127.0.0.1:9104  (Cloud Witness EU · 0.2yr · Always-On Parity Witness)
 #   hive-node-5 -> http://127.0.0.1:9105  (Aging PC 2019 · 6.5yr · Aging -> Youth Migration source!)
 
 x-common-env: &common-env
@@ -91,9 +91,9 @@ services:
       S3_HIVE_NODE_ID: "hive-node-4"
       S3_HIVE_ADVERTISE_ADDR: "http://hive-node-4:9000"
       S3_HIVE_ZONE: "az-4"
-      S3_HIVE_DEVICE_CLASS: "phone"
-      S3_HIVE_DEVICE_MODEL: "iPhone 16 Pro"
-      S3_HIVE_DEVICE_AGE: "0.4"
+      S3_HIVE_DEVICE_CLASS: "cloud_witness"
+      S3_HIVE_DEVICE_MODEL: "Cloud Witness EU"
+      S3_HIVE_DEVICE_AGE: "0.2"
     networks:
       - s3hive-net
 

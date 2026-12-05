@@ -10,13 +10,15 @@ use axum::{Json, Router};
 use chrono::Utc;
 use percent_encoding::percent_decode_str;
 use s3_fly_core::crypto::{
-    generate_presigned_url, generate_presigned_url_with_params, verify_presigned_query,
+    blake3_hex, generate_presigned_url, generate_presigned_url_with_params, verify_presigned_query,
 };
 use s3_fly_core::{
     DeviceClass, DeviceProfile, EncryptionConfig, S3FlyError, StorageVisibility, VersioningState,
     ViewerContext,
 };
-use s3_fly_swarm::{GossipMessage, HiveOrganism, TorrentHandshakeReq, TorrentSyncMsg};
+use s3_fly_swarm::{
+    GossipMessage, HiveOrganism, TorrentHandshakeReq, TorrentSyncMsg, PEER_AUTH_HEADER,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -94,10 +96,13 @@ pub fn build_router_with_auth(
         .route("/_fly/nodes/join", post(fly_join_node))
         .route("/_fly/nodes/add-device", post(fly_add_typed_device))
         .route("/_fly/nodes/migrate-youth", post(fly_migrate_youth))
+        .route("/_fly/nodes/quota", post(fly_set_local_quota))
         .route("/_fly/nodes/{id}/kill", post(fly_kill_node))
         .route("/_fly/nodes/{id}/revive", post(fly_revive_node))
         .route("/_fly/chaos/corrupt", post(fly_corrupt_shard))
         .route("/_fly/heal", post(fly_heal))
+        .route("/_fly/gc", post(fly_gc_orphans))
+        .route("/_fly/stripe-size", post(fly_set_stripe_size))
         .route("/_fly/gossip", post(fly_gossip_now))
         .route("/_fly/cache/clear", post(fly_clear_cache))
         .route("/_fly/cortex", get(fly_cortex))
@@ -115,6 +120,7 @@ pub fn build_router_with_auth(
         .route("/_fly/groups/{id}/torrent", get(fly_inspect_group_torrent))
         .route("/_fly/groups/{id}/sync", post(fly_sync_group))
         .route("/_fly/groups/{id}/devices", post(fly_add_group_device))
+        .route("/_fly/groups/{id}/revoke", post(fly_revoke_group_device))
         // Peer-to-Peer Swarm Mesh & BitTorrent Piece RPC
         .route("/_peer/ping", get(peer_ping))
         .route("/_peer/shard/{hash}", put(peer_put_shard).get(peer_get_shard))
@@ -673,6 +679,52 @@ async fn s3_object_dispatch(
                 Ok(v) => v,
                 Err(resp) => return resp,
             };
+
+            // Fast O(1) Stripe-Selective HTTP 206 Byte-Range Read (never decodes whole multi-GB file!)
+            if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
+                let head_meta = match state.hive.head_object(&bucket, &key, version_id) {
+                    Ok(m) => m,
+                    Err(e) => return s3_err_response(e, &resource),
+                };
+                let (start, end) = match parse_byte_range(range_hdr, head_meta.size as usize) {
+                    Ok(r) => r,
+                    Err(e) => return s3_err_response(e, &resource),
+                };
+                return match state
+                    .hive
+                    .get_object_range_for_viewer(
+                        &bucket,
+                        &key,
+                        version_id,
+                        start as u64,
+                        end as u64,
+                        &viewer,
+                    )
+                    .await
+                {
+                    Ok((meta, slice, stripes_decoded)) => {
+                        let mut resp_headers = build_object_headers(&meta);
+                        insert_header(
+                            &mut resp_headers,
+                            "content-range",
+                            &format!("bytes {start}-{end}/{}", meta.size),
+                        );
+                        insert_header(
+                            &mut resp_headers,
+                            "content-length",
+                            &slice.len().to_string(),
+                        );
+                        insert_header(
+                            &mut resp_headers,
+                            "x-hive-stripes-decoded",
+                            &stripes_decoded.to_string(),
+                        );
+                        (StatusCode::PARTIAL_CONTENT, resp_headers, slice).into_response()
+                    }
+                    Err(e) => s3_err_response(e, &resource),
+                };
+            }
+
             match state
                 .hive
                 .get_object_for_viewer(&bucket, &key, version_id, &viewer)
@@ -706,28 +758,6 @@ async fn s3_object_dispatch(
                             "content-disposition",
                             &format!("attachment; filename=\"{fname}\""),
                         );
-                    }
-
-                    // HTTP Range Request support (206 Partial Content)
-                    if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
-                        match parse_byte_range(range_hdr, bytes.len()) {
-                            Ok((start, end)) => {
-                                let slice = bytes.slice(start..=end);
-                                insert_header(
-                                    &mut resp_headers,
-                                    "content-range",
-                                    &format!("bytes {start}-{end}/{}", bytes.len()),
-                                );
-                                insert_header(
-                                    &mut resp_headers,
-                                    "content-length",
-                                    &slice.len().to_string(),
-                                );
-                                return (StatusCode::PARTIAL_CONTENT, resp_headers, slice)
-                                    .into_response();
-                            }
-                            Err(e) => return s3_err_response(e, &resource),
-                        }
                     }
 
                     insert_header(&mut resp_headers, "content-length", &bytes.len().to_string());
@@ -974,21 +1004,100 @@ async fn fly_migrate_youth(State(state): State<AppState>, headers: HeaderMap) ->
     }
 }
 
-async fn fly_kill_node(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+#[derive(Deserialize)]
+struct SetQuotaReq {
+    quota_bytes: u64,
+}
+
+async fn fly_set_local_quota(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetQuotaReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    state.hive.set_local_quota_bytes(req.quota_bytes);
+    Json(serde_json::json!({
+        "ok": true,
+        "quota_bytes": req.quota_bytes,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct GcQuery {
+    min_age: Option<u64>,
+}
+
+async fn fly_gc_orphans(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<GcQuery>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let min_age = q.min_age.unwrap_or(0);
+    match state.hive.gc_orphan_shards(min_age) {
+        Ok(rep) => (StatusCode::OK, Json(rep)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/gc"),
+    }
+}
+
+#[derive(Deserialize)]
+struct SetStripeSizeReq {
+    stripe_size_bytes: usize,
+}
+
+async fn fly_set_stripe_size(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetStripeSizeReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    state.hive.set_stripe_size(req.stripe_size_bytes);
+    Json(serde_json::json!({
+        "ok": true,
+        "stripe_size_bytes": state.hive.stripe_size(),
+    }))
+    .into_response()
+}
+
+async fn fly_kill_node(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     match state.hive.kill_node(&id) {
         Ok(info) => (StatusCode::OK, Json(info)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/nodes/kill"),
     }
 }
 
-async fn fly_revive_node(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+async fn fly_revive_node(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     match state.hive.revive_node(&id) {
         Ok(info) => (StatusCode::OK, Json(info)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/nodes/revive"),
     }
 }
 
-async fn fly_corrupt_shard(State(state): State<AppState>) -> Response {
+async fn fly_corrupt_shard(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     match state.hive.inject_bit_rot() {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/chaos/corrupt"),
@@ -1091,11 +1200,32 @@ async fn fly_presign(
 }
 
 // =============================================================================
-// Peer-to-Peer Swarm Mesh RPC (/_peer/*)
+// Mutually Authenticated Peer-to-Peer Swarm Mesh RPC (/_peer/*)
 // =============================================================================
 
-async fn peer_ping(State(state): State<AppState>) -> impl IntoResponse {
-    (StatusCode::OK, state.hive.local_node_id.clone())
+fn verify_peer_http_auth(
+    state: &AppState,
+    headers: &HeaderMap,
+    method: &str,
+    path: &str,
+    body: &[u8],
+) -> std::result::Result<(), Response> {
+    let Some(tag) = headers.get(PEER_AUTH_HEADER).and_then(|v| v.to_str().ok()) else {
+        return Err((StatusCode::UNAUTHORIZED, "missing X-Hive-Auth peer MAC").into_response());
+    };
+    let body_hash = blake3_hex(body);
+    state
+        .hive
+        .peer_auth
+        .verify(tag, method, path, &body_hash, Utc::now().timestamp(), 120)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid X-Hive-Auth peer MAC").into_response())
+}
+
+async fn peer_ping(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = verify_peer_http_auth(&state, &headers, "GET", "/_peer/ping", b"") {
+        return resp;
+    }
+    (StatusCode::OK, state.hive.local_node_id.clone()).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1105,10 +1235,15 @@ struct ShardPutQuery {
 
 async fn peer_put_shard(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(hash): Path<String>,
     Query(q): Query<ShardPutQuery>,
     body: Bytes,
 ) -> Response {
+    let path = format!("/_peer/shard/{hash}");
+    if let Err(resp) = verify_peer_http_auth(&state, &headers, "PUT", &path, &body) {
+        return resp;
+    }
     let Some(store) = state.hive.local_shard_store() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -1123,7 +1258,15 @@ async fn peer_put_shard(
     }
 }
 
-async fn peer_get_shard(State(state): State<AppState>, Path(hash): Path<String>) -> Response {
+async fn peer_get_shard(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(hash): Path<String>,
+) -> Response {
+    let path = format!("/_peer/shard/{hash}");
+    if let Err(resp) = verify_peer_http_auth(&state, &headers, "GET", &path, b"") {
+        return resp;
+    }
     let Some(store) = state.hive.local_shard_store() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -1136,10 +1279,19 @@ async fn peer_get_shard(State(state): State<AppState>, Path(hash): Path<String>)
 
 async fn peer_gossip(
     State(state): State<AppState>,
-    Json(incoming): Json<GossipMessage>,
-) -> impl IntoResponse {
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(resp) = verify_peer_http_auth(&state, &headers, "POST", "/_peer/gossip", &body) {
+        return resp;
+    }
+    let incoming: GossipMessage = match serde_json::from_slice(&body) {
+        Ok(m) => m,
+        Err(e) => return s3_err_response(S3FlyError::Serialization(e.to_string()), "/_peer/gossip"),
+    };
+    let remote_digests = incoming.catalog_digest.bucket_digests.clone();
     let _ = state.hive.merge_gossip(incoming);
-    Json(state.hive.build_gossip_message())
+    Json(state.hive.build_gossip_message_for_digests(Some(&remote_digests))).into_response()
 }
 
 // =============================================================================
@@ -1252,6 +1404,26 @@ async fn fly_add_group_device(
     }
 }
 
+#[derive(Deserialize)]
+struct RevokeGroupDeviceReq {
+    device_id: String,
+}
+
+async fn fly_revoke_group_device(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<RevokeGroupDeviceReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.revoke_group_device(&id, &req.device_id) {
+        Ok(ov) => (StatusCode::OK, Json(ov)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups/revoke"),
+    }
+}
+
 async fn peer_torrent_handshake(
     State(state): State<AppState>,
     Json(req): Json<TorrentHandshakeReq>,
@@ -1274,8 +1446,34 @@ async fn peer_torrent_sync(
 
 async fn peer_torrent_piece(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(hash): Path<String>,
 ) -> Response {
+    let path = format!("/_peer/torrent/piece/{hash}");
+    let cluster_ok = verify_peer_http_auth(&state, &headers, "GET", &path, b"").is_ok();
+    let group_ok = if cluster_ok {
+        true
+    } else if let (Some(gid), Some(did), Some(proof)) = (
+        headers.get("x-group-id").and_then(|v| v.to_str().ok()),
+        headers.get("x-device-id").and_then(|v| v.to_str().ok()),
+        headers.get("x-group-proof").and_then(|v| v.to_str().ok()),
+    ) {
+        state
+            .hive
+            .groups
+            .get(gid)
+            .map(|g| g.verify_join_proof(did, proof))
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    if !group_ok {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "peer piece fetch requires valid X-Hive-Auth or group join proof",
+        )
+            .into_response();
+    }
     match state.hive.get_piece_from_cluster(&hash).await {
         Ok(Some(bytes)) => (StatusCode::OK, Bytes::from(bytes)).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),

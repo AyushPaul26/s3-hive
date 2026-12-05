@@ -1,6 +1,6 @@
 use axum::http::HeaderMap;
 use parking_lot::RwLock;
-use s3_fly_core::crypto::blake3_hex;
+use s3_fly_core::crypto::{enforce_private_file_perms, hash_passcode_argon2, verify_passcode_hash};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -35,11 +35,12 @@ impl WebUiAuth {
     pub fn set_passcode(&self, passcode: Option<&str>) {
         match passcode.map(str::trim).filter(|s| !s.is_empty()) {
             Some(code) => {
-                let h = hash_passcode(code);
+                let h = hash_passcode_argon2(code);
                 if let Some(parent) = self.hash_path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 let _ = std::fs::write(&self.hash_path, &h);
+                enforce_private_file_perms(&self.hash_path);
                 *self.passcode_hash.write() = Some(h);
                 self.sessions.write().clear();
             }
@@ -54,7 +55,7 @@ impl WebUiAuth {
     pub fn verify_and_issue_token(&self, passcode: &str) -> Option<String> {
         let guard = self.passcode_hash.read();
         let expected = guard.as_deref()?;
-        if hash_passcode(passcode.trim()) != expected {
+        if !verify_passcode_hash(passcode, expected) {
             return None;
         }
         drop(guard);
@@ -85,10 +86,6 @@ impl WebUiAuth {
         }
         false
     }
-}
-
-fn hash_passcode(code: &str) -> String {
-    blake3_hex(format!("s3fly-web-ui-passcode-v1::{code}").as_bytes())
 }
 
 fn extract_token(headers: &HeaderMap) -> Option<String> {
