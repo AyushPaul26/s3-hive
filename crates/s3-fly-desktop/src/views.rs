@@ -1,5 +1,6 @@
+use crate::hive_canvas::render_hive_canvas;
 use crate::theme::*;
-use crate::S3FlyDesktopApp;
+use crate::{NavTab, S3FlyDesktopApp};
 use gpui::{
     div, prelude::*, px, rgb, rgba, Context, ExternalPaths, FontWeight, IntoElement, SharedString,
 };
@@ -494,6 +495,85 @@ impl S3FlyDesktopApp {
 
         page = page.child(table);
 
+        // Compact Living Hive Preview Card (60fps Metal GPU honeycomb & animated bees!)
+        let cells_compact = self.hive_cells();
+        let t = self.anim_time();
+        let burst = self.burst_intensity();
+
+        page = page.child(
+            div()
+                .id("mini-hive-preview")
+                .cursor_pointer()
+                .rounded(px(12.0))
+                .bg(rgb(SURFACE_WELL))
+                .border_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .hover(|s| s.border_color(rgba(TINT_AMBER_BD)))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_tab = NavTab::Hive;
+                    this.refresh();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .px_4()
+                        .py(px(8.0))
+                        .border_b_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w(px(7.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .bg(rgb(SEM_AMBER)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Live Hive Organism"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(format!(
+                                            "{}/{} cells active · {} shards in motion",
+                                            self.status.alive_nodes,
+                                            self.status.total_nodes,
+                                            self.status.total_shards_stored
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(SEM_AMBER))
+                                .child("Open Full Colony ->"),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(150.0))
+                        .child(render_hive_canvas(cells_compact, t, burst, true)),
+                ),
+        );
+
         // Quiet SLA Summary Row below the files (non-intrusive, high clarity)
         page.child(
             div()
@@ -544,6 +624,105 @@ impl S3FlyDesktopApp {
     // =========================================================================
     pub(crate) fn render_hive_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut page = div().flex().flex_col().gap_5().w_full();
+
+        // Hero 60fps Metal GPU Animated Honeycomb & Bees Stage!
+        let cells = self.hive_cells();
+        let t = self.anim_time();
+        let burst = self.burst_intensity();
+
+        page = page.child(
+            div()
+                .rounded(px(14.0))
+                .bg(rgb(SURFACE_WELL))
+                .border_1()
+                .border_color(rgb(BORDER_STRONG))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .bg(rgb(SURFACE_CARD))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w(px(8.0))
+                                        .h(px(8.0))
+                                        .rounded_full()
+                                        .bg(rgb(SEM_AMBER)),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Living Honeycomb Colony"),
+                                )
+                                .child(soft_chip(
+                                    format!(
+                                        "{} · {:.1} Nines",
+                                        self.status.durability.profile.label(),
+                                        self.status.durability.durability_nines
+                                    ),
+                                    TINT_AMBER_BG,
+                                    TINT_AMBER_BD,
+                                    SEM_AMBER,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_AMBER)))
+                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Foragers")),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_CYAN)))
+                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Macrophages")),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_PURPLE)))
+                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Immune Guards")),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(320.0))
+                        .child(render_hive_canvas(cells, t, burst, false)),
+                ),
+        );
 
         // Clean KPI strip
         page = page.child(

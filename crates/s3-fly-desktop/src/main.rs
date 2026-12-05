@@ -1,7 +1,9 @@
+mod hive_canvas;
 mod state;
 mod theme;
 mod views;
 
+use crate::hive_canvas::{render_mini_bee_emblem, HiveCellSnapshot};
 use crate::state::DesktopCore;
 use crate::theme::*;
 use gpui::{
@@ -12,7 +14,7 @@ use gpui::{
 use s3_fly_core::{BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent};
 use s3_fly_swarm::OrganismStatus;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
@@ -35,6 +37,8 @@ pub struct S3FlyDesktopApp {
     pub events: Vec<OrganismEvent>,
     pub toast_message: String,
     pub toast_is_error: bool,
+    pub anim_start: Instant,
+    pub burst_until: Option<Instant>,
 }
 
 impl S3FlyDesktopApp {
@@ -60,6 +64,8 @@ impl S3FlyDesktopApp {
             events,
             toast_message: format!("Ready · S3 endpoint listening on {endpoint}"),
             toast_is_error: false,
+            anim_start: Instant::now(),
+            burst_until: Some(Instant::now() + Duration::from_secs(3)),
         };
 
         // Background telemetry refresh every 2 seconds on the GPUI UI thread
@@ -96,6 +102,35 @@ impl S3FlyDesktopApp {
     fn set_toast(&mut self, msg: impl Into<String>, is_error: bool) {
         self.toast_message = msg.into();
         self.toast_is_error = is_error;
+        if !is_error {
+            self.trigger_hive_burst();
+        }
+    }
+
+    pub fn trigger_hive_burst(&mut self) {
+        self.burst_until = Some(Instant::now() + Duration::from_millis(3500));
+    }
+
+    pub fn anim_time(&self) -> f32 {
+        self.anim_start.elapsed().as_secs_f32()
+    }
+
+    pub fn burst_intensity(&self) -> f32 {
+        match self.burst_until {
+            Some(until) => {
+                let now = Instant::now();
+                if until > now {
+                    (until.duration_since(now).as_secs_f32() / 3.5).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            }
+            None => 0.0,
+        }
+    }
+
+    pub fn hive_cells(&self) -> Vec<HiveCellSnapshot> {
+        HiveCellSnapshot::from_nodes(&self.nodes, &self.status.local_node_id)
     }
 
     // =========================================================================
@@ -472,20 +507,7 @@ impl S3FlyDesktopApp {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
-                                    .child(
-                                        div()
-                                            .w(px(24.0))
-                                            .h(px(24.0))
-                                            .rounded(px(7.0))
-                                            .bg(rgb(ACCENT_PRIMARY))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_xs()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(INK_PRIMARY))
-                                            .child("S3"),
-                                    )
+                                    .child(render_mini_bee_emblem(self.anim_time()))
                                     .child(
                                         div()
                                             .text_base()
@@ -815,7 +837,13 @@ impl S3FlyDesktopApp {
 }
 
 impl Render for S3FlyDesktopApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Drive smooth vsync-locked Metal GPU animation frames for the living honeycomb & bees!
+        window.request_animation_frame();
+        cx.on_next_frame(window, |_, _, cx| {
+            cx.notify();
+        });
+
         let mut stage = div()
             .id("main-stage-scroll")
             .flex()
