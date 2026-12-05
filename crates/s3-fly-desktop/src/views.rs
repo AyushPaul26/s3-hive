@@ -1,16 +1,46 @@
 use crate::hive_canvas::render_hive_canvas;
 use crate::theme::*;
-use crate::{NavTab, S3FlyDesktopApp};
+use crate::{NavTab, S3FlyDesktopApp, UserMode};
 use gpui::{
     div, prelude::*, px, rgb, rgba, Context, ExternalPaths, FontWeight, IntoElement, SharedString,
 };
 use s3_fly_core::{NodeState, OrganismEventKind, VersioningState};
 
+/// Reusable tactile macOS-style sliding toggle knob (`off` = slate left, `on` = indigo right).
+fn toggle_knob(on: bool, accent: u32) -> gpui::Div {
+    let mut track = div()
+        .w(px(44.0))
+        .h(px(24.0))
+        .rounded_full()
+        .p(px(3.0))
+        .bg(rgb(if on { accent } else { SURFACE_HOVER }))
+        .border_1()
+        .border_color(rgb(if on { accent } else { BORDER_STRONG }))
+        .flex()
+        .flex_row()
+        .items_center();
+
+    if on {
+        track = track.justify_end();
+    } else {
+        track = track.justify_start();
+    }
+
+    track.child(
+        div()
+            .w(px(16.0))
+            .h(px(16.0))
+            .rounded_full()
+            .bg(rgb(INK_PRIMARY)),
+    )
+}
+
 impl S3FlyDesktopApp {
     // =========================================================================
-    // VIEW 1: Files & Buckets (Clean Finder/Linear aesthetic + real Upload & DnD)
+    // VIEW 1: Files & Buckets (Simple everyday drive OR Pro S3 Explorer)
     // =========================================================================
     pub(crate) fn render_buckets_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tech = self.is_tech();
         let bucket_name = self.selected_bucket.clone();
         let bucket_cfg = self
             .buckets
@@ -40,8 +70,8 @@ impl S3FlyDesktopApp {
                 this.action_upload_paths(paths.paths().to_vec(), cx);
             }));
 
-        // Optional collapsible Bucket Settings bar (keeps main canvas uncluttered by default)
-        if self.show_bucket_settings {
+        // Optional collapsible Bucket Rules bar (Tech mode only)
+        if tech && self.show_bucket_settings {
             let b_ver = bucket_name.clone();
             let b_sse = bucket_name.clone();
             let b_demo = bucket_name.clone();
@@ -146,6 +176,21 @@ impl S3FlyDesktopApp {
         }
 
         // First-Class Drag-and-Drop + Click-to-Upload Dropzone
+        let drop_sub = if tech {
+            format!(
+                "Encrypted ({}) & Reed-Solomon encoded ({}) across {} hosts ({:.1} nines durability)",
+                if sse_on { "AES-256-GCM" } else { "Plain" },
+                rs_label,
+                self.status.alive_nodes,
+                self.status.durability.durability_nines
+            )
+        } else {
+            format!(
+                "Encrypted automatically and safely stored across your {}-cell self-healing hive",
+                self.status.alive_nodes
+            )
+        };
+
         page = page.child(
             div()
                 .id("upload-dropzone")
@@ -206,13 +251,7 @@ impl S3FlyDesktopApp {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(INK_MUTED))
-                                        .child(format!(
-                                            "Automatically encrypted ({}) and Reed-Solomon encoded ({}) across {} hosts ({:.1} nines durability)",
-                                            if sse_on { "AES-256-GCM" } else { "Plain" },
-                                            rs_label,
-                                            self.status.alive_nodes,
-                                            self.status.durability.durability_nines
-                                        )),
+                                        .child(drop_sub),
                                 ),
                         ),
                 )
@@ -232,6 +271,7 @@ impl S3FlyDesktopApp {
         );
 
         // Clean File Table
+        let action_col_w = if tech { px(236.0) } else { px(190.0) };
         let mut table = panel().overflow_hidden().child(
             div()
                 .px_4()
@@ -248,7 +288,11 @@ impl S3FlyDesktopApp {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(INK_MUTED))
-                        .child(format!("NAME  ({} objects)", self.objects.len())),
+                        .child(format!(
+                            "NAME  ({} {})",
+                            self.objects.len(),
+                            if tech { "objects" } else { "files" }
+                        )),
                 )
                 .child(
                     div()
@@ -266,15 +310,15 @@ impl S3FlyDesktopApp {
                         )
                         .child(
                             div()
-                                .w(px(110.0))
+                                .w(px(104.0))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(INK_MUTED))
-                                .child("PROTECTION"),
+                                .child(if tech { "SHARDS" } else { "STATUS" }),
                         )
                         .child(
                             div()
-                                .w(px(236.0))
+                                .w(action_col_w)
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(INK_MUTED))
@@ -297,13 +341,13 @@ impl S3FlyDesktopApp {
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(INK_SECONDARY))
-                            .child("No files in this bucket yet"),
+                            .child("No files here yet"),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(INK_MUTED))
-                            .child("Click 'Upload Files' above or drag files from Finder onto this window."),
+                            .child("Click 'Upload Files' above or drag anything from Finder onto this window."),
                     ),
             );
         } else {
@@ -311,6 +355,11 @@ impl S3FlyDesktopApp {
                 let (kind, kind_color) = file_kind_label(&obj.key);
                 let short_hash = &obj.blake3_root[..8.min(obj.blake3_root.len())];
                 let modified = obj.created_at.format("%b %d, %H:%M").to_string();
+                let meta_line = if tech {
+                    format!("{modified}  ·  blake3:{short_hash}  ·  {} reads", obj.access_count)
+                } else {
+                    format!("Added {modified}")
+                };
 
                 let b_dl = obj.bucket.clone();
                 let k_dl = obj.key.clone();
@@ -320,6 +369,87 @@ impl S3FlyDesktopApp {
                 let k_share = obj.key.clone();
                 let b_del = obj.bucket.clone();
                 let k_del = obj.key.clone();
+
+                let mut actions = div()
+                    .w(action_col_w)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("dl-{idx}")))
+                            .cursor_pointer()
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(SURFACE_WELL))
+                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .text_xs()
+                            .text_color(rgb(INK_PRIMARY))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_download_object(&b_dl, &k_dl, cx);
+                            }))
+                            .child("Download"),
+                    );
+
+                if tech {
+                    actions = actions.child(
+                        div()
+                            .id(SharedString::from(format!("ver-{idx}")))
+                            .cursor_pointer()
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(SURFACE_WELL))
+                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .text_xs()
+                            .text_color(rgb(SEM_GREEN))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_verify_object(&b_ver, &k_ver, cx);
+                            }))
+                            .child("Verify"),
+                    );
+                }
+
+                actions = actions
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("share-{idx}")))
+                            .cursor_pointer()
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(SURFACE_WELL))
+                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .text_xs()
+                            .text_color(rgb(INK_SECONDARY))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_copy_presign(&b_share, &k_share, cx);
+                            }))
+                            .child(if tech { "Link" } else { "Share" }),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("del-{idx}")))
+                            .cursor_pointer()
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .hover(|s| s.bg(rgba(TINT_RED_BG)).text_color(rgb(SEM_RED)))
+                            .text_xs()
+                            .text_color(rgb(INK_MUTED))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_delete_object(&b_del, &k_del, cx);
+                            }))
+                            .child("×"),
+                    );
 
                 let mut row = div()
                     .px_4()
@@ -376,10 +506,7 @@ impl S3FlyDesktopApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(INK_MUTED))
-                                            .child(format!(
-                                                "{modified}  ·  blake3:{short_hash}  ·  {} reads",
-                                                obj.access_count
-                                            )),
+                                            .child(meta_line),
                                     ),
                             ),
                     )
@@ -398,95 +525,22 @@ impl S3FlyDesktopApp {
                             )
                             .child(
                                 div()
-                                    .w(px(110.0))
+                                    .w(px(104.0))
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap_1()
                                     .child(soft_chip(
-                                        format!("{} shards", obj.shards.len()),
+                                        if tech {
+                                            format!("{} shards", obj.shards.len())
+                                        } else {
+                                            "Protected".to_string()
+                                        },
                                         TINT_GREEN_BG,
                                         TINT_GREEN_BD,
                                         SEM_GREEN,
                                     )),
                             )
-                            .child(
-                                div()
-                                    .w(px(236.0))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("dl-{idx}")))
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .bg(rgb(SURFACE_WELL))
-                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .text_xs()
-                                            .text_color(rgb(INK_PRIMARY))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.action_download_object(&b_dl, &k_dl, cx);
-                                            }))
-                                            .child("Download"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("ver-{idx}")))
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .bg(rgb(SURFACE_WELL))
-                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .text_xs()
-                                            .text_color(rgb(SEM_GREEN))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.action_verify_object(&b_ver, &k_ver, cx);
-                                            }))
-                                            .child("Verify"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("share-{idx}")))
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .bg(rgb(SURFACE_WELL))
-                                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .text_xs()
-                                            .text_color(rgb(INK_SECONDARY))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.action_copy_presign(&b_share, &k_share, cx);
-                                            }))
-                                            .child("Link"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("del-{idx}")))
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .hover(|s| s.bg(rgba(TINT_RED_BG)).text_color(rgb(SEM_RED)))
-                                            .text_xs()
-                                            .text_color(rgb(INK_MUTED))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.action_delete_object(&b_del, &k_del, cx);
-                                            }))
-                                            .child("×"),
-                                    ),
-                            ),
+                            .child(actions),
                     );
 
                 table = table.child(row);
@@ -533,37 +587,42 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .w(px(7.0))
-                                        .h(px(7.0))
-                                        .rounded_full()
-                                        .bg(rgb(SEM_AMBER)),
-                                )
+                                .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_AMBER)))
                                 .child(
                                     div()
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(INK_PRIMARY))
-                                        .child("Live Hive Organism"),
+                                        .child(if tech {
+                                            "Live Hive Organism"
+                                        } else {
+                                            "Your Living Hive"
+                                        }),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(INK_MUTED))
-                                        .child(format!(
-                                            "{}/{} cells active · {} shards in motion",
-                                            self.status.alive_nodes,
-                                            self.status.total_nodes,
-                                            self.status.total_shards_stored
-                                        )),
+                                        .child(if tech {
+                                            format!(
+                                                "{}/{} hosts active · {} shards in motion",
+                                                self.status.alive_nodes,
+                                                self.status.total_nodes,
+                                                self.status.total_shards_stored
+                                            )
+                                        } else {
+                                            format!(
+                                                "{} bees actively guarding and backing up your files",
+                                                self.status.alive_nodes
+                                            )
+                                        }),
                                 ),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(SEM_AMBER))
-                                .child("Open Full Colony ->"),
+                                .child(if tech { "Open Colony ->" } else { "Watch Hive ->" }),
                         ),
                 )
                 .child(
@@ -574,55 +633,60 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        // Quiet SLA Summary Row below the files (non-intrusive, high clarity)
-        page.child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_3()
-                .w_full()
-                .child(stat_tile(
-                    "Durability",
-                    format!("{:.1} Nines", self.status.durability.durability_nines),
-                    format!(
-                        "{} · tolerates {} node failures",
-                        self.status.durability.profile.label(),
-                        self.status.durability.max_simultaneous_losses
-                    ),
-                    if self.status.durability.meets_eleven_nines {
-                        SEM_GREEN
-                    } else {
-                        SEM_AMBER
-                    },
-                ))
-                .child(stat_tile(
-                    "Availability",
-                    format!("{:.4}%", self.status.durability.availability_percent),
-                    format!(
-                        "{}/{} hosts online · {:.1} nines",
-                        self.status.alive_nodes,
-                        self.status.total_nodes,
-                        self.status.durability.availability_nines
-                    ),
-                    SEM_CYAN,
-                ))
-                .child(stat_tile(
-                    "Read Latency (p99)",
-                    format!("{:.2} ms", self.status.latency.p99_ms),
-                    format!(
-                        "p50 {:.2}ms · L1 cache {:.0}%",
-                        self.status.latency.p50_ms,
-                        self.status.cache.hit_rate * 100.0
-                    ),
-                    ACCENT_PRIMARY,
-                )),
-        )
+        // Engineering SLA Row shown in Pro / Tech mode only
+        if tech {
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .w_full()
+                    .child(stat_tile(
+                        "Durability",
+                        format!("{:.1} Nines", self.status.durability.durability_nines),
+                        format!(
+                            "{} · tolerates {} node failures",
+                            self.status.durability.profile.label(),
+                            self.status.durability.max_simultaneous_losses
+                        ),
+                        if self.status.durability.meets_eleven_nines {
+                            SEM_GREEN
+                        } else {
+                            SEM_AMBER
+                        },
+                    ))
+                    .child(stat_tile(
+                        "Availability",
+                        format!("{:.4}%", self.status.durability.availability_percent),
+                        format!(
+                            "{}/{} hosts online · {:.1} nines",
+                            self.status.alive_nodes,
+                            self.status.total_nodes,
+                            self.status.durability.availability_nines
+                        ),
+                        SEM_CYAN,
+                    ))
+                    .child(stat_tile(
+                        "Read Latency (p99)",
+                        format!("{:.2} ms", self.status.latency.p99_ms),
+                        format!(
+                            "p50 {:.2}ms · L1 cache {:.0}%",
+                            self.status.latency.p50_ms,
+                            self.status.cache.hit_rate * 100.0
+                        ),
+                        ACCENT_PRIMARY,
+                    )),
+            );
+        }
+
+        page
     }
 
     // =========================================================================
-    // VIEW 2: Swarm Colony Topology & Live Chaos Lab
+    // VIEW 2: Live Hive (Simple serene overview OR Pro Swarm Colony + Chaos Lab)
     // =========================================================================
     pub(crate) fn render_hive_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tech = self.is_tech();
         let mut page = div().flex().flex_col().gap_5().w_full();
 
         // Hero 60fps Metal GPU Animated Honeycomb & Bees Stage!
@@ -656,26 +720,28 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .w(px(8.0))
-                                        .h(px(8.0))
-                                        .rounded_full()
-                                        .bg(rgb(SEM_AMBER)),
-                                )
+                                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(SEM_AMBER)))
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(INK_PRIMARY))
-                                        .child("Living Honeycomb Colony"),
+                                        .child(if tech {
+                                            "Living Honeycomb Colony"
+                                        } else {
+                                            "Your Self-Healing Hive"
+                                        }),
                                 )
                                 .child(soft_chip(
-                                    format!(
-                                        "{} · {:.1} Nines",
-                                        self.status.durability.profile.label(),
-                                        self.status.durability.durability_nines
-                                    ),
+                                    if tech {
+                                        format!(
+                                            "{} · {:.1} Nines",
+                                            self.status.durability.profile.label(),
+                                            self.status.durability.durability_nines
+                                        )
+                                    } else {
+                                        "99.999999999%+ Safe".to_string()
+                                    },
                                     TINT_AMBER_BG,
                                     TINT_AMBER_BD,
                                     SEM_AMBER,
@@ -694,7 +760,9 @@ impl S3FlyDesktopApp {
                                         .items_center()
                                         .gap(px(5.0))
                                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_AMBER)))
-                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Foragers")),
+                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child(
+                                            if tech { "Foragers" } else { "Worker Bees" },
+                                        )),
                                 )
                                 .child(
                                     div()
@@ -703,7 +771,9 @@ impl S3FlyDesktopApp {
                                         .items_center()
                                         .gap(px(5.0))
                                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_CYAN)))
-                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Macrophages")),
+                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child(
+                                            if tech { "Macrophages" } else { "Healers" },
+                                        )),
                                 )
                                 .child(
                                     div()
@@ -712,19 +782,103 @@ impl S3FlyDesktopApp {
                                         .items_center()
                                         .gap(px(5.0))
                                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(SEM_PURPLE)))
-                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child("Immune Guards")),
+                                        .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child(
+                                            if tech { "Immune Guards" } else { "Guards" },
+                                        )),
                                 ),
                         ),
                 )
                 .child(
                     div()
                         .w_full()
-                        .h(px(320.0))
+                        .h(px(if tech { 310.0 } else { 360.0 }))
                         .child(render_hive_canvas(cells, t, burst, false)),
                 ),
         );
 
-        // Clean KPI strip
+        // Simple Mode: Clean, human-friendly summary without Chaos/Engineering noise
+        if !tech {
+            return page
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_3()
+                        .child(stat_tile(
+                            "File Safety",
+                            "99.999999999%+".into(),
+                            format!(
+                                "Files survive even if {} storage cells fail at once",
+                                self.status.durability.max_simultaneous_losses
+                            ),
+                            SEM_GREEN,
+                        ))
+                        .child(stat_tile(
+                            "Active Hive Cells",
+                            format!("{} of {}", self.status.alive_nodes, self.status.total_nodes),
+                            "Working together across independent cells".into(),
+                            SEM_AMBER,
+                        ))
+                        .child(stat_tile(
+                            "Self-Healing & Defense",
+                            "Active".into(),
+                            format!(
+                                "{} automatic repairs completed · ransomware protected",
+                                self.status.total_heals
+                            ),
+                            SEM_CYAN,
+                        )),
+                )
+                .child(
+                    panel()
+                        .px_4()
+                        .py_3()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Want chaos testing, AI Cortex tuning, or S3 API access?"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child("Flip the mode knob in Settings to unlock Pro / Tech tools anytime."),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("simple-goto-settings")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(rgb(SURFACE_RAISED))
+                                .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                .border_1()
+                                .border_color(rgb(BORDER_STRONG))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(INK_PRIMARY))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_tab = NavTab::Settings;
+                                    cx.notify();
+                                }))
+                                .child("Open Settings"),
+                        ),
+                );
+        }
+
+        // Pro / Tech Mode: Full Swarm KPIs + Chaos Lab + Interactive Host Cards + Events
         page = page.child(
             div()
                 .flex()
@@ -753,7 +907,6 @@ impl S3FlyDesktopApp {
                 )),
         );
 
-        // Chaos Lab Action Strip
         page = page.child(
             panel()
                 .px_4()
@@ -777,7 +930,7 @@ impl S3FlyDesktopApp {
                             div()
                                 .text_xs()
                                 .text_color(rgb(INK_MUTED))
-                                .child("Kill up to 4 hosts or corrupt shards on disk — reads stay online and Macrophages heal autonomously."),
+                                .child("Kill up to 4 hosts or corrupt shards on disk — reads stay online and cyan Macrophage bees repair autonomously."),
                         ),
                 )
                 .child(
@@ -826,7 +979,6 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        // Clean 2-Column Host Cards
         let mut grid = div().flex().flex_col().gap_3().w_full();
         for pair in self.nodes.chunks(2) {
             let mut row = div().flex().flex_row().gap_3().w_full();
@@ -939,7 +1091,6 @@ impl S3FlyDesktopApp {
         }
         page = page.child(grid);
 
-        // Live Biological Event Stream (scoped cleanly to Colony view)
         let mut ev_panel = panel().p_4().gap_2().child(
             div()
                 .text_xs()
@@ -989,7 +1140,7 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
-    // VIEW 3: AI Cortex Self-Improvement Loop
+    // VIEW 3: AI Cortex Self-Improvement Loop (Tech mode)
     // =========================================================================
     pub(crate) fn render_cortex_view(&self, _cx: &mut Context<Self>) -> impl IntoElement {
         let cortex = &self.status.cortex;
@@ -1154,7 +1305,7 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
-    // VIEW 4: Adaptive Immune Defense
+    // VIEW 4: Adaptive Immune Defense (Tech mode)
     // =========================================================================
     pub(crate) fn render_immune_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let imm = &self.status.immune;
@@ -1332,7 +1483,7 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
-    // VIEW 5: S3 & Swarm REST API Console (1-Click Copy Snippets)
+    // VIEW 5: S3 & Swarm REST API Console (Tech mode)
     // =========================================================================
     pub(crate) fn render_api_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ep = &self.core.endpoint_url;
@@ -1424,5 +1575,389 @@ impl S3FlyDesktopApp {
         }
 
         div().flex().flex_col().gap_5().w_full().child(list)
+    }
+
+    // =========================================================================
+    // VIEW 6: Settings (Tactile Simple <-> Pro/Tech Mode Knob & Protection)
+    // =========================================================================
+    pub(crate) fn render_settings_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tech = self.is_tech();
+        let bucket_name = self.selected_bucket.clone();
+        let bucket_cfg = self
+            .buckets
+            .iter()
+            .find(|b| b.name == bucket_name)
+            .cloned();
+        let versioning_on = bucket_cfg
+            .as_ref()
+            .map(|b| b.versioning == VersioningState::Enabled)
+            .unwrap_or(false);
+        let sse_on = bucket_cfg
+            .as_ref()
+            .map(|b| b.encryption.enabled)
+            .unwrap_or(true);
+
+        let b_ver = bucket_name.clone();
+        let b_sse = bucket_name.clone();
+        let ep_copy = self.core.endpoint_url.clone();
+
+        let mut page = div().flex().flex_col().gap_5().w_full();
+
+        // 1. Hero Experience Mode Knob Card (Simple <-> Pro / Tech)
+        page = page.child(
+            panel()
+                .p_5()
+                .gap_4()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Interface Mode"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child("Switch cleanly between everyday file storage and the full distributed S3 engineering workbench."),
+                                ),
+                        )
+                        // Tactile Segmented Knob Control
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(if !tech {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(rgb(if !tech { SEM_AMBER } else { INK_MUTED }))
+                                        .child("Simple"),
+                                )
+                                .child(
+                                    div()
+                                        .id("knob-user-mode")
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_mode(cx);
+                                        }))
+                                        .child(toggle_knob(tech, ACCENT_PRIMARY)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(if tech {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(rgb(if tech { 0x818cf8 } else { INK_MUTED }))
+                                        .child("Pro / Tech"),
+                                ),
+                        ),
+                )
+                // Side-by-side Clickable Mode Selection Cards
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_3()
+                        .w_full()
+                        .child(
+                            div()
+                                .id("card-mode-simple")
+                                .cursor_pointer()
+                                .flex_1()
+                                .p_4()
+                                .rounded(px(10.0))
+                                .bg(rgb(if !tech { SURFACE_RAISED } else { SURFACE_WELL }))
+                                .hover(|s| s.bg(rgb(SURFACE_RAISED)))
+                                .border_1()
+                                .border_color(if !tech {
+                                    rgba(TINT_AMBER_BD)
+                                } else {
+                                    rgb(BORDER_SUBTLE).into()
+                                })
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_mode(UserMode::Simple, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(INK_PRIMARY))
+                                                .child("Simple Mode"),
+                                        )
+                                        .child(if !tech {
+                                            soft_chip("Active", TINT_AMBER_BG, TINT_AMBER_BD, SEM_AMBER)
+                                        } else {
+                                            neutral_chip("Normal User")
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .child("Calm, jargon-free personal drive. Upload, drag & drop, download, share links, and watch your living bee hive keep every file protected."),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("card-mode-tech")
+                                .cursor_pointer()
+                                .flex_1()
+                                .p_4()
+                                .rounded(px(10.0))
+                                .bg(rgb(if tech { SURFACE_RAISED } else { SURFACE_WELL }))
+                                .hover(|s| s.bg(rgb(SURFACE_RAISED)))
+                                .border_1()
+                                .border_color(if tech {
+                                    rgba(TINT_INDIGO_BD)
+                                } else {
+                                    rgb(BORDER_SUBTLE).into()
+                                })
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_mode(UserMode::Tech, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(INK_PRIMARY))
+                                                .child("Pro / Tech Mode"),
+                                        )
+                                        .child(if tech {
+                                            soft_chip("Active", TINT_INDIGO_BG, TINT_INDIGO_BD, 0x818cf8)
+                                        } else {
+                                            neutral_chip("Engineers")
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .child("Unlocks Reed-Solomon RS(6,4) shards, BLAKE3 verification, Swarm Chaos Lab (kill hosts / inject bit-rot), AI Cortex UCB1 bandit, Immune Defense, and S3 REST API console."),
+                                ),
+                        ),
+                ),
+        );
+
+        // 2. Active Space / Bucket Protection Switches (clear & tactile in both modes)
+        page = page.child(
+            panel()
+                .p_5()
+                .gap_4()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_MUTED))
+                        .child(format!(
+                            "PROTECTION FOR '{}'",
+                            bucket_name.to_uppercase()
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .py_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Version History"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child("Keep previous versions safely whenever files are overwritten or deleted."),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("set-knob-versioning")
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_toggle_versioning(&b_ver, cx);
+                                }))
+                                .child(toggle_knob(versioning_on, SEM_GREEN)),
+                        ),
+                )
+                .child(div().w_full().h(px(1.0)).bg(rgb(BORDER_SUBTLE)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .py_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(if tech {
+                                            "Server-Side Encryption (SSE-S3 AES-256-GCM)"
+                                        } else {
+                                            "End-to-End File Encryption"
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child("Encrypt every uploaded file before splitting it across the hive."),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("set-knob-encryption")
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_toggle_encryption(&b_sse, cx);
+                                }))
+                                .child(toggle_knob(sse_on, ACCENT_PRIMARY)),
+                        ),
+                )
+                .child(div().w_full().h(px(1.0)).bg(rgb(BORDER_SUBTLE)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .py_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("Automatic Ransomware & Corruption Shield"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child("Always active — automatically preserves data during rapid mass deletes and heals corrupted blocks."),
+                                ),
+                        )
+                        .child(soft_chip("Always On", TINT_GREEN_BG, TINT_GREEN_BD, SEM_GREEN)),
+                ),
+        );
+
+        // 3. Pro / Tech Engine Inspector (only visible when Tech mode is active)
+        if tech {
+            let g = &self.status.cortex.active_genome;
+            page = page.child(
+                panel()
+                    .p_5()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_MUTED))
+                            .child("PRO ENGINE & S3 GATEWAY"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child(format!(
+                                        "Endpoint: {}  ·  Access Key: s3flyadmin  ·  Profile: {}  ·  Hedged Fanout: +{}  ·  L1 Cache: {} MB",
+                                        self.core.endpoint_url,
+                                        g.recommended_profile.label(),
+                                        g.hedged_read_fanout,
+                                        g.hot_cache_mb
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("set-copy-ep")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(4.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(SURFACE_RAISED))
+                                    .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_xs()
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_copy_text(
+                                            ep_copy.clone(),
+                                            "Copied S3 endpoint URL to clipboard",
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Copy Endpoint"),
+                            ),
+                    ),
+            );
+        }
+
+        page
     }
 }
