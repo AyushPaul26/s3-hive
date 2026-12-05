@@ -101,45 +101,49 @@ fn paint_3d_hive_stage(
     let stage_center_y = y0 + h * (if compact { 0.58 } else { 0.60 });
 
     // =========================================================================
-    // 1. Apple Arcade–style Atmospheric Aurora Horizon Sky
+    // 1. Apple Arcade–style Atmospheric Aurora Horizon Sky (feathered soft blooms)
     // =========================================================================
     let drift = (t * 0.45).sin() * 24.0;
     let glow_boost = 1.0 + burst * 0.45;
     // Deep violet left nebula
-    paint_oval(
+    paint_soft_bloom(
         window,
         x0 + w * 0.24 + drift,
         y0 + h * 0.20,
-        w * 0.42,
-        h * 0.52,
-        with_alpha(0x6d28d900, (46.0 * glow_boost).min(95.0) as u32),
+        w * 0.46,
+        h * 0.60,
+        0x6d28d9,
+        (46.0 * glow_boost).min(95.0) as u32,
     );
     // Warm magenta center horizon bloom
-    paint_oval(
+    paint_soft_bloom(
         window,
         center_x - drift * 0.5,
         horizon_y,
-        w * 0.36,
-        h * 0.38,
-        with_alpha(0xc026d300, (34.0 * glow_boost).min(80.0) as u32),
+        w * 0.40,
+        h * 0.44,
+        0xc026d3,
+        (34.0 * glow_boost).min(80.0) as u32,
     );
     // Warm honey-amber sunrise glow right behind the 3D honeycomb
-    paint_oval(
+    paint_soft_bloom(
         window,
         x0 + w * 0.74 - drift * 0.4,
         horizon_y + h * 0.04,
-        w * 0.34,
-        h * 0.40,
-        with_alpha(0xf59e0b00, (40.0 * glow_boost).min(96.0) as u32),
+        w * 0.38,
+        h * 0.46,
+        0xf59e0b,
+        (40.0 * glow_boost).min(96.0) as u32,
     );
     // Bright subtle golden pool directly under the 3D hive center
-    paint_oval(
+    paint_soft_bloom(
         window,
         center_x,
         stage_center_y + 8.0,
-        w * 0.26,
-        h * 0.24,
-        with_alpha(0xfbbf2400, (24.0 + burst * 36.0) as u32),
+        w * 0.28,
+        h * 0.26,
+        0xfbbf24,
+        (26.0 + burst * 36.0) as u32,
     );
 
     // =========================================================================
@@ -790,7 +794,7 @@ fn paint_disc(window: &mut Window, cx: f32, cy: f32, r: f32, color_rgba: u32) {
 
 fn paint_oval(window: &mut Window, cx: f32, cy: f32, rx: f32, ry: f32, color_rgba: u32) {
     let mut b = PathBuilder::fill();
-    let segs = 18;
+    let segs = 48;
     for i in 0..segs {
         let a = (i as f32 / segs as f32) * TAU;
         let pt = point(px(cx + rx * a.cos()), px(cy + ry * a.sin()));
@@ -829,6 +833,24 @@ fn paint_line(window: &mut Window, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c
     b.line_to(point(px(x1), px(y1)));
     if let Ok(path) = b.build() {
         window.paint_path(path, rgba(color_rgba));
+    }
+}
+
+fn paint_soft_bloom(
+    window: &mut Window,
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    color_rgb: u32,
+    total_alpha: u32,
+) {
+    let layers = 5u32;
+    let step_alpha = (total_alpha / layers).max(2).min(255);
+    for i in 0..layers {
+        let scale = 1.0 - (i as f32) * 0.16;
+        let rgba_u32 = (color_rgb << 8) | step_alpha;
+        paint_oval(window, cx, cy, rx * scale, ry * scale, rgba_u32);
     }
 }
 

@@ -200,17 +200,33 @@ pub fn render_top_aurora_wash(t: f32) -> impl IntoElement {
             let y0 = f32::from(bounds.origin.y);
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
-            let drift = (t * 0.4).sin() * 28.0;
+            let drift = (t * 0.35).sin() * 22.0;
 
-            // Soft violet nebula bloom (left-center)
-            paint_oval(window, x0 + w * 0.28 + drift, y0 + h * 0.15, w * 0.36, h * 1.15, 0x6d28d924);
-            // Warm magenta-rose mid bloom
-            paint_oval(window, x0 + w * 0.55 - drift * 0.6, y0 + h * 0.1, w * 0.30, h * 1.0, 0xc026d31c);
-            // Warm golden honey bloom (right)
-            paint_oval(window, x0 + w * 0.78 + drift * 0.4, y0 + h * 0.2, w * 0.28, h * 0.95, 0xf59e0b1a);
+            // Silky feathered multi-ring aurora blooms (zero hard oval/polygon edges)
+            paint_soft_bloom(window, x0 + w * 0.24 + drift, y0 + h * 0.12, w * 0.46, h * 1.65, 0x6d28d9, 34);
+            paint_soft_bloom(window, x0 + w * 0.52 - drift * 0.5, y0 + h * 0.05, w * 0.40, h * 1.50, 0xc026d3, 24);
+            paint_soft_bloom(window, x0 + w * 0.80 + drift * 0.4, y0 + h * 0.16, w * 0.38, h * 1.50, 0xf59e0b, 22);
         },
     )
     .size_full()
+}
+
+fn paint_soft_bloom(
+    window: &mut Window,
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    color_rgb: u32,
+    total_alpha: u32,
+) {
+    let layers = 5u32;
+    let step_alpha = (total_alpha / layers).max(2).min(255);
+    for i in 0..layers {
+        let scale = 1.0 - (i as f32) * 0.16;
+        let rgba_u32 = (color_rgb << 8) | step_alpha;
+        paint_oval(window, cx, cy, rx * scale, ry * scale, rgba_u32);
+    }
 }
 
 fn paint_poly(window: &mut Window, pts: &[Point<Pixels>], color_rgba: u32) {
@@ -234,7 +250,7 @@ fn paint_disc(window: &mut Window, cx: f32, cy: f32, r: f32, color_rgba: u32) {
 
 fn paint_oval(window: &mut Window, cx: f32, cy: f32, rx: f32, ry: f32, color_rgba: u32) {
     let mut b = PathBuilder::fill();
-    let segs = 16;
+    let segs = 48;
     for i in 0..segs {
         let a = (i as f32 / segs as f32) * TAU;
         let pt = point(px(cx + rx * a.cos()), px(cy + ry * a.sin()));
