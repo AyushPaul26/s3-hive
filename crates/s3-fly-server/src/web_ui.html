@@ -2,8 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>S3-Fly — Aero Hive 3D</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#0b0a12" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="S3-Hive" />
+<link rel="manifest" href="/ui/manifest.json" />
+<title>S3-Hive — Bio-Distributed Cloud</title>
 <style>
   :root {
     --void: #0b0a12;
@@ -12,7 +17,7 @@
     --card: #181728;
     --elevated: #211f35;
     --well: #0e0d18;
-    --glass-nav: rgba(31, 29, 52, 0.82);
+    --glass-nav: rgba(31, 29, 52, 0.84);
     --glass-pill: rgba(255, 255, 255, 0.13);
     --glass-btn: rgba(255, 255, 255, 0.06);
     --glass-btn-hover: rgba(255, 255, 255, 0.12);
@@ -28,6 +33,7 @@
     --cyan: #38bdf8;
     --violet: #c084fc;
     --rose: #fb7185;
+    --amber: #f59e0b;
     --shadow-card: 0 10px 26px rgba(0, 0, 0, 0.38);
     --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.56);
     --radius-card: 14px;
@@ -42,14 +48,14 @@
   ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 99px; }
   ::-webkit-scrollbar-track { background: transparent; }
 
-  .app { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+  .app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; width: 100vw; }
 
   /* Top Chrome with Smooth Velvet Aurora */
   .topbar {
     position: relative; height: 64px; flex-shrink: 0;
     background: var(--rail); border-bottom: 1px solid var(--rim-subtle);
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0 20px; gap: 14px; overflow: hidden; z-index: 10;
+    padding: 0 18px; gap: 12px; overflow: hidden; z-index: 10;
   }
   .topbar::before {
     content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -61,7 +67,7 @@
   .topbar > * { position: relative; z-index: 2; }
   .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   .brand-cube { width: 30px; height: 30px; }
-  .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
+  .brand-title { font-size: 14.5px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
   .brand-sub { font-size: 11px; color: var(--ink-3); }
 
   .nav-pill {
@@ -80,12 +86,12 @@
   .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .search-trigger {
     display: flex; align-items: center; gap: 8px;
-    padding: 6px 12px; border-radius: 999px; background: var(--glass-btn);
+    padding: 6px 11px; border-radius: 999px; background: var(--glass-btn);
     border: 1px solid var(--rim-subtle); color: var(--ink-2); font-size: 12px;
     transition: 0.15s; white-space: nowrap;
   }
   .search-trigger:hover { background: var(--glass-btn-hover); border-color: var(--rim-medium); color: var(--ink-1); }
-  .kbd { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,0.08); color: var(--ink-3); border: 1px solid var(--rim-subtle); }
+  .kbd { font-size: 10px; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08); color: var(--ink-3); border: 1px solid var(--rim-subtle); }
 
   .btn {
     padding: 7px 13px; border-radius: var(--radius-btn); font-size: 12px; font-weight: 600;
@@ -97,6 +103,8 @@
   .btn-primary:hover { background: var(--blue-h); }
   .btn-gold { background: rgba(245,158,11,0.16); border-color: rgba(251,191,36,0.38); color: var(--honey); }
   .btn-gold:hover { background: rgba(245,158,11,0.26); }
+  .btn-violet { background: rgba(168,85,247,0.18); border-color: rgba(192,132,252,0.42); color: var(--violet); }
+  .btn-violet:hover { background: rgba(168,85,247,0.28); }
   .btn-cyan { background: rgba(14,165,233,0.16); border-color: rgba(56,189,248,0.38); color: var(--cyan); }
   .btn-cyan:hover { background: rgba(14,165,233,0.26); }
   .btn-green { background: rgba(16,185,129,0.16); border-color: rgba(52,211,153,0.38); color: var(--emerald); }
@@ -118,10 +126,18 @@
   .chip-cyan { background: rgba(14,165,233,0.16); border-color: rgba(56,189,248,0.4); color: var(--cyan); }
   .chip-red { background: rgba(244,63,94,0.16); border-color: rgba(251,113,133,0.4); color: var(--rose); }
 
+  /* Pollinator Guest Banner */
+  .pollinator-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 8px 20px; background: linear-gradient(90deg, rgba(14,165,233,0.18), rgba(168,85,247,0.18));
+    border-bottom: 1px solid rgba(56,189,248,0.32); font-size: 12px; flex-shrink: 0;
+  }
+  .pollinator-banner.active { display: flex; }
+
   /* Workspace Body */
   .body { display: flex; flex: 1; min-height: 0; }
   .rail {
-    width: 244px; flex-shrink: 0; background: var(--rail);
+    width: 246px; flex-shrink: 0; background: var(--rail);
     border-right: 1px solid var(--rim-subtle);
     display: flex; flex-direction: column; justify-content: space-between;
   }
@@ -148,7 +164,7 @@
   }
 
   .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .stage { flex: 1; overflow-y: auto; padding: 22px 26px 40px; display: flex; flex-direction: column; gap: 18px; }
+  .stage { flex: 1; overflow-y: auto; padding: 20px 24px 44px; display: flex; flex-direction: column; gap: 16px; }
   .statusbar {
     height: 34px; flex-shrink: 0; background: var(--void);
     border-top: 1px solid var(--rim-subtle); padding: 0 20px;
@@ -156,31 +172,48 @@
     font-size: 11.5px; color: var(--ink-2);
   }
 
+  /* Strict 3-Lane Privacy Switcher */
+  .lane-switcher {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  }
+  .lane-card {
+    padding: 12px 14px; border-radius: 13px; background: var(--card);
+    border: 1px solid var(--rim-subtle); text-align: left; transition: 0.14s;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .lane-card:hover { background: var(--elevated); border-color: var(--rim-medium); }
+  .lane-card.active-common { background: rgba(16,185,129,0.12); border-color: rgba(52,211,153,0.55); box-shadow: 0 0 0 1px rgba(52,211,153,0.2); }
+  .lane-card.active-private { background: rgba(168,85,247,0.14); border-color: rgba(192,132,252,0.58); box-shadow: 0 0 0 1px rgba(192,132,252,0.2); }
+  .lane-card.active-local { background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.52); box-shadow: 0 0 0 1px rgba(56,189,248,0.18); }
+  .lane-card.locked { opacity: 0.55; }
+  .lane-title { font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .lane-desc { font-size: 11px; color: var(--ink-2); line-height: 1.35; }
+
   /* Glass Panels & Grid */
   .panel {
     background: var(--card); border: 1px solid var(--rim-subtle);
     border-radius: var(--radius-card); box-shadow: var(--shadow-card);
     flex-shrink: 0;
   }
-  .panel-pad { padding: 18px 20px; }
-  .page-hdr { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .panel-pad { padding: 16px 18px; }
+  .page-hdr { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
   .page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .page-sub { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+  .page-sub { font-size: 12px; color: var(--ink-2); margin-top: 3px; }
 
   /* Upload Dropzone */
   .dropzone {
-    padding: 16px 20px; border-radius: 16px; background: var(--card);
+    padding: 15px 18px; border-radius: 15px; background: var(--card);
     border: 1px dashed var(--rim-medium); box-shadow: var(--shadow-card);
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
     cursor: pointer; transition: 0.16s;
   }
   .dropzone:hover, .dropzone.dragover { background: var(--elevated); border-color: var(--blue); border-style: solid; }
 
   /* Split-Pane File Browser */
   .browser-shell {
-    display: grid; grid-template-columns: 205px minmax(0, 1fr); gap: 14px; align-items: start;
+    display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 14px; align-items: start;
   }
-  .browser-shell.with-preview { grid-template-columns: 195px minmax(0, 1fr) 310px; }
+  .browser-shell.with-preview { grid-template-columns: 185px minmax(0, 1fr) 310px; }
   .tree-card { padding: 12px; }
   .tree-title { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-3); padding: 2px 6px 8px; }
   .tree-node {
@@ -192,7 +225,7 @@
 
   .crumb-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-    padding: 11px 16px; background: var(--well); border-bottom: 1px solid var(--rim-subtle);
+    padding: 10px 16px; background: var(--well); border-bottom: 1px solid var(--rim-subtle);
     border-radius: 14px 14px 0 0;
   }
   .crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
@@ -209,7 +242,7 @@
   .file-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
   .file-name { font-size: 13px; font-weight: 600; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-meta { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-  .file-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .file-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
 
   /* JetBrains 3D Stacked File Badges */
   .badge-3d { position: relative; width: 36px; height: 36px; flex-shrink: 0; }
@@ -231,29 +264,30 @@
   .preview-box img { max-width: 100%; max-height: 250px; border-radius: 8px; display: block; margin: 0 auto; }
 
   /* KPI Grid & Progress */
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
-  .kpi-val { font-size: 21px; font-weight: 700; margin: 6px 0 4px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; }
+  .kpi-val { font-size: 20px; font-weight: 700; margin: 5px 0 3px; }
   .meter { height: 6px; width: 100%; border-radius: 99px; background: var(--well); border: 1px solid var(--rim-subtle); overflow: hidden; }
   .meter-fill { height: 100%; border-radius: 99px; transition: width 0.25s; }
 
   /* 3D Hive Canvas Wrapper */
   .hive-stage { background: var(--void); border-radius: 16px; border: 1px solid var(--rim-medium); overflow: hidden; box-shadow: var(--shadow-float); }
-  .hive-hdr { padding: 12px 18px; background: var(--card); border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .hive-hdr { padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .hive-canvas-slot { width: 100%; background: var(--void); position: relative; overflow: hidden; }
   canvas.hive-canvas { display: block; width: 100%; }
 
-  /* Modals (Global Cmd+K Search, Create/Join Group, Create Space, Passcode Lock) */
+  /* Modals */
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(6, 5, 12, 0.74); backdrop-filter: blur(10px);
-    display: none; align-items: flex-start; justify-content: center; padding-top: 8vh; z-index: 100;
+    display: none; align-items: flex-start; justify-content: center; padding-top: 7vh; z-index: 100;
   }
   .modal-backdrop.open { display: flex; }
   .modal {
-    width: min(640px, 92vw); background: var(--card); border: 1px solid var(--rim-medium);
+    width: min(640px, 94vw); background: var(--card); border: 1px solid var(--rim-medium);
     border-radius: 18px; box-shadow: var(--shadow-float); overflow: hidden;
-    display: flex; flex-direction: column; max-height: 80vh;
+    display: flex; flex-direction: column; max-height: 82vh;
   }
-  .modal-hdr { padding: 16px 20px; border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .modal-body { padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+  .modal-hdr { padding: 15px 18px; border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 13px; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   .field label { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
   .input, .select {
@@ -276,17 +310,39 @@
     border: 1px solid var(--rim-subtle); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11.5px; color: var(--ink-2); word-break: break-all;
   }
-  .row { display: flex; align-items: center; gap: 10px; }
-  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .row-nowrap { display: flex; align-items: center; gap: 8px; }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(265px, 1fr)); gap: 12px; }
   .tab-bar { display: flex; gap: 6px; padding: 4px; background: var(--well); border-radius: 10px; border: 1px solid var(--rim-subtle); }
   .tab-opt { flex: 1; padding: 7px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--ink-2); text-align: center; }
   .tab-opt.active { background: var(--elevated); color: var(--ink-1); }
 
-  @media (max-width: 960px) {
+  /* Mobile Phone PWA Bottom Navigation Bar */
+  .mobile-nav {
+    display: none; flex-shrink: 0; background: rgba(16,15,27,0.96);
+    border-top: 1px solid var(--rim-subtle);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    justify-content: space-around; align-items: center; z-index: 20;
+  }
+  .mobile-nav-btn {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 4px 12px; border-radius: 10px; font-size: 10.5px; font-weight: 600; color: var(--ink-3);
+  }
+  .mobile-nav-btn.active { color: var(--honey); background: rgba(251,191,36,0.12); }
+
+  @media (max-width: 980px) {
     .rail { display: none; }
     .browser-shell, .browser-shell.with-preview { grid-template-columns: 1fr; }
-    .topbar { padding: 0 12px; }
+    .topbar { padding: 0 12px; height: 58px; }
+    .lane-switcher { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .nav-pill { display: none; }
+    .search-trigger .kbd { display: none; }
+    .statusbar { display: none; }
+    .mobile-nav { display: flex; }
+    .stage { padding: 14px 14px 26px; }
   }
 </style>
 </head>
@@ -304,8 +360,8 @@
         <line x1="18" y1="18" x2="18" y2="32" stroke="rgba(255,255,255,0.45)" stroke-width="1.2"/>
       </svg>
       <div>
-        <div class="brand-title">S3-Fly</div>
-        <div class="brand-sub" id="brand-sub">Hive Drive · Web UI</div>
+        <div class="brand-title">S3-Hive</div>
+        <div class="brand-sub" id="brand-sub">11-Nines Family Cloud</div>
       </div>
     </div>
 
@@ -313,13 +369,23 @@
 
     <div class="top-right">
       <button class="search-trigger" onclick="openSearch()" title="Global Search (Cmd+K)">
-        <span>🔍 Search…</span>
+        <span>🔍 Search</span>
         <span class="kbd">⌘K</span>
       </button>
-      <button class="chip chip-gold" id="mode-pill" onclick="toggleMode()">Simple</button>
-      <button class="btn btn-primary" id="top-cta" onclick="handleTopCta()">↑ Upload Files</button>
+      <button class="chip chip-gold" id="viewer-pill" onclick="openIdentityModal()" title="Switch between Owner Bee &amp; Pollinator Guest preview">🐝 Owner</button>
+      <button class="chip chip-blue" id="mode-pill" onclick="toggleMode()">Simple</button>
+      <button class="btn btn-primary" id="top-cta" onclick="handleTopCta()">↑ Upload</button>
     </div>
   </header>
+
+  <!-- Active Pollinator Visitor Indicator Banner -->
+  <div class="pollinator-banner" id="pollinator-banner">
+    <div class="row">
+      <span class="chip chip-cyan">🦋 Pollinator Guest Mode</span>
+      <span id="pollinator-banner-text">Browsing as visitor — Private Vault &amp; Local files are completely hidden &amp; inaccessible.</span>
+    </div>
+    <button class="btn btn-sm btn-gold" id="exit-pollinator-btn" onclick="exitPollinatorMode()">Return to Owner Bee</button>
+  </div>
 
   <!-- Main Workspace -->
   <div class="body">
@@ -328,11 +394,11 @@
         <div>
           <div class="rail-hdr">
             <span id="rail-spaces-label">SPACES</span>
-            <button style="color:var(--blue);font-weight:700;font-size:11px" onclick="openCreateSpaceModal()">+ New</button>
+            <button id="rail-new-space-btn" style="color:var(--blue);font-weight:700;font-size:11px" onclick="openCreateSpaceModal()">+ New</button>
           </div>
           <div id="rail-spaces"></div>
         </div>
-        <div>
+        <div id="rail-groups-section">
           <div class="rail-hdr">
             <span>SWARM GROUPS</span>
             <button style="color:var(--honey);font-weight:700;font-size:11px" onclick="openCreateGroupModal()">+ New</button>
@@ -346,17 +412,25 @@
     <div class="main-col">
       <main class="stage" id="stage"></main>
       <footer class="statusbar">
-        <div class="row" style="min-width:0;flex:1">
+        <div class="row-nowrap" style="min-width:0;flex:1">
           <span class="dot" id="toast-dot" style="background:var(--emerald)"></span>
-          <span id="toast-msg" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Aero Hive 3D Web UI connected — encrypted & self-healing</span>
+          <span id="toast-msg" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">S3-Hive connected — E2E encrypted, device-aware &amp; self-healing</span>
         </div>
-        <div id="status-right" style="color:var(--ink-3);white-space:nowrap">Aero Hive 3D · P2P QUIC</div>
+        <div id="status-right" style="color:var(--ink-3);white-space:nowrap">S3-Hive · 11+ Nines</div>
       </footer>
     </div>
   </div>
+
+  <!-- Mobile Phone Bottom Bar -->
+  <nav class="mobile-nav" id="mobile-nav">
+    <button class="mobile-nav-btn active" data-tab="files" onclick="setTab('files')"><span>📁</span><span>Files</span></button>
+    <button class="mobile-nav-btn" data-tab="groups" onclick="setTab('groups')"><span>🐝</span><span>Groups</span></button>
+    <button class="mobile-nav-btn" data-tab="hive" onclick="setTab('hive')"><span>🍯</span><span>Hive 3D</span></button>
+    <button class="mobile-nav-btn" data-tab="settings" onclick="setTab('settings')"><span>⚙️</span><span>Settings</span></button>
+  </nav>
 </div>
 
-<!-- Hidden File Picker -->
+<!-- Hidden File Picker (works on Desktop Finder + iPhone Photos/Files!) -->
 <input type="file" id="hidden-file-input" multiple style="display:none" onchange="uploadFileList(this.files); this.value='';" />
 
 <!-- 1. Global Cmd+K Search Modal -->
@@ -365,13 +439,13 @@
     <input class="search-input-lg" id="search-input" placeholder="Search files, folders, spaces, or Swarm Groups…" oninput="runSearch(this.value)" />
     <div class="modal-body" id="search-results" style="padding:12px 14px;gap:8px"></div>
     <div style="padding:9px 16px;border-top:1px solid var(--rim-subtle);font-size:11px;color:var(--ink-3);display:flex;justify-content:space-between">
-      <span>Zero-Knowledge Private Vaults owned by others are automatically excluded</span>
+      <span>Private Vault files are strictly excluded for Pollinators &amp; other peers</span>
       <span>ESC to close</span>
     </div>
   </div>
 </div>
 
-<!-- 2. Create Space Modal (Common / Private Vault / Local Only) -->
+<!-- 2. Create Space Modal -->
 <div class="modal-backdrop" id="modal-space" onclick="if(event.target===this) closeModals()">
   <div class="modal">
     <div class="modal-hdr">
@@ -381,18 +455,18 @@
     <div class="modal-body">
       <div class="field">
         <label>Space Name (S3 Bucket)</label>
-        <input class="input" id="new-space-name" placeholder="e.g. family-photos or my-private-vault" />
+        <input class="input" id="new-space-name" placeholder="e.g. family-photos or trip-2026" />
       </div>
       <div class="field">
-        <label>Storage Visibility &amp; Durability Tier</label>
+        <label>Default Storage Lane</label>
         <select class="select" id="new-space-vis">
-          <option value="common">Common · Group Shared — Everyone in the group can browse &amp; edit; RS shards replicate across group Macs</option>
-          <option value="private_vault">Private Vault · Zero-Knowledge — Encrypted with YOUR personal recovery key; group peers hold opaque shards for durability</option>
-          <option value="local_only">Local Only · This Device — Stays strictly on this Mac's disks; never synced to peers</option>
+          <option value="common">🌐 Common · Shared with Group &amp; Pollinators (RS-replicated)</option>
+          <option value="private_vault">🔒 Private Vault · Zero-Knowledge (Only You can read; RS-sharded on group)</option>
+          <option value="local_only">💻 Local Only · Stays strictly on this Mac</option>
         </select>
       </div>
       <div class="field">
-        <label>Owning Swarm Group (for Common &amp; Private Vault durability)</label>
+        <label>Owning Swarm Group</label>
         <select class="select" id="new-space-group"></select>
       </div>
       <div class="row" style="justify-content:flex-end;margin-top:6px">
@@ -403,11 +477,11 @@
   </div>
 </div>
 
-<!-- 3. Create / Join Group Modal (Passphrase + iroh Internet P2P + Magnet) -->
+<!-- 3. Create / Join Group Modal -->
 <div class="modal-backdrop" id="modal-group" onclick="if(event.target===this) closeModals()">
   <div class="modal">
     <div class="modal-hdr">
-      <strong style="font-size:15px">Swarm Groups · NAT-Traversing Internet P2P</strong>
+      <strong style="font-size:15px">Swarm Groups · BitTorrent + S3 over Internet P2P</strong>
       <button class="btn btn-sm" onclick="closeModals()">✕</button>
     </div>
     <div class="modal-body">
@@ -418,14 +492,8 @@
       </div>
 
       <div id="gpanel-create" style="display:flex;flex-direction:column;gap:12px">
-        <div class="field">
-          <label>Group Name</label>
-          <input class="input" id="cg-name" placeholder="e.g. Family Cloud or Dev Team" />
-        </div>
-        <div class="field">
-          <label>Shared Passphrase (optional — lets another Mac join using Name + Passphrase!)</label>
-          <input class="input" id="cg-pass" placeholder="e.g. golden-honey-2026" />
-        </div>
+        <div class="field"><label>Group Name</label><input class="input" id="cg-name" placeholder="e.g. Family Cloud or Best Friends" /></div>
+        <div class="field"><label>Shared Passphrase (optional — lets Macs/friends join with Name + Passphrase)</label><input class="input" id="cg-pass" placeholder="e.g. golden-honey-2026" /></div>
         <div class="row" style="justify-content:flex-end">
           <button class="btn" onclick="closeModals()">Cancel</button>
           <button class="btn btn-primary" onclick="submitCreateGroup()">Create &amp; Copy Invite Link</button>
@@ -433,18 +501,9 @@
       </div>
 
       <div id="gpanel-pass" style="display:none;flex-direction:column;gap:12px">
-        <div class="field">
-          <label>Group Name (exact match)</label>
-          <input class="input" id="jp-name" placeholder="e.g. Family Cloud" />
-        </div>
-        <div class="field">
-          <label>Group Passphrase</label>
-          <input class="input" id="jp-pass" placeholder="e.g. golden-honey-2026" />
-        </div>
-        <div class="field">
-          <label>Remote Peer iroh ID or URL (leave blank for automatic Wi-Fi LAN discovery!)</label>
-          <input class="input" id="jp-peer" placeholder="Optional: paste Person A's iroh EndpointId for across-internet NAT connection" />
-        </div>
+        <div class="field"><label>Group Name</label><input class="input" id="jp-name" placeholder="e.g. Family Cloud" /></div>
+        <div class="field"><label>Group Passphrase</label><input class="input" id="jp-pass" placeholder="e.g. golden-honey-2026" /></div>
+        <div class="field"><label>Remote Peer iroh ID or URL (leave blank for automatic Wi-Fi discovery)</label><input class="input" id="jp-peer" placeholder="Optional: paste friend's iroh EndpointId" /></div>
         <div class="row" style="justify-content:flex-end">
           <button class="btn" onclick="closeModals()">Cancel</button>
           <button class="btn btn-primary" onclick="submitJoinPassphrase()">Join Swarm Group</button>
@@ -452,10 +511,7 @@
       </div>
 
       <div id="gpanel-magnet" style="display:none;flex-direction:column;gap:12px">
-        <div class="field">
-          <label>Paste s3fly://join?... Magnet Invite Link</label>
-          <input class="input" id="jm-uri" placeholder="s3fly://join?xt=urn:s3fly:..." />
-        </div>
+        <div class="field"><label>Paste s3fly://join?... Magnet Invite Link</label><input class="input" id="jm-uri" placeholder="s3fly://join?xt=urn:s3fly:..." /></div>
         <div class="row" style="justify-content:flex-end">
           <button class="btn" onclick="closeModals()">Cancel</button>
           <button class="btn btn-primary" onclick="submitJoinMagnet()">Connect via iroh P2P</button>
@@ -465,14 +521,58 @@
   </div>
 </div>
 
-<!-- 4. Passcode Lock Modal (Optional LAN/iPhone Protection) -->
-<div class="modal-backdrop" id="modal-lock">
-  <div class="modal" style="max-width:400px">
+<!-- 4. Identity & Pollinator Guest Pass Switcher Modal -->
+<div class="modal-backdrop" id="modal-identity" onclick="if(event.target===this) closeModals()">
+  <div class="modal">
     <div class="modal-hdr">
-      <strong style="font-size:15px">🔒 S3-Fly Web UI Locked</strong>
+      <strong style="font-size:15px">🐝 Colony Identity &amp; 🦋 Pollinator Guest Passes</strong>
+      <button class="btn btn-sm" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body" id="identity-modal-body"></div>
+  </div>
+</div>
+
+<!-- 5. Add Device (Device-Aware Weightage & Age Lab) Modal -->
+<div class="modal-backdrop" id="modal-device" onclick="if(event.target===this) closeModals()">
+  <div class="modal" style="max-width:480px">
+    <div class="modal-hdr">
+      <strong style="font-size:15px">Add Device to S3-Hive Colony</strong>
+      <button class="btn btn-sm" onclick="closeModals()">✕</button>
     </div>
     <div class="modal-body">
-      <p style="color:var(--ink-2);font-size:12px">Enter the LAN Web Passcode configured in Settings to access this hive from your browser or phone.</p>
+      <p style="font-size:12px;color:var(--ink-2)">S3-Hive assigns higher replication weightage to reliable Macs, NAS servers, and newer hardware — and automatically migrates shards off aging devices (&ge; 4 yrs).</p>
+      <div class="field">
+        <label>Device Class</label>
+        <select class="select" id="dev-class">
+          <option value="mac_desktop">🖥 Mac Desktop (Mac Studio / Mac mini — 100% base weight)</option>
+          <option value="mac_laptop" selected>💻 MacBook (MacBook Pro / Air — 92% base weight)</option>
+          <option value="linux_server_nas">🗄 Home NAS / Linux Server (96% base weight)</option>
+          <option value="phone">📱 Phone (iPhone / Android — 72% base weight)</option>
+          <option value="windows_desktop">🪟 Windows PC (80% base weight)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Device Model / Label</label>
+        <input class="input" id="dev-model" placeholder="e.g. Samarth's MacBook Pro M4 or Mom's iPhone 16 Pro" value="MacBook Pro M4" />
+      </div>
+      <div class="field">
+        <label>Device Age (Years) — Try 0.2 for brand-new or 6.5 for an aging laptop!</label>
+        <input class="input" id="dev-age" type="number" step="0.1" min="0" max="12" value="0.2" />
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:4px">
+        <button class="btn" onclick="closeModals()">Cancel</button>
+        <button class="btn btn-primary" onclick="submitAddTypedDevice()">Join Colony</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 6. Passcode Lock Modal -->
+<div class="modal-backdrop" id="modal-lock">
+  <div class="modal" style="max-width:400px">
+    <div class="modal-hdr"><strong style="font-size:15px">🔒 S3-Hive Locked</strong></div>
+    <div class="modal-body">
+      <p style="color:var(--ink-2);font-size:12px">Enter the LAN Web Passcode (or open a Pollinator Pass link) to access this hive.</p>
       <input class="input" id="lock-passcode" type="password" placeholder="Enter passcode…" onkeydown="if(event.key==='Enter') submitUnlock()" />
       <div id="lock-err" style="color:var(--rose);font-size:12px;display:none"></div>
       <button class="btn btn-primary" style="justify-content:center" onclick="submitUnlock()">Unlock Hive</button>
@@ -481,11 +581,18 @@
 </div>
 
 <script>
+const urlPass = new URLSearchParams(location.search).get('pass') || '';
+
 const S = {
   tab: 'files',
   tech: localStorage.getItem('s3fly_mode') === 'tech',
   bucket: '',
   prefix: '',
+  scope: localStorage.getItem('s3hive_scope') || 'common', // 'common' | 'private_vault' | 'local_only'
+  passId: urlPass || sessionStorage.getItem('s3hive_pass') || '',
+  urlLockedPass: Boolean(urlPass),
+  viewer: null,
+  pollinators: [],
   selectedFile: null,
   preview: null,
   shareLink: null,
@@ -503,11 +610,16 @@ const S = {
   token: localStorage.getItem('s3fly_token') || '',
   animT: 0,
   burst: 0,
+  migrationPulse: 0,
+  liveCanvas: null,
 };
+
+function isPollinator() { return S.viewer?.role === 'pollinator'; }
 
 function apiHeaders(extra = {}) {
   const h = { ...extra };
   if (S.token) h['X-S3Fly-Token'] = S.token;
+  if (S.passId) h['X-S3Fly-Pass'] = S.passId;
   return h;
 }
 async function apiGet(url) {
@@ -556,15 +668,30 @@ function badgeStyle(name) {
 function badgeHtml(lbl, c1, c2) {
   return `<div class="badge-3d"><div class="b-back" style="background:${c1}"></div><div class="b-mid" style="background:${c2}"></div><div class="b-front">${esc(lbl)}</div></div>`;
 }
-function visChip(v) {
-  if (v === 'private_vault') return '<span class="chip chip-violet">🔒 Private Vault</span>';
-  if (v === 'local_only') return '<span class="chip">💻 Local Only</span>';
-  return '<span class="chip chip-green">🌐 Common · Group</span>';
+function scopeChip(v) {
+  if (v === 'private_vault') return '<span class="chip chip-violet">🔒 Private · Only Me</span>';
+  if (v === 'local_only') return '<span class="chip chip-cyan">💻 Local Only</span>';
+  return '<span class="chip chip-green">🌐 Common · Shared</span>';
+}
+function deviceIcon(cls) {
+  return { mac_desktop:'🖥', mac_laptop:'💻', linux_server_nas:'🗄', windows_desktop:'🪟', phone:'📱', edge_virtual:'☁️' }[cls] || '💻';
+}
+function deviceWeight(dp) {
+  if (!dp) return 0.9;
+  const base = { mac_desktop:1.0, linux_server_nas:0.96, mac_laptop:0.92, windows_desktop:0.80, phone:0.72, edge_virtual:0.60 }[dp.device_class] ?? 0.85;
+  const age = Math.max(0, dp.age_years ?? 1);
+  const af = age <= 1.5 ? 1.0 : age <= 3.0 ? 1.0 - (age-1.5)*0.06 : age <= 5.0 ? 0.91 - (age-3.0)*0.17 : age <= 7.0 ? 0.57 - (age-5.0)*0.14 : 0.22;
+  return Math.max(0.05, Math.min(1.0, base * af * (dp.uptime_score ?? 0.95)));
+}
+function isAgingDevice(dp) {
+  return dp && ((dp.age_years ?? 0) >= 4.0 || deviceWeight(dp) < 0.60);
 }
 
 function showLockModal() { document.getElementById('modal-lock').classList.add('open'); }
 function closeModals() {
-  for (const id of ['modal-search','modal-space','modal-group']) document.getElementById(id).classList.remove('open');
+  for (const id of ['modal-search','modal-space','modal-group','modal-identity','modal-device']) {
+    document.getElementById(id).classList.remove('open');
+  }
 }
 
 async function submitUnlock() {
@@ -578,7 +705,7 @@ async function submitUnlock() {
     localStorage.setItem('s3fly_token', data.token);
     document.getElementById('modal-lock').classList.remove('open');
     await refreshAll();
-    toast('Web UI unlocked');
+    toast('S3-Hive unlocked');
   } else {
     const el = document.getElementById('lock-err');
     el.textContent = data.error || 'Wrong passcode';
@@ -586,33 +713,62 @@ async function submitUnlock() {
   }
 }
 
-async function refreshAll() {
+async function refreshAll(isBackground = false) {
   try {
-    S.auth = await fetch('/_fly/ui/auth/status', { headers: apiHeaders() }).then(r => r.json());
-    if (S.auth.passcode_enabled && !S.auth.authenticated) { showLockModal(); return; }
+    if (!S.passId) {
+      S.auth = await fetch('/_fly/ui/auth/status', { headers: apiHeaders() }).then(r => r.json());
+      if (S.auth.passcode_enabled && !S.auth.authenticated) { showLockModal(); return; }
+    }
 
-    const [status, p2p, vault, buckets, groups, nodes, events] = await Promise.all([
+    // Resolve active viewer identity (Owner Bee vs Pollinator Guest)
+    try {
+      S.viewer = await apiGet('/_fly/viewer');
+    } catch (e) {
+      // If a stale Pollinator Pass was stored in sessionStorage and later revoked, fall back gracefully
+      if (S.passId && !S.urlLockedPass) {
+        S.passId = '';
+        sessionStorage.removeItem('s3hive_pass');
+        S.viewer = await apiGet('/_fly/viewer');
+        toast('Pollinator Pass expired/revoked — returned to Owner Bee', true);
+      } else {
+        throw e;
+      }
+    }
+
+    const pol = isPollinator();
+    if (pol) {
+      // Pollinators can ONLY view Common lane & Files/Hive tabs
+      if (S.scope !== 'common') S.scope = 'common';
+      if (!['files','hive'].includes(S.tab)) S.tab = 'files';
+    }
+
+    const reqs = [
       apiGet('/_fly/status'),
-      apiGet('/_fly/p2p'),
-      apiGet('/_fly/vault'),
       apiGet('/_fly/buckets'),
-      apiGet('/_fly/groups'),
       apiGet('/_fly/nodes'),
       apiGet('/_fly/events'),
-    ]);
-    S.status = status; S.p2p = p2p; S.vault = vault;
-    S.buckets = buckets; S.groups = groups; S.nodes = nodes; S.events = events;
+    ];
+    if (!pol) {
+      reqs.push(apiGet('/_fly/p2p'), apiGet('/_fly/vault'), apiGet('/_fly/groups'), apiGet('/_fly/pollinators'));
+    }
+    const res = await Promise.all(reqs);
+    S.status = res[0]; S.buckets = res[1]; S.nodes = res[2]; S.events = res[3];
+    if (!pol) {
+      S.p2p = res[4]; S.vault = res[5]; S.groups = res[6]; S.pollinators = res[7];
+    }
 
-    if (!S.bucket || !buckets.some(b => b.name === S.bucket)) {
-      S.bucket = buckets[0]?.name || '';
+    if (!S.bucket || !S.buckets.some(b => b.name === S.bucket)) {
+      S.bucket = S.buckets[0]?.name || '';
       S.prefix = '';
       S.selectedFile = null; S.preview = null;
     }
     if (S.bucket) {
-      S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(S.prefix)}`);
+      S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(S.prefix)}&scope=${encodeURIComponent(S.scope)}`);
     }
+
     renderChrome();
-    renderStage();
+    // On 5-second background refresh, preserve the live 3D canvas DOM node seamlessly (ZERO FLICKER!)
+    renderStage(isBackground);
   } catch (e) {
     if (String(e).indexOf('Locked') === -1) toast('Refresh error: ' + e.message, true);
   }
@@ -623,44 +779,110 @@ function toggleMode() {
   localStorage.setItem('s3fly_mode', S.tech ? 'tech' : 'simple');
   if (!S.tech && ['cortex','immune','api'].includes(S.tab)) S.tab = 'files';
   renderChrome();
-  renderStage();
-  toast(S.tech ? 'Pro / Tech mode unlocked — Swarm, Cortex, Immune & S3 API' : 'Simple mode — clean personal cloud drive');
+  renderStage(false);
+  toast(S.tech ? 'Pro / Tech mode unlocked — Swarm, Cortex, Immune & S3 API' : 'Simple mode — clean family cloud drive');
 }
 
-function setTab(t) { S.tab = t; renderChrome(); renderStage(); }
+function setTab(t) {
+  if (isPollinator() && !['files','hive'].includes(t)) {
+    toast('Pollinator visitors can browse Common Files & Live 3D Hive', true);
+    return;
+  }
+  S.tab = t;
+  renderChrome();
+  renderStage(false);
+}
+
+async function setScope(nextScope) {
+  if (isPollinator() && nextScope !== 'common') {
+    toast('Pollinator visitors can only view Common shared spaces — Private & Local are locked!', true);
+    S.scope = nextScope;
+    S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=&scope=${encodeURIComponent(nextScope)}`);
+    renderStage(false);
+    return;
+  }
+  S.scope = nextScope;
+  localStorage.setItem('s3hive_scope', nextScope);
+  S.prefix = '';
+  S.selectedFile = null; S.preview = null;
+  if (S.bucket) {
+    S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=&scope=${encodeURIComponent(nextScope)}`);
+  }
+  renderStage(false);
+  const label = nextScope === 'private_vault' ? 'Private (Only Me · Zero-Knowledge)' : nextScope === 'local_only' ? 'Local (This Mac Only)' : 'Common (Shared with Group & Pollinators)';
+  toast(`Switched lane to ${label} — uploads go ONLY into this lane`);
+}
 
 function handleTopCta() {
-  if (S.tab === 'files') document.getElementById('hidden-file-input').click();
+  if (S.tab === 'files') {
+    if (isPollinator() && (!S.viewer?.can_upload_common || S.scope !== 'common')) {
+      toast('Pollinator passes can only upload into Common shared spaces', true);
+      return;
+    }
+    document.getElementById('hidden-file-input').click();
+  }
   else if (S.tab === 'groups') openCreateGroupModal();
-  else if (S.tab === 'hive') triggerHeal();
+  else if (S.tab === 'hive') triggerYouthMigration();
   else if (S.tab === 'cortex') triggerEvolve();
 }
 
 function renderChrome() {
-  const tabs = S.tech
-    ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
-    : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['settings','Settings']];
+  const pol = isPollinator();
+  const tabs = pol
+    ? [['files','Common Files'],['hive','Hive 3D']]
+    : S.tech
+      ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
+      : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['settings','Settings']];
   document.getElementById('nav-pill').innerHTML = tabs.map(([id, lbl]) =>
     `<button class="nav-btn ${S.tab===id?'active':''}" onclick="setTab('${id}')">${lbl}</button>`
   ).join('');
 
+  // Sync mobile bottom nav
+  document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
+    const t = btn.dataset.tab;
+    btn.classList.toggle('active', S.tab === t);
+    btn.style.display = (pol && !['files','hive'].includes(t)) ? 'none' : 'flex';
+  });
+
+  // Viewer Identity Pill & Pollinator Banner
+  const vp = document.getElementById('viewer-pill');
+  const pb = document.getElementById('pollinator-banner');
+  if (pol) {
+    vp.textContent = '🦋 ' + (S.viewer?.display_name || 'Pollinator');
+    vp.className = 'chip chip-cyan';
+    pb.classList.add('active');
+    document.getElementById('pollinator-banner-text').textContent =
+      `Viewing as ${S.viewer.display_name} (${S.viewer.pass_id}) — ONLY Common shared files are visible; Private Vault & Local files are hidden.`;
+    document.getElementById('exit-pollinator-btn').style.display = S.urlLockedPass ? 'none' : 'inline-flex';
+  } else {
+    vp.textContent = '🐝 ' + (S.viewer?.display_name || 'Owner Bee');
+    vp.className = 'chip chip-gold';
+    pb.classList.remove('active');
+  }
+
   const mp = document.getElementById('mode-pill');
+  mp.style.display = pol ? 'none' : 'inline-flex';
   mp.textContent = S.tech ? 'Pro Mode' : 'Simple';
   mp.className = S.tech ? 'chip chip-blue' : 'chip chip-gold';
 
-  document.getElementById('brand-sub').textContent = S.tech ? 'Bio-S3 Swarm · Web' : 'Hive Drive · Web';
+  document.getElementById('brand-sub').textContent = pol
+    ? 'Pollinator Guest View'
+    : S.tech ? '11-Nines Bio-S3 Swarm' : 'Family Cloud · 11 Nines';
+
   const cta = document.getElementById('top-cta');
-  if (S.tab === 'files') { cta.textContent = '↑ Upload Files'; cta.style.display = 'inline-flex'; }
-  else if (S.tab === 'groups') { cta.textContent = '+ Create / Join Group'; cta.style.display = 'inline-flex'; }
-  else if (S.tab === 'hive') { cta.textContent = 'Heal Hive'; cta.style.display = 'inline-flex'; }
+  if (S.tab === 'files') { cta.textContent = '↑ Upload'; cta.style.display = (pol && !S.viewer?.can_upload_common) ? 'none' : 'inline-flex'; }
+  else if (S.tab === 'groups') { cta.textContent = '+ Group'; cta.style.display = 'inline-flex'; }
+  else if (S.tab === 'hive' && !pol) { cta.textContent = '⚡ Move to Newer'; cta.style.display = 'inline-flex'; }
   else if (S.tab === 'cortex') { cta.textContent = 'Evolve DNA'; cta.style.display = 'inline-flex'; }
   else { cta.style.display = 'none'; }
 
   // Rail spaces
   document.getElementById('rail-spaces-label').textContent = S.tech ? 'S3 BUCKETS' : 'SPACES';
+  document.getElementById('rail-new-space-btn').style.display = pol ? 'none' : 'inline';
+  document.getElementById('rail-groups-section').style.display = pol ? 'none' : 'block';
   document.getElementById('rail-spaces').innerHTML = S.buckets.map(b => {
     const active = S.tab === 'files' && S.bucket === b.name;
-    const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--ink-3)' : 'var(--blue)');
+    const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--cyan)' : 'var(--emerald)');
     return `<div class="rail-item ${active?'active':''}" onclick="selectBucket('${esc(b.name)}','')">
       <div class="rail-item-left"><span class="dot dot-sq" style="background:${dotCol}"></span><span class="rail-name">${esc(b.name)}</span></div>
       <span style="font-size:11px;color:var(--ink-3)">${b.object_count}</span>
@@ -679,85 +901,92 @@ function renderChrome() {
     const st = S.status;
     document.getElementById('rail-status-card').innerHTML = `
       <div class="row-between">
-        <div class="row" style="gap:6px"><span class="dot" style="background:var(--emerald)"></span><strong style="font-size:11.5px">${st.alive_nodes}/${st.total_nodes} Cells Online</strong></div>
-        <span style="color:var(--emerald);font-weight:700;font-size:11px">${S.tech ? st.durability.durability_nines.toFixed(1)+'x9' : 'Safe'}</span>
+        <div class="row-nowrap" style="gap:6px"><span class="dot" style="background:var(--emerald)"></span><strong style="font-size:11.5px">${st.alive_nodes}/${st.total_nodes} Devices Online</strong></div>
+        <span style="color:var(--emerald);font-weight:700;font-size:11px">${st.durability.durability_nines.toFixed(1)}×9</span>
       </div>
-      <div style="font-size:11px;color:var(--ink-3)">${S.p2p?.iroh_online ? '🌐 iroh NAT-P2P Online' : 'LAN Discovery Active'}</div>
+      <div style="font-size:11px;color:var(--ink-3)">${st.total_youth_migrations} youth migrations · ${S.p2p?.iroh_online ? 'iroh P2P' : 'LAN'}</div>
     `;
     document.getElementById('status-right').textContent = S.tech
-      ? `p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_heals} heals · ${S.p2p?.iroh_online ? 'iroh QUIC' : 'LAN'}`
-      : `Aero Hive 3D · ${S.p2p?.iroh_online ? 'Internet P2P Active' : 'Encrypted & Self-Healing'}`;
+      ? `${st.durability.durability_nines.toFixed(1)} Nines · p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_youth_migrations} youth moves`
+      : `S3-Hive · ${st.durability.durability_nines.toFixed(1)} Nines Durability · E2E Encrypted`;
   }
 }
 
 async function selectBucket(name, prefix = '') {
   S.bucket = name; S.prefix = prefix; S.tab = 'files';
   S.selectedFile = null; S.preview = null;
-  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(name)}?prefix=${encodeURIComponent(prefix)}`);
-  renderChrome(); renderStage();
+  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(name)}?prefix=${encodeURIComponent(prefix)}&scope=${encodeURIComponent(S.scope)}`);
+  renderChrome(); renderStage(false);
 }
 
 async function openFolder(prefix) {
   S.prefix = prefix; S.selectedFile = null; S.preview = null;
-  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(prefix)}`);
-  renderStage();
+  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(prefix)}&scope=${encodeURIComponent(S.scope)}`);
+  renderStage(false);
 }
 
 async function selectFile(key) {
   S.selectedFile = key;
   S.preview = null;
-  renderStage();
+  renderStage(false);
   try {
     S.preview = await apiGet(`/_fly/preview/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
-    renderStage();
+    renderStage(false);
   } catch (e) {
     toast('Preview failed: ' + e.message, true);
   }
 }
 
 async function promptNewFolder() {
-  const name = prompt('New folder name (inside ' + (S.prefix || S.bucket) + '):');
+  if (isPollinator() && S.scope !== 'common') return toast('Pollinators can only create folders in Common', true);
+  const name = prompt('New folder name (inside ' + (S.prefix || S.bucket) + ' · ' + S.scope.replace('_',' ') + '):');
   if (!name || !name.trim()) return;
   const full = (S.prefix ? S.prefix : '') + name.trim();
-  await apiPost(`/_fly/folders/${encodeURIComponent(S.bucket)}`, { path: full });
-  toast(`Created folder '${full}/'`);
-  await refreshAll();
-}
-
-async function changeVisibility(vis) {
-  await apiPost(`/_fly/buckets/${encodeURIComponent(S.bucket)}/visibility`, { visibility: vis });
-  toast(`Updated '${S.bucket}' storage tier to ${vis.replace('_',' ')}`);
-  await refreshAll();
+  await apiPost(`/_fly/folders/${encodeURIComponent(S.bucket)}`, { path: full, scope: S.scope });
+  toast(`Created folder '${full}/' in ${S.scope.replace('_',' ')}`);
+  await refreshAll(false);
 }
 
 async function uploadFileList(files) {
   if (!files || !files.length || !S.bucket) return;
+  if (isPollinator() && S.scope !== 'common') {
+    toast('Pollinator visitors can only upload into Common shared spaces!', true);
+    return;
+  }
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     const key = (S.prefix || '') + f.name;
-    S.uploadName = f.name; S.uploadPct = 0; renderStage();
-    await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('PUT', `/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
-      if (S.token) xhr.setRequestHeader('X-S3Fly-Token', S.token);
-      xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
-      xhr.upload.onprogress = e => {
-        if (e.lengthComputable) {
-          S.uploadPct = Math.round((e.loaded / e.total) * 100);
-          const bar = document.getElementById('upload-progress-fill');
-          const lbl = document.getElementById('upload-progress-pct');
-          if (bar) bar.style.width = S.uploadPct + '%';
-          if (lbl) lbl.textContent = S.uploadPct + '%';
-        }
-      };
-      xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error('HTTP ' + xhr.status));
-      xhr.onerror = () => reject(new Error('Network error'));
-      xhr.send(f);
-    });
-    toast(`Uploaded '${key}' — AES-256-GCM encrypted & RS-replicated!`);
+    S.uploadName = f.name; S.uploadPct = 0; renderStage(false);
+    try {
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', `/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
+        if (S.token) xhr.setRequestHeader('X-S3Fly-Token', S.token);
+        if (S.passId) xhr.setRequestHeader('X-S3Fly-Pass', S.passId);
+        // CRITICAL: Stamp exact active privacy lane so file ONLY lives in Common OR Private OR Local!
+        xhr.setRequestHeader('X-S3Fly-Scope', S.scope);
+        xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
+        xhr.upload.onprogress = e => {
+          if (e.lengthComputable) {
+            S.uploadPct = Math.round((e.loaded / e.total) * 100);
+            const bar = document.getElementById('upload-progress-fill');
+            const lbl = document.getElementById('upload-progress-pct');
+            if (bar) bar.style.width = S.uploadPct + '%';
+            if (lbl) lbl.textContent = S.uploadPct + '%';
+          }
+        };
+        xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error('HTTP ' + xhr.status + ': ' + xhr.responseText));
+        xhr.onerror = () => reject(new Error('Network error'));
+        xhr.send(f);
+      });
+      const laneName = S.scope === 'private_vault' ? 'Private Vault (Only You)' : S.scope === 'local_only' ? 'Local Only (This Mac)' : 'Common (Group Shared)';
+      toast(`Uploaded '${key}' to ${laneName} — E2E encrypted & RS-protected!`);
+    } catch (e) {
+      toast('Upload failed: ' + e.message, true);
+    }
   }
   S.uploadPct = null; S.uploadName = '';
-  await refreshAll();
+  await refreshAll(false);
 }
 
 async function copyShareLink(bucket, key) {
@@ -765,21 +994,57 @@ async function copyShareLink(bucket, key) {
   S.shareLink = { key, download_url: res.download_url, url: res.url };
   navigator.clipboard?.writeText(res.download_url).catch(()=>{});
   toast(`Copied 5-min download link for '${key}'`);
-  renderStage();
+  renderStage(false);
 }
 
 async function deleteObject(bucket, key) {
+  if (isPollinator()) return toast('Pollinator visitors cannot delete hive files', true);
   if (!confirm(`Delete '${key}' from '${bucket}'?`)) return;
   await fetch(`/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
     method: 'DELETE', headers: apiHeaders()
   });
   if (S.selectedFile === key) { S.selectedFile = null; S.preview = null; }
   toast(`Deleted '${key}'`);
-  await refreshAll();
+  await refreshAll(false);
 }
 
-function renderStage() {
+/* ZERO-FLICKER Canvas Mount: keeps ONE live GPU canvas element across all refreshes! */
+function getOrCreateLiveCanvas() {
+  if (!S.liveCanvas) {
+    const c = document.createElement('canvas');
+    c.id = 'hive-canvas';
+    c.className = 'hive-canvas';
+    S.liveCanvas = c;
+  }
+  return S.liveCanvas;
+}
+
+function mountLiveCanvas() {
+  const slot = document.getElementById('hive-canvas-slot');
+  if (!slot) return;
+  const c = getOrCreateLiveCanvas();
+  const compact = slot.dataset.compact || '0';
+  const h = slot.dataset.h || (compact === '1' ? '175' : '340');
+  c.dataset.compact = compact;
+  c.dataset.h = h;
+  c.style.height = h + 'px';
+  c.style.width = '100%';
+  if (c.parentElement !== slot) {
+    slot.innerHTML = '';
+    slot.appendChild(c);
+  }
+  // Draw immediately in the same synchronous tick so there is ZERO blank frame!
+  render3DHiveCanvasNow(c);
+}
+
+function renderStage(isBackground = false) {
   const el = document.getElementById('stage');
+  // Detach live canvas cleanly before updating innerHTML so browser never destroys its GPU backing store!
+  if (S.liveCanvas && S.liveCanvas.parentElement) {
+    S.liveCanvas.parentElement.removeChild(S.liveCanvas);
+  }
+  const scrollTop = el.scrollTop;
+
   if (S.tab === 'files') el.innerHTML = renderFilesView();
   else if (S.tab === 'groups') el.innerHTML = renderGroupsView();
   else if (S.tab === 'hive') el.innerHTML = renderHiveView();
@@ -788,7 +1053,9 @@ function renderStage() {
   else if (S.tab === 'api') el.innerHTML = renderApiView();
   else el.innerHTML = renderSettingsView();
 
+  mountLiveCanvas();
   wireDropzone();
+  if (isBackground) el.scrollTop = scrollTop;
 }
 
 function wireDropzone() {
@@ -801,13 +1068,38 @@ function wireDropzone() {
 
 function renderFilesView() {
   const b = S.browse;
+  const pol = isPollinator();
   if (!b) return `<div class="panel panel-pad">Select or create a storage space to begin.</div>`;
+
+  // Mobile space selector (visible when sidebar is collapsed)
+  const spaceSelect = S.buckets.length > 1 ? `
+    <select class="select" style="width:auto;padding:6px 10px;font-size:12px" onchange="selectBucket(this.value,'')">
+      ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>📦 ${esc(bk.name)} (${bk.object_count})</option>`).join('')}
+    </select>` : '';
+
+  // Strict 3-Lane Privacy Switcher (Common != Private != Local!)
+  const laneSwitcher = `
+    <div class="lane-switcher">
+      <button class="lane-card ${S.scope==='common'?'active-common':''}" onclick="setScope('common')">
+        <div class="lane-title"><span>🌐 Common · Shared</span><span class="chip chip-green">${b.common_count}</span></div>
+        <div class="lane-desc">Shared with your family/friend group &amp; Pollinator visitors. E2E encrypted &amp; RS-sharded.</div>
+      </button>
+      <button class="lane-card ${S.scope==='private_vault'?'active-private':''} ${pol?'locked':''}" onclick="setScope('private_vault')">
+        <div class="lane-title"><span>🔒 Private · Only Me</span><span class="chip chip-violet">${pol ? 'Locked' : b.private_count}</span></div>
+        <div class="lane-desc">Zero-knowledge encrypted with YOUR personal key. Invisible to others, yet RS-sharded for 11-nines durability!</div>
+      </button>
+      <button class="lane-card ${S.scope==='local_only'?'active-local':''} ${pol?'locked':''}" onclick="setScope('local_only')">
+        <div class="lane-title"><span>💻 Local Only</span><span class="chip chip-cyan">${pol ? 'Locked' : b.local_count}</span></div>
+        <div class="lane-desc">Stays strictly on this Mac's drives. Never synced to peers and never visible to visitors.</div>
+      </button>
+    </div>
+  `;
 
   const treeHtml = `
     <div class="panel tree-card">
       <div class="row-between" style="padding:2px 6px 8px">
         <span class="tree-title" style="padding:0">FOLDERS</span>
-        <button style="color:var(--blue);font-size:11px;font-weight:700" onclick="promptNewFolder()">+ Folder</button>
+        ${(!pol || S.scope==='common') ? `<button style="color:var(--blue);font-size:11px;font-weight:700" onclick="promptNewFolder()">+ Folder</button>` : ''}
       </div>
       <div class="tree-node ${S.prefix===''?'active':''}" onclick="openFolder('')">📁 ${esc(b.bucket)} (root)</div>
       ${b.all_folder_paths.map(p => {
@@ -815,7 +1107,7 @@ function renderFilesView() {
         const name = p.replace(/\/$/,'').split('/').pop();
         return `<div class="tree-node ${S.prefix===p?'active':''}" style="padding-left:${10 + depth*14}px" onclick="openFolder('${esc(p)}')">📂 ${esc(name)}</div>`;
       }).join('')}
-      ${b.all_folder_paths.length === 0 ? `<div style="padding:8px 6px;font-size:11px;color:var(--ink-3)">No subfolders yet</div>` : ''}
+      ${b.all_folder_paths.length === 0 ? `<div style="padding:8px 6px;font-size:11px;color:var(--ink-3)">No subfolders in this lane</div>` : ''}
     </div>
   `;
 
@@ -827,9 +1119,14 @@ function renderFilesView() {
   let listRows = '';
   if (b.vault_locked) {
     listRows = `<div style="padding:36px 20px;text-align:center">
-      <div style="font-size:28px;margin-bottom:8px">🔒</div>
-      <div style="font-weight:700;font-size:14px">Zero-Knowledge Private Vault (Owned by Group Peer)</div>
-      <div style="color:var(--ink-2);font-size:12px;margin-top:6px">Your Mac is securely hosting <strong>${b.peer_vault_shards_hosted} encrypted shards (${fmtBytes(b.peer_vault_bytes_hosted)})</strong> for group durability. Neither filenames nor contents are readable without the owner's personal recovery phrase.</div>
+      <div style="font-size:30px;margin-bottom:8px">${pol ? '🦋 🔒' : '🔒'}</div>
+      <div style="font-weight:700;font-size:14.5px">${pol ? 'Hidden from Pollinator Visitors' : 'Zero-Knowledge Private Vault (Owned by Another Bee)'}</div>
+      <div style="color:var(--ink-2);font-size:12px;margin-top:6px;max-width:460px;margin-inline:auto">
+        ${pol
+          ? 'Files uploaded to Private or Local lanes are strictly private to their uploader. Switch back to the Common tab to browse shared colony files.'
+          : `Your device is hosting <strong>${b.peer_vault_shards_hosted} opaque RS shards (${fmtBytes(b.peer_vault_bytes_hosted)})</strong> for group durability without ever seeing filenames or contents.`}
+      </div>
+      ${pol ? `<button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="setScope('common')">Back to Common Shared Files</button>` : ''}
     </div>`;
   } else {
     if (b.prefix) {
@@ -851,28 +1148,30 @@ function renderFilesView() {
     for (const f of b.files) {
       const [kind, c1, c2] = badgeStyle(f.name);
       const sel = S.selectedFile === f.key;
-      const dlUrl = `/${encodeURIComponent(b.bucket)}/${f.key.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+f.name+'"')}`;
+      const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
+      const dlUrl = `/${encodeURIComponent(b.bucket)}/${f.key.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+f.name+'"')}${passQ}`;
       listRows += `<div class="file-row ${sel?'selected':''}" onclick="selectFile('${esc(f.key)}')">
         <div class="file-left">
           ${badgeHtml(kind, c1, c2)}
           <div style="min-width:0">
             <div class="file-name">${esc(f.name)}</div>
-            <div class="file-meta">${S.tech ? `blake3:${f.blake3_root.slice(0,8)} · ${f.shard_count} RS shards · ${f.access_count} reads` : `Encrypted · ${new Date(f.created_at).toLocaleString()}`}</div>
+            <div class="file-meta">by <strong>${esc(f.uploaded_by_name)}</strong> · ${S.tech ? `blake3:${f.blake3_root.slice(0,8)} · ${f.shard_count} RS shards` : new Date(f.created_at).toLocaleString()}</div>
           </div>
         </div>
         <div class="file-actions" onclick="event.stopPropagation()">
-          <span style="font-size:11.5px;color:var(--ink-2);margin-right:4px">${fmtBytes(f.size)}</span>
-          ${f.is_private_vault ? '<span class="chip chip-violet">Vault</span>' : '<span class="chip chip-green">Protected</span>'}
-          <a class="btn btn-sm" href="${dlUrl}" download="${esc(f.name)}">Download</a>
-          <button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')">Share</button>
-          <button class="btn btn-sm btn-red" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')">×</button>
+          <span style="font-size:11.5px;color:var(--ink-2);margin-right:2px">${fmtBytes(f.size)}</span>
+          ${scopeChip(f.storage_scope)}
+          <a class="btn btn-sm" href="${dlUrl}" download="${esc(f.name)}">↓</a>
+          ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')">Share</button>` : ''}
+          ${!pol ? `<button class="btn btn-sm btn-red" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')">×</button>` : ''}
         </div>
       </div>`;
     }
     if (!b.folders.length && !b.files.length) {
-      listRows += `<div style="padding:38px 20px;text-align:center;color:var(--ink-3)">
-        <div style="color:var(--ink-1);font-weight:600;margin-bottom:4px">This folder is empty</div>
-        Drop files onto the upload box above or click <strong>+ Folder</strong>.
+      const laneTxt = S.scope === 'private_vault' ? 'Private (Only Me)' : S.scope === 'local_only' ? 'Local Only' : 'Common (Shared)';
+      listRows += `<div style="padding:36px 20px;text-align:center;color:var(--ink-3)">
+        <div style="color:var(--ink-1);font-weight:600;margin-bottom:4px">No files in ${laneTxt} yet</div>
+        Upload files above — they will appear <strong>strictly inside ${laneTxt}</strong> and nowhere else!
       </div>`;
     }
   }
@@ -881,20 +1180,22 @@ function renderFilesView() {
   if (S.selectedFile) {
     const p = S.preview;
     const fname = S.selectedFile.split('/').pop();
-    const dlUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}`;
+    const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
+    const dlUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}${passQ}`;
     previewHtml = `<div class="panel preview-panel">
       <div class="row-between">
         <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</strong>
-        <button class="btn btn-sm" onclick="S.selectedFile=null;S.preview=null;renderStage()">✕</button>
+        <button class="btn btn-sm" onclick="S.selectedFile=null;S.preview=null;renderStage(false)">✕</button>
       </div>
+      ${p ? `<div class="row">${scopeChip(p.storage_scope)}<span style="font-size:11px;color:var(--ink-3)">by ${esc(p.uploaded_by_name)}</span></div>` : ''}
       ${!p ? `<div class="preview-box">Loading decrypted preview…</div>` :
         p.kind === 'image' ? `<div class="preview-box"><img src="${p.image_data_url}" alt="${esc(fname)}" /></div>` :
         p.kind === 'text' ? `<div class="preview-box">${esc(p.text_preview)}${p.truncated ? '\n\n… (truncated at 64 KB)' : ''}</div>` :
         `<div class="preview-box">Binary file (${esc(p.content_type)}, ${fmtBytes(p.size)})\nBLAKE3: ${esc(p.blake3_root)}\nShards: ${p.shard_count} RS(k,m)</div>`
       }
-      <div class="row" style="flex-wrap:wrap">
+      <div class="row">
         <a class="btn btn-primary btn-sm" href="${dlUrl}" download="${esc(fname)}">↓ Download</a>
-        <button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">Copy Link</button>
+        ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">Copy Link</button>` : ''}
       </div>
     </div>`;
   }
@@ -902,7 +1203,7 @@ function renderFilesView() {
   const uploadBanner = S.uploadPct !== null ? `
     <div class="panel panel-pad" style="border-color:rgba(79,124,255,0.45)">
       <div class="row-between" style="margin-bottom:8px">
-        <strong>Uploading &amp; RS-Encoding: ${esc(S.uploadName)}</strong>
+        <strong>Encrypting &amp; RS-Sharding into ${S.scope.replace('_',' ')}: ${esc(S.uploadName)}</strong>
         <span id="upload-progress-pct" style="color:var(--blue);font-weight:700">${S.uploadPct}%</span>
       </div>
       <div class="meter"><div id="upload-progress-fill" class="meter-fill" style="width:${S.uploadPct}%;background:var(--blue)"></div></div>
@@ -911,42 +1212,49 @@ function renderFilesView() {
   const shareBanner = S.shareLink ? `
     <div class="panel panel-pad" style="border-color:rgba(56,189,248,0.45)">
       <div class="row-between" style="margin-bottom:8px">
-        <div class="row"><span class="chip chip-cyan">Link Ready · 5m</span><strong>${esc(S.shareLink.key)}</strong></div>
+        <div class="row"><span class="chip chip-cyan">Direct Link · 5m</span><strong>${esc(S.shareLink.key)}</strong></div>
         <div class="row">
           <button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Copied download link')">Copy Download Link</button>
-          <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open Preview</a>
-          <button class="btn btn-sm" onclick="S.shareLink=null;renderStage()">×</button>
+          <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
+          <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">×</button>
         </div>
       </div>
       <div class="code-well">${esc(S.shareLink.download_url)}</div>
     </div>` : '';
 
+  const canUploadHere = !pol || (S.viewer?.can_upload_common && S.scope === 'common');
+  const laneHint = S.scope === 'private_vault'
+    ? 'Zero-Knowledge Personal Vault Key · Invisible to other Bees & Pollinators · RS-sharded across newer devices'
+    : S.scope === 'local_only'
+      ? 'Local Encryption · Stays strictly on this Mac — never replicated'
+      : 'Group E2E AES-256-GCM · Shared with family/friends & Pollinators · Device-aware RS durability';
+
   return `
     <div class="page-hdr">
       <div>
-        <div class="page-title">${esc(b.bucket)} ${visChip(b.visibility)}</div>
-        <div class="page-sub">${b.total_files} files · ${fmtBytes(b.total_bytes)} stored ${b.visibility==='private_vault' ? '· Zero-Knowledge Encrypted (sharded across group for durability)' : (b.visibility==='common' ? '· Shared & replicated across group Macs' : '· Local device only')}</div>
+        <div class="page-title">${esc(b.bucket)} ${scopeChip(S.scope)}</div>
+        <div class="page-sub">${b.total_files} file(s) in this lane · ${fmtBytes(b.total_bytes)} · ${b.peer_vault_shards_hosted > 0 ? `hosting ${b.peer_vault_shards_hosted} opaque peer vault shards · ` : ''}11+ nines durability</div>
       </div>
       <div class="row">
-        <select class="select" style="width:auto;padding:6px 10px;font-size:12px" onchange="changeVisibility(this.value)">
-          <option value="common" ${b.visibility==='common'?'selected':''}>🌐 Common (Group Shared)</option>
-          <option value="private_vault" ${b.visibility==='private_vault'?'selected':''}>🔒 Private Vault (ZK on Group)</option>
-          <option value="local_only" ${b.visibility==='local_only'?'selected':''}>💻 Local Only</option>
-        </select>
-        <button class="btn" onclick="promptNewFolder()">+ New Folder</button>
+        ${spaceSelect}
+        ${!pol ? `<button class="btn btn-cyan btn-sm" onclick="openIdentityModal()">🦋 Preview as Pollinator</button>` : ''}
+        ${canUploadHere ? `<button class="btn btn-sm" onclick="promptNewFolder()">+ Folder</button>` : ''}
       </div>
     </div>
 
+    ${laneSwitcher}
+
+    ${canUploadHere ? `
     <div class="dropzone" id="dropzone" onclick="document.getElementById('hidden-file-input').click()">
-      <div class="row" style="gap:14px">
-        <div style="font-size:26px">🧊</div>
+      <div class="row-nowrap" style="gap:14px">
+        <div style="font-size:24px">${S.scope==='private_vault'?'🔒':S.scope==='local_only'?'💻':'🌐'}</div>
         <div>
-          <div style="font-weight:600;font-size:13.5px">Drop files into '${esc(b.bucket)}/${esc(S.prefix)}' — or click to browse</div>
-          <div style="color:var(--ink-2);font-size:11.5px;margin-top:3px">Encrypts with AES-256-GCM (${b.visibility==='private_vault'?'Personal Vault Key':'Group Key'}) &amp; Reed-Solomon encodes across ${S.status?.alive_nodes||10} cells.</div>
+          <div style="font-weight:600;font-size:13.5px">Drop files into <strong>${S.scope==='private_vault'?'Private (Only Me)':S.scope==='local_only'?'Local Only':'Common (Shared)'}</strong> — or tap to choose</div>
+          <div style="color:var(--ink-2);font-size:11.5px;margin-top:3px">${laneHint}</div>
         </div>
       </div>
-      <span class="btn">Choose Files…</span>
-    </div>
+      <span class="btn btn-primary">Choose Files…</span>
+    </div>` : ''}
 
     ${uploadBanner}
     ${shareBanner}
@@ -965,21 +1273,22 @@ function renderFilesView() {
 
     <div class="hive-stage" style="cursor:pointer" onclick="setTab('hive')">
       <div class="hive-hdr">
-        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>Live 3D Honeycomb Colony</strong><span style="color:var(--ink-3);font-size:11.5px">${S.status?.alive_nodes||0}/${S.status?.total_nodes||0} 3D cells active</span></div>
+        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>Live 3D Honeycomb Colony</strong><span style="color:var(--ink-3);font-size:11.5px">${S.status?.alive_nodes||0}/${S.status?.total_nodes||0} devices · ${S.status?.durability?.durability_nines?.toFixed(1)||'15.0'} Nines</span></div>
         <span style="color:var(--honey);font-size:12px;font-weight:600">Enter 3D Hive →</span>
       </div>
-      <canvas class="hive-canvas" id="hive-canvas" data-compact="1" height="175"></canvas>
+      <div class="hive-canvas-slot" id="hive-canvas-slot" data-compact="1" data-h="175" style="height:175px"></div>
     </div>
   `;
 }
 
 function renderGroupsView() {
   const p = S.p2p || {};
+  const baseWeb = (p.lan_web_ui_url || (location.origin + '/ui')).replace(/\/$/, '');
   return `
     <div class="page-hdr">
       <div>
-        <div class="page-title">${S.tech ? 'BitTorrent Swarm Groups · iroh Internet P2P' : 'Private Groups &amp; Connected Macs'}</div>
-        <div class="page-sub">Connect Macs across Wi-Fi OR anywhere on the internet through NATs using iroh QUIC + DERP relays. Files in Common &amp; Private Vault spaces chunk &amp; replicate automatically.</div>
+        <div class="page-title">Swarm Groups &amp; Pollinator Guest Passes</div>
+        <div class="page-sub">Connect family Macs &amp; phones via BitTorrent + S3 over iroh QUIC P2P, or hand friends a revocable Pollinator Pass for Common spaces.</div>
       </div>
       <div class="row">
         <button class="btn" onclick="openCreateGroupModal('pass')">Join by Name + Passphrase</button>
@@ -987,16 +1296,59 @@ function renderGroupsView() {
       </div>
     </div>
 
+    <!-- Pollinator Guest Passes Section -->
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px;border-color:rgba(56,189,248,0.28)">
+      <div class="row-between">
+        <div>
+          <div class="row"><span class="chip chip-cyan">🦋 Pollinator Passes</span><strong style="font-size:14.5px">Invite Visitors (Common Spaces Only)</strong></div>
+          <div class="page-sub">Pollinators visit your hive via a direct link on Mac or iPhone. They can browse/share Common files, and NEVER see your Private Vault or Local files.</div>
+        </div>
+      </div>
+      <div class="row">
+        <input class="input" id="pol-guest-name" style="flex:1;min-width:180px" placeholder="Guest name, e.g. Alex (Friend) or Mom's iPhone…" />
+        <select class="select" id="pol-can-upload" style="width:auto">
+          <option value="true">Can Browse + Upload Common</option>
+          <option value="false">Read-Only Common</option>
+        </select>
+        <select class="select" id="pol-expires" style="width:auto">
+          <option value="24">24 Hours</option>
+          <option value="168" selected>7 Days</option>
+          <option value="0">No Expiry</option>
+        </select>
+        <button class="btn btn-cyan" onclick="submitIssuePollinator()">+ Issue Pollinator Pass</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${S.pollinators.length ? S.pollinators.map(pass => {
+          const link = `${baseWeb}?pass=${encodeURIComponent(pass.pass_id)}`;
+          return `<div style="padding:10px 13px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div style="min-width:0">
+              <div class="row">
+                <strong>🦋 ${esc(pass.guest_name)}</strong>
+                <span class="chip ${pass.revoked?'chip-red':'chip-cyan'}">${pass.revoked?'Revoked':esc(pass.pass_id)}</span>
+                <span class="chip">${pass.can_upload_common?'Upload + View Common':'View Common Only'}</span>
+              </div>
+              <div style="font-size:11px;color:var(--ink-3);margin-top:3px;word-break:break-all">${esc(link)}</div>
+            </div>
+            <div class="row">
+              ${!pass.revoked ? `<button class="btn btn-sm btn-cyan" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview As</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(link)}');toast('Copied Pollinator Pass URL!')">Copy Link</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Revoke</button>` : ''}
+            </div>
+          </div>`;
+        }).join('') : `<div style="font-size:12px;color:var(--ink-3);padding:4px 2px">No Pollinator Passes issued yet — create one above to share Common files safely with guests.</div>`}
+      </div>
+    </div>
+
     <div class="panel panel-pad">
       <div class="row-between" style="margin-bottom:8px">
         <div class="row">
           <span class="chip ${p.iroh_online ? 'chip-green' : 'chip-gold'}">${p.iroh_online ? '🌐 iroh NAT-P2P Online' : '📡 LAN Multicast Only'}</span>
-          <strong>This Mac's Internet P2P Identity</strong>
+          <strong>This Device's Internet P2P Identity</strong>
         </div>
         ${p.iroh_node_id ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(p.iroh_node_id)}');toast('Copied iroh EndpointId')">Copy Peer ID</button>` : ''}
       </div>
       <div class="code-well">${esc(p.iroh_node_id || 'Starting iroh QUIC endpoint…')}</div>
-      <div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Web UI on Wi-Fi/iPhone: <strong style="color:var(--ink-2)">${esc(p.lan_web_ui_url || location.href)}</strong></div>
+      <div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Open on iPhone / Android (PWA installable): <strong style="color:var(--ink-2)">${esc(p.lan_web_ui_url || location.href)}</strong></div>
     </div>
 
     ${S.groups.map(ov => {
@@ -1022,13 +1374,14 @@ function renderGroupsView() {
         <div style="display:flex;flex-direction:column;gap:8px">
           ${devs.map(d => {
             const pct = ov.total_pieces ? Math.min(100, Math.round((d.have_pieces.length / ov.total_pieces)*100)) : 100;
+            const wt = Math.round(deviceWeight(d.device_profile) * 100);
             return `<div style="padding:11px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
               <div class="row-between" style="margin-bottom:6px">
                 <div class="row">
                   <span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>
-                  <strong>${esc(d.device_name)}</strong>
+                  <strong>${deviceIcon(d.device_profile?.device_class)} ${esc(d.device_name)}</strong>
                   <span class="chip">${esc(d.transport || (d.is_local?'local':'peer'))}</span>
-                  ${d.iroh_node_id ? `<span class="chip chip-cyan">iroh:${esc(d.iroh_node_id.slice(0,10))}…</span>` : ''}
+                  <span class="chip chip-gold">Weight ${wt}%</span>
                 </div>
                 <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% Seeding (${d.have_pieces.length}/${ov.total_pieces} pieces)</span>
               </div>
@@ -1043,50 +1396,70 @@ function renderGroupsView() {
 
 function renderHiveView() {
   const st = S.status;
+  const pol = isPollinator();
   return `
     <div class="hive-stage">
       <div class="hive-hdr">
         <div class="row">
           <span class="dot" style="background:var(--honey)"></span>
-          <strong>${S.tech ? '3D Isometric Swarm Colony' : 'Your Living 3D Hive'}</strong>
-          <span class="chip chip-gold">${st ? st.durability.profile.data_shards+','+st.durability.profile.parity_shards+' · '+st.durability.durability_nines.toFixed(1)+' Nines' : '11+ Nines'}</span>
+          <strong>${S.tech ? '3D Isometric Device-Aware Colony' : 'Your Living 3D S3-Hive'}</strong>
+          <span class="chip chip-gold">${st ? 'RS('+st.durability.profile.data_shards+','+st.durability.profile.parity_shards+') · '+st.durability.durability_nines.toFixed(1)+' Nines' : '11+ Nines'}</span>
         </div>
         <div class="row" style="font-size:11.5px;color:var(--ink-2)">
-          <span class="row" style="gap:5px"><span class="dot" style="background:var(--honey)"></span>Foragers</span>
-          <span class="row" style="gap:5px"><span class="dot" style="background:var(--cyan)"></span>Healers</span>
-          <span class="row" style="gap:5px"><span class="dot" style="background:var(--violet)"></span>Guards</span>
+          <span class="row-nowrap" style="gap:5px"><span class="dot" style="background:var(--emerald)"></span>Prime Device</span>
+          <span class="row-nowrap" style="gap:5px"><span class="dot" style="background:var(--amber)"></span>Aging (&ge;4yr)</span>
+          <span class="row-nowrap" style="gap:5px"><span class="dot" style="background:var(--cyan)"></span>Healers</span>
         </div>
       </div>
-      <canvas class="hive-canvas" id="hive-canvas" data-compact="0" height="350"></canvas>
+      <div class="hive-canvas-slot" id="hive-canvas-slot" data-compact="0" data-h="340" style="height:340px"></div>
     </div>
 
     ${st ? `<div class="kpi-grid">
-      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">DURABILITY</span><div class="kpi-val">${st.durability.durability_nines.toFixed(1)} Nines</div><div style="font-size:11.5px;color:var(--ink-2)">Survives ${st.durability.max_simultaneous_losses} simultaneous host losses</div></div>
-      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${st.alive_nodes}/${st.total_nodes} hosts online</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">DURABILITY</span><div class="kpi-val">${st.durability.durability_nines.toFixed(1)} Nines</div><div style="font-size:11.5px;color:var(--ink-2)">Survives ${st.durability.max_simultaneous_losses} simultaneous device losses</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${st.alive_nodes}/${st.total_nodes} devices online</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">YOUTH MIGRATIONS</span><div class="kpi-val">${st.total_youth_migrations} Shards</div><div style="font-size:11.5px;color:var(--ink-2)">${st.aging_nodes} aging device(s) flagged for migration</div></div>
       <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">P99 LATENCY</span><div class="kpi-val">${st.latency.p99_ms.toFixed(2)} ms</div><div style="font-size:11.5px;color:var(--ink-2)">${st.total_heals} self-repairs completed</div></div>
     </div>` : ''}
 
-    ${S.tech ? `
-      <div class="panel panel-pad row-between">
-        <div><strong>Chaos Engineering &amp; Self-Repair Lab</strong><div class="page-sub">Kill hosts or corrupt shards on disk and watch 3D prisms sink &amp; self-heal with zero downtime.</div></div>
-        <div class="row">
-          <button class="btn btn-red" onclick="triggerBitRot()">Inject Bit-Rot</button>
-          <button class="btn btn-green" onclick="triggerHeal()">Heal Swarm</button>
-        </div>
+    ${!pol ? `
+    <div class="panel panel-pad row-between" style="border-color:rgba(251,191,36,0.28)">
+      <div>
+        <strong>⚡ Device-Aware Weightage &amp; Autonomous Youth Migration</strong>
+        <div class="page-sub">Reliable Macs &amp; newer devices get higher shard weightage. S3-Hive automatically moves shards off aging devices (&ge; 4 yrs) onto newer hardware.</div>
       </div>
-      <div class="grid-2">
-        ${S.nodes.map(n => {
-          const up = n.state === 'Alive';
-          return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px">
-            <div class="row-between">
-              <div class="row"><span class="dot" style="background:${up?'var(--emerald)':'var(--rose)'}"></span><strong>${esc(n.id)}</strong><span class="chip">${esc(n.zone)}</span></div>
-              <button class="btn btn-sm ${up?'btn-red':'btn-green'}" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Take Offline':'Bring Online'}</button>
+      <div class="row">
+        <button class="btn" onclick="openAddDeviceModal()">+ Add Mac / iPhone</button>
+        <button class="btn btn-gold" onclick="triggerYouthMigration()">⚡ Move Data to Newer Devices</button>
+        ${S.tech ? `<button class="btn btn-red" onclick="triggerBitRot()">Inject Bit-Rot</button><button class="btn btn-green" onclick="triggerHeal()">Heal Swarm</button>` : ''}
+      </div>
+    </div>` : ''}
+
+    <div class="grid-2">
+      ${S.nodes.map(n => {
+        const up = n.state === 'Alive';
+        const dp = n.device_profile || {};
+        const wt = Math.round(deviceWeight(dp) * 100);
+        const aging = isAgingDevice(dp);
+        const ageTxt = (dp.age_years ?? 0.5).toFixed(1) + ' yr';
+        const badgeCls = !up ? 'chip-red' : aging ? 'chip-gold' : wt >= 80 ? 'chip-green' : 'chip-cyan';
+        const badgeLbl = !up ? 'Offline' : aging ? 'Aging · Migrate' : wt >= 80 ? 'Prime' : 'Healthy';
+        return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px;${aging&&up?'border-color:rgba(245,158,11,0.42)':''}">
+          <div class="row-between">
+            <div class="row">
+              <span class="dot" style="background:${!up?'var(--rose)':aging?'var(--amber)':'var(--emerald)'}"></span>
+              <strong>${deviceIcon(dp.device_class)} ${esc(dp.model_name || n.id)}</strong>
+              <span class="chip ${badgeCls}">${badgeLbl}</span>
             </div>
-            <div style="font-size:11.5px;color:var(--ink-3)">${n.ewma_rtt_ms.toFixed(2)}ms RTT · ${n.shard_count} shards (${fmtBytes(n.bytes_stored)}) · Trust ${Math.round(n.trust_score*100)}%</div>
-            <div class="meter"><div class="meter-fill" style="width:${Math.round(n.trust_score*100)}%;background:${up?'var(--emerald)':'var(--rose)'}"></div></div>
-          </div>`;
-        }).join('')}
-      </div>` : ''}
+            ${!pol && S.tech ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3)">${esc(n.id)}</span>`}
+          </div>
+          <div class="row-between" style="font-size:11.5px;color:var(--ink-2)">
+            <span>Age: <strong>${ageTxt}</strong> · Weightage: <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong></span>
+            <span>${n.shard_count} shards (${fmtBytes(n.bytes_stored)})</span>
+          </div>
+          <div class="meter"><div class="meter-fill" style="width:${wt}%;background:${!up?'var(--rose)':aging?'var(--amber)':'var(--emerald)'}"></div></div>
+        </div>`;
+      }).join('')}
+    </div>
   `;
 }
 
@@ -1131,16 +1504,15 @@ function renderImmuneView() {
 function renderApiView() {
   const ep = location.origin;
   const snips = [
-    ['List Buckets (S3 XML)', `curl ${ep}/`],
-    ['Upload File into Folder (S3 PUT)', `curl -X PUT ${ep}/hive-media/docs/hello.txt --data-binary @./hello.txt`],
-    ['Global Search (JSON)', `curl "${ep}/_fly/search?q=welcome" | jq`],
-    ['Folder Browser (JSON)', `curl "${ep}/_fly/browse/hive-media?prefix=" | jq`],
+    ['Upload to Private Vault Lane (Only Me)', `curl -X PUT -H "X-S3Fly-Scope: private_vault" ${ep}/hive-media/secret.txt --data-binary @./secret.txt`],
+    ['Upload to Common Shared Lane', `curl -X PUT -H "X-S3Fly-Scope: common" ${ep}/hive-media/shared.txt --data-binary @./shared.txt`],
+    ['Trigger Autonomous Youth Migration', `curl -X POST ${ep}/_fly/nodes/migrate-youth | jq`],
+    ['Issue Pollinator Guest Pass', `curl -X POST -H "Content-Type: application/json" -d '{"guest_name":"Alex"}' ${ep}/_fly/pollinators | jq`],
     ['AWS CLI v2', `AWS_ACCESS_KEY_ID=s3flyadmin AWS_SECRET_ACCESS_KEY=s3flysecretkey aws --endpoint-url ${ep} s3 ls`],
-    ['iroh P2P & Vault Status', `curl ${ep}/_fly/p2p | jq`],
   ];
   return `
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
-      <div class="row-between"><strong style="font-size:15px">S3-Compatible REST XML &amp; Swarm API</strong><span class="chip chip-green">Listening · ${esc(ep)}</span></div>
+      <div class="row-between"><strong style="font-size:15px">S3-Hive REST XML &amp; Swarm API</strong><span class="chip chip-green">Listening · ${esc(ep)}</span></div>
       ${snips.map(([t, cmd]) => `<div class="code-well row-between"><div><div style="font-size:11px;color:var(--ink-3);margin-bottom:3px">${esc(t)}</div><div style="color:var(--ink-1)">${esc(cmd)}</div></div><button class="btn btn-sm" onclick="navigator.clipboard?.writeText(${JSON.stringify(cmd)});toast('Copied command')">Copy</button></div>`).join('')}
     </div>
   `;
@@ -1150,18 +1522,29 @@ function renderSettingsView() {
   const v = S.vault || {};
   const p = S.p2p || {};
   return `
-    <div class="page-hdr"><div><div class="page-title">Settings</div><div class="page-sub">Configure Simple vs Pro mode, Zero-Knowledge Personal Vault recovery, and optional LAN Web Passcode.</div></div></div>
+    <div class="page-hdr"><div><div class="page-title">Settings</div><div class="page-sub">Configure Bee Identity, Simple vs Pro mode, Zero-Knowledge Private Vault recovery, and iPhone PWA access.</div></div></div>
 
-    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
-        <div><strong>Interface Mode</strong><div class="page-sub">Switch anytime between everyday drive and the distributed S3 workbench.</div></div>
+        <div><strong>🐝 Your Colony Bee Display Name</strong><div class="page-sub">Shown on files you upload so family/friends know who shared each file.</div></div>
+        <span class="chip chip-gold">${esc(S.viewer?.bee_id || '')}</span>
+      </div>
+      <div class="row">
+        <input class="input" id="bee-name-input" value="${esc(S.viewer?.display_name || '')}" placeholder="e.g. Samarth" style="flex:1" />
+        <button class="btn btn-primary" onclick="submitBeeName()">Save Name</button>
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between">
+        <div><strong>Interface Mode</strong><div class="page-sub">Switch anytime between everyday family drive and the full distributed S3 engineering workbench.</div></div>
         <button class="btn ${S.tech?'btn-primary':'btn-gold'}" onclick="toggleMode()">Currently: ${S.tech?'Pro / Tech Mode':'Simple Mode'} (Switch)</button>
       </div>
     </div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
-        <div><strong>🔒 Zero-Knowledge Personal Vault Key</strong><div class="page-sub">Files in Private Vault spaces are encrypted with this personal recovery phrase BEFORE RS sharding across your group. Save it to restore your vault on a new Mac!</div></div>
+        <div><strong>🔒 Zero-Knowledge Personal Vault Key</strong><div class="page-sub">Private files are encrypted with this recovery phrase BEFORE Reed-Solomon sharding across your group. Save it to unlock your Private files on a new Mac or phone!</div></div>
         <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
       </div>
       <div class="code-well row-between">
@@ -1169,18 +1552,18 @@ function renderSettingsView() {
         <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 8-word Private Vault recovery phrase')">Copy Phrase</button>
       </div>
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Restore on another Mac: paste your 8-word recovery phrase…" />
+        <input class="input" id="recover-phrase-input" placeholder="Restore on another Mac: paste your 8-word recovery phrase…" style="flex:1" />
         <button class="btn btn-primary" onclick="submitRecoverVault()">Restore Vault</button>
       </div>
     </div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
-        <div><strong>📱 Optional LAN / iPhone Web UI Passcode</strong><div class="page-sub">Open this Web UI from any phone or browser on Wi-Fi at <strong>${esc(p.lan_web_ui_url || location.href)}</strong>. Localhost stays instant; external Wi-Fi browsers prompt for your passcode when enabled.</div></div>
+        <div><strong>📱 Install S3-Hive on iPhone / Android (PWA) &amp; LAN Passcode</strong><div class="page-sub">Open <strong>${esc(p.lan_web_ui_url || location.href)}</strong> on Safari/Chrome &rarr; <em>Add to Home Screen</em> for a native-feeling S3-Hive mobile app!</div></div>
         <span class="chip ${S.auth.passcode_enabled ? 'chip-green' : ''}">${S.auth.passcode_enabled ? 'Passcode Active' : 'No Passcode'}</span>
       </div>
       <div class="row">
-        <input class="input" id="new-passcode-input" type="password" placeholder="Enter new LAN passcode (leave blank &amp; click Save to disable)…" />
+        <input class="input" id="new-passcode-input" type="password" placeholder="Enter new LAN passcode (leave blank &amp; click Save to disable)…" style="flex:1" />
         <button class="btn btn-primary" onclick="submitSetPasscode()">Save Passcode</button>
       </div>
     </div>
@@ -1188,6 +1571,117 @@ function renderSettingsView() {
 }
 
 /* Modal & Action Handlers */
+function openIdentityModal() {
+  const body = document.getElementById('identity-modal-body');
+  const pol = isPollinator();
+  const activePasses = S.pollinators.filter(p => !p.revoked);
+  body.innerHTML = `
+    <div style="padding:12px 14px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle)">
+      <div class="row-between">
+        <div>
+          <div style="font-size:11px;color:var(--ink-3);font-weight:700">CURRENT IDENTITY</div>
+          <div style="font-size:15px;font-weight:700;margin-top:3px">${pol ? '🦋 ' : '🐝 '}${esc(S.viewer?.display_name || 'Owner Bee')}</div>
+          <div style="font-size:11.5px;color:var(--ink-2);margin-top:2px">${pol ? 'Pollinator Guest — Common files only; Private & Local completely invisible.' : 'Queen Bee Owner — Full access to Common, Private Vault & Local files.'}</div>
+        </div>
+        <span class="chip ${pol?'chip-cyan':'chip-gold'}">${esc(S.viewer?.bee_id || '')}</span>
+      </div>
+    </div>
+    ${pol && !S.urlLockedPass ? `<button class="btn btn-gold" style="justify-content:center" onclick="closeModals();exitPollinatorMode()">🐝 Return to Owner Bee (Unlock Private &amp; Local)</button>` : ''}
+    ${!pol ? `
+      <div class="row-between">
+        <strong>🦋 Instant Pollinator Visitor Preview</strong>
+        <button class="btn btn-cyan btn-sm" onclick="quickPreviewAsPollinator()">Preview as Visitor Now</button>
+      </div>
+      <div style="font-size:12px;color:var(--ink-2)">Switches your view into a real Pollinator Pass so you can verify that Private Vault &amp; Local files vanish completely while Common files remain shared.</div>
+      ${activePasses.length ? `<div style="display:flex;flex-direction:column;gap:6px">
+        ${activePasses.map(p => `<div class="row-between" style="padding:8px 11px;border-radius:9px;background:var(--well)">
+          <span>🦋 <strong>${esc(p.guest_name)}</strong> <span style="color:var(--ink-3);font-size:11px">(${esc(p.pass_id)})</span></span>
+          <button class="btn btn-sm btn-cyan" onclick="closeModals();enterPollinatorPass('${esc(p.pass_id)}')">Switch Into Pass</button>
+        </div>`).join('')}
+      </div>` : ''}
+    ` : ''}
+  `;
+  document.getElementById('modal-identity').classList.add('open');
+}
+
+async function quickPreviewAsPollinator() {
+  let pass = S.pollinators.find(p => !p.revoked);
+  if (!pass) {
+    pass = await apiPost('/_fly/pollinators', { guest_name: 'Guest Preview', can_upload_common: true, expires_hours: 24 });
+  }
+  closeModals();
+  await enterPollinatorPass(pass.pass_id);
+}
+
+async function enterPollinatorPass(passId) {
+  S.passId = passId;
+  sessionStorage.setItem('s3hive_pass', passId);
+  S.scope = 'common';
+  S.tab = 'files';
+  S.selectedFile = null; S.preview = null;
+  await refreshAll(false);
+  toast(`Switched to Pollinator Guest view (${passId}) — Private & Local files are now hidden!`);
+}
+
+async function exitPollinatorMode() {
+  S.passId = '';
+  sessionStorage.removeItem('s3hive_pass');
+  await refreshAll(false);
+  toast('Returned to Owner Bee — full access restored');
+}
+
+async function submitIssuePollinator() {
+  const guest_name = document.getElementById('pol-guest-name').value.trim();
+  const can_upload_common = document.getElementById('pol-can-upload').value === 'true';
+  const exp = parseInt(document.getElementById('pol-expires').value, 10);
+  if (!guest_name) return toast('Enter a guest name first', true);
+  const pass = await apiPost('/_fly/pollinators', {
+    guest_name, can_upload_common, expires_hours: exp > 0 ? exp : null
+  });
+  const baseWeb = (S.p2p?.lan_web_ui_url || (location.origin + '/ui')).replace(/\/$/, '');
+  const link = `${baseWeb}?pass=${encodeURIComponent(pass.pass_id)}`;
+  navigator.clipboard?.writeText(link).catch(()=>{});
+  document.getElementById('pol-guest-name').value = '';
+  toast(`Issued Pollinator Pass '${pass.pass_id}' for ${guest_name} & copied guest link!`);
+  await refreshAll(false);
+}
+
+async function revokePollinator(id) {
+  await apiPost(`/_fly/pollinators/${encodeURIComponent(id)}/revoke`, {});
+  toast(`Revoked Pollinator Pass ${id}`);
+  await refreshAll(false);
+}
+
+async function submitBeeName() {
+  const display_name = document.getElementById('bee-name-input').value.trim();
+  if (!display_name) return;
+  await apiPost('/_fly/viewer/name', { display_name });
+  toast(`Updated Bee identity to '${display_name}'`);
+  await refreshAll(false);
+}
+
+function openAddDeviceModal() { document.getElementById('modal-device').classList.add('open'); }
+async function submitAddTypedDevice() {
+  const device_class = document.getElementById('dev-class').value;
+  const model_name = document.getElementById('dev-model').value.trim() || 'MacBook Pro';
+  const age_years = parseFloat(document.getElementById('dev-age').value) || 0.2;
+  const info = await apiPost('/_fly/nodes/add-device', { device_class, model_name, age_years });
+  closeModals();
+  toast(`Joined ${info.device_profile.model_name} (${age_years.toFixed(1)}yr) into S3-Hive!`);
+  await refreshAll(false);
+}
+
+async function triggerYouthMigration() {
+  const rep = await apiPost('/_fly/nodes/migrate-youth', {});
+  S.migrationPulse = 1.0;
+  if (rep.shards_migrated > 0) {
+    toast(`⚡ Youth Migration moved ${rep.shards_migrated} shard(s) (${fmtBytes(rep.bytes_migrated)}) off aging devices -> newer Macs/iPhones!`);
+  } else {
+    toast(`All shards are already hosted on prime newer devices (${rep.youth_targets_available} fresh targets ready).`);
+  }
+  await refreshAll(false);
+}
+
 function openSearch() {
   document.getElementById('modal-search').classList.add('open');
   const inp = document.getElementById('search-input');
@@ -1199,9 +1693,9 @@ async function runSearch(q) {
   let html = '';
   if (res.files.length) {
     html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:4px 8px">FILES (${res.files.length})</div>`;
-    html += res.files.slice(0,12).map(f => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(f.bucket)}','${esc(f.folder)}').then(()=>selectFile('${esc(f.key)}'))">
-      <div class="row"><span>📄</span><div><strong>${esc(f.name)}</strong><div style="font-size:11px;color:var(--ink-3)">${esc(f.bucket)}/${esc(f.folder)}</div></div></div>
-      <div class="row">${visChip(f.visibility)}<span style="font-size:11px;color:var(--ink-3)">${fmtBytes(f.size)}</span></div>
+    html += res.files.slice(0,12).map(f => `<div class="search-hit" onclick="closeModals();S.scope='${esc(f.storage_scope)}';selectBucket('${esc(f.bucket)}','${esc(f.folder)}').then(()=>selectFile('${esc(f.key)}'))">
+      <div class="row"><span>📄</span><div><strong>${esc(f.name)}</strong><div style="font-size:11px;color:var(--ink-3)">${esc(f.bucket)}/${esc(f.folder)} · by ${esc(f.uploaded_by_name)}</div></div></div>
+      <div class="row">${scopeChip(f.storage_scope)}<span style="font-size:11px;color:var(--ink-3)">${fmtBytes(f.size)}</span></div>
     </div>`).join('');
   }
   if (res.folders.length) {
@@ -1215,7 +1709,7 @@ async function runSearch(q) {
     html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:6px 8px 4px">SPACES (${res.buckets.length})</div>`;
     html += res.buckets.map(b => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(b.name)}','')">
       <div class="row"><span>🧊</span><strong>${esc(b.name)}</strong></div>
-      <div class="row">${visChip(b.visibility)}<span class="chip">${b.object_count} files</span></div>
+      <div class="row"><span class="chip">${b.object_count} files</span></div>
     </div>`).join('');
   }
   if (res.groups.length) {
@@ -1242,9 +1736,9 @@ async function submitCreateSpace() {
   if (!name) return;
   const cfg = await apiPost('/_fly/buckets', { name, visibility, group_id });
   closeModals();
-  S.bucket = cfg.name; S.prefix = '';
-  toast(`Created space '${cfg.name}' (${visibility.replace('_',' ')})`);
-  await refreshAll();
+  S.bucket = cfg.name; S.prefix = ''; S.scope = visibility;
+  toast(`Created space '${cfg.name}'`);
+  await refreshAll(false);
 }
 
 function setGroupModalTab(t) {
@@ -1264,8 +1758,8 @@ async function submitCreateGroup() {
   const ov = await apiPost('/_fly/groups', { name, passphrase });
   navigator.clipboard?.writeText(ov.magnet_uri).catch(()=>{});
   closeModals();
-  toast(`Created group '${ov.group.name}' & copied s3fly:// invite link!`);
-  S.tab = 'groups'; await refreshAll();
+  toast(`Created group '${ov.group.name}' & copied invite link!`);
+  S.tab = 'groups'; await refreshAll(false);
 }
 async function submitJoinPassphrase() {
   const name = document.getElementById('jp-name').value.trim();
@@ -1275,8 +1769,8 @@ async function submitJoinPassphrase() {
   try {
     const ov = await apiPost('/_fly/groups/join-passphrase', { name, passphrase, peer_hint });
     closeModals();
-    toast(`Joined group '${ov.group.name}' (${Object.keys(ov.group.devices).length} devices synced!)`);
-    S.tab = 'groups'; await refreshAll();
+    toast(`Joined group '${ov.group.name}'!`);
+    S.tab = 'groups'; await refreshAll(false);
   } catch (e) { toast('Join failed: ' + e.message, true); }
 }
 async function submitJoinMagnet() {
@@ -1286,55 +1780,54 @@ async function submitJoinMagnet() {
     const ov = await apiPost('/_fly/groups/join', { magnet_uri });
     closeModals();
     toast(`Connected via iroh P2P & joined '${ov.group.name}'!`);
-    S.tab = 'groups'; await refreshAll();
+    S.tab = 'groups'; await refreshAll(false);
   } catch (e) { toast('Magnet join failed: ' + e.message, true); }
 }
-
 async function syncGroup(id) {
   await apiPost(`/_fly/groups/${encodeURIComponent(id)}/sync`, {});
   toast('Synced group MetadataTorrent & RS pieces with peers');
-  await refreshAll();
+  await refreshAll(false);
 }
 async function addSimDevice(id) {
   const name = prompt('Device name to join & seed:', 'MacBook-Air-LAN');
   if (!name) return;
   await apiPost(`/_fly/groups/${encodeURIComponent(id)}/devices`, { device_name: name });
   toast(`Added '${name}' & synced all group pieces`);
-  await refreshAll();
+  await refreshAll(false);
 }
 async function triggerHeal() {
   const r = await apiPost('/_fly/heal', {});
   toast(`Hive heal complete — ${r.shards_healed} shard(s) regenerated`);
-  await refreshAll();
+  await refreshAll(false);
 }
 async function triggerBitRot() {
   const r = await apiPost('/_fly/chaos/corrupt', {});
   toast(r.injected ? `Injected bit-rot on ${r.node_id}` : 'No shards to corrupt');
-  await refreshAll();
+  await refreshAll(false);
 }
 async function triggerEvolve() {
   const d = await apiPost('/_fly/cortex/evolve', {});
   toast(`AI Cortex Gen #${d.generation}: ${d.arm}`);
-  await refreshAll();
+  await refreshAll(false);
 }
 async function toggleNode(id, isUp) {
   await apiPost(`/_fly/nodes/${encodeURIComponent(id)}/${isUp?'kill':'revive'}`, {});
   toast(isUp ? `Took host '${id}' offline` : `Revived host '${id}'`);
-  await refreshAll();
+  await refreshAll(false);
 }
 async function submitRecoverVault() {
   const phrase = document.getElementById('recover-phrase-input').value.trim();
   if (!phrase) return;
   const info = await apiPost('/_fly/vault/recover', { phrase });
-  toast(`Personal Vault restored (${info.owner_id}) — private spaces unlocked!`);
-  await refreshAll();
+  toast(`Personal Vault restored (${info.owner_id}) — private files unlocked!`);
+  await refreshAll(false);
 }
 async function submitSetPasscode() {
   const code = document.getElementById('new-passcode-input').value.trim();
   const res = await apiPost('/_fly/ui/auth/passcode', { passcode: code || null });
   document.getElementById('new-passcode-input').value = '';
   toast(res.passcode_enabled ? 'LAN Web UI passcode enabled' : 'LAN Web UI passcode removed');
-  await refreshAll();
+  await refreshAll(false);
 }
 
 /* Global Cmd+K / Ctrl+K & Escape keyboard shortcuts */
@@ -1343,113 +1836,139 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'Escape') closeModals();
 });
 
-/* 60fps 3D Isometric Honeycomb Colony Canvas (mirrors Desktop GPUI Metal 3D Stage!) */
+/* 60fps Rock-Solid 3D Isometric Honeycomb Colony Canvas (ZERO Retina blowup, ZERO flicker!) */
 const HEX_SPIRAL = [[0,0],[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1],[2,0],[1,1],[0,2],[-1,2],[-2,2],[-2,1],[-2,0],[-1,-1],[0,-2],[1,-2],[2,-2],[2,-1]];
-function draw3DHiveFrame() {
-  S.animT += 0.016;
-  S.burst = Math.max(0, S.burst - 0.01);
-  const c = document.getElementById('hive-canvas');
-  if (c && S.nodes.length) {
-    const dpr = window.devicePixelRatio || 1;
-    const rect = c.getBoundingClientRect();
-    const w = Math.max(100, Math.round(rect.width));
-    const h = parseInt(c.getAttribute('height') || '175', 10);
-    if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
-    const ctx = c.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0b0a12'; ctx.fillRect(0, 0, w, h);
 
-    const compact = c.dataset.compact === '1';
-    const cx = w * 0.5, hy = h * (compact ? 0.30 : 0.34), cy = h * (compact ? 0.58 : 0.60);
-    const drift = Math.sin(S.animT * 0.45) * 24;
-
-    // Smooth radial aurora sky
-    const g1 = ctx.createRadialGradient(w*0.24+drift, h*0.2, 6, w*0.24+drift, h*0.2, w*0.44);
-    g1.addColorStop(0, 'rgba(109,40,217,0.32)'); g1.addColorStop(1, 'transparent');
-    ctx.fillStyle = g1; ctx.fillRect(0,0,w,h);
-    const g2 = ctx.createRadialGradient(w*0.76-drift*0.4, hy, 6, w*0.76-drift*0.4, hy, w*0.38);
-    g2.addColorStop(0, `rgba(245,158,11,${0.22 + S.burst*0.18})`); g2.addColorStop(1, 'transparent');
-    ctx.fillStyle = g2; ctx.fillRect(0,0,w,h);
-
-    // Perspective vanishing-point floor grid
-    ctx.strokeStyle = 'rgba(192,132,252,0.14)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(0, hy); ctx.lineTo(w, hy); ctx.stroke();
-    for (let i = 0; i <= 14; i++) {
-      const f = (i / 14) * 2 - 1;
-      ctx.strokeStyle = `rgba(129,140,248,${0.05 + (1-Math.abs(f))*0.07})`;
-      ctx.beginPath(); ctx.moveTo(cx + f*w*0.28, hy); ctx.lineTo(cx + f*w*1.15, h); ctx.stroke();
-    }
-    for (let r = 1; r <= 7; r++) {
-      const u = (r/7)**1.9;
-      const y = hy + u * (h - hy);
-      ctx.strokeStyle = `rgba(129,140,248,${0.04 + u*0.09})`;
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    }
-
-    // Extruded 3D Hex Prisms sorted back-to-front
-    const rHex = compact ? Math.min(20, Math.max(13, h*0.105)) : Math.min(34, Math.max(20, h*0.095));
-    const items = S.nodes.slice(0, HEX_SPIRAL.length).map((n, idx) => {
-      const [q, r] = HEX_SPIRAL[idx];
-      const px = cx + rHex * Math.sqrt(3) * (q + r * 0.5);
-      const py = cy + rHex * 1.5 * r * 0.56;
-      return { n, idx, px, py };
-    }).sort((a,b) => a.py - b.py);
-
-    for (const it of items) {
-      const up = it.n.state === 'Alive';
-      const queen = it.idx === 0;
-      const lift = up ? (queen ? rHex*0.72 : rHex*0.44 + Math.sin(S.animT*2+it.idx)*2.2) : rHex*0.14;
-      const topY = it.py - lift;
-      const verts = [];
-      for (let k = 0; k < 6; k++) {
-        const a = Math.PI/6 + k * Math.PI/3;
-        verts.push([it.px + Math.cos(a)*rHex*0.92, topY + Math.sin(a)*rHex*0.92*0.56]);
-      }
-      // Extruded side walls
-      for (let k = 0; k < 3; k++) {
-        const a = verts[k], b = verts[(k+1)%6];
-        ctx.fillStyle = queen ? (k===1?'#b45309':'#78350f') : (up ? (k===1?'#312e81':'#1e1b4b') : '#4c0519');
-        ctx.beginPath();
-        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
-        ctx.lineTo(b[0], b[1]+lift); ctx.lineTo(a[0], a[1]+lift);
-        ctx.closePath(); ctx.fill();
-      }
-      // Top lit face
-      ctx.fillStyle = queen ? '#f59e0b' : (up ? '#282647' : '#881337');
-      ctx.strokeStyle = queen ? 'rgba(254,240,138,0.8)' : (up ? 'rgba(129,140,248,0.55)' : 'rgba(251,113,133,0.6)');
-      ctx.lineWidth = 1.2;
-      ctx.beginPath(); verts.forEach((v,i)=> i?ctx.lineTo(v[0],v[1]):ctx.moveTo(v[0],v[1])); ctx.closePath();
-      ctx.fill(); ctx.stroke();
-      // Center status gem
-      ctx.fillStyle = queen ? '#fef08a' : (up ? '#34d399' : '#fb7185');
-      ctx.beginPath(); ctx.arc(it.px, topY, queen?4.2:2.8, 0, Math.PI*2); ctx.fill();
-    }
-
-    // Animated 3D Orbiting Bees with ground shadows
-    const bees = compact ? 6 : 11;
-    for (let i = 0; i < bees; i++) {
-      const ang = S.animT * (1.1 + (i%3)*0.32) + i * 1.4;
-      const rad = rHex * (1.5 + (i%3)*1.15);
-      const bx = cx + Math.cos(ang) * rad;
-      const by = cy - rHex*1.1 + Math.sin(ang) * rad * 0.44 + Math.sin(S.animT*4.5 + i)*5;
-      const col = i%3===0 ? '#fbbf24' : (i%3===1 ? '#38bdf8' : '#c084fc');
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.beginPath(); ctx.ellipse(bx, by+22, 5, 2.2, 0, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = col;
-      ctx.beginPath(); ctx.arc(bx, by, compact?3.2:4.2, 0, Math.PI*2); ctx.fill();
-      // Fluttering wings
-      const flap = Math.sin(S.animT * 32 + i) * 3.5;
-      ctx.fillStyle = 'rgba(255,255,255,0.68)';
-      ctx.beginPath(); ctx.ellipse(bx-3, by-3+flap*0.3, 4, 2, -0.4, 0, Math.PI*2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(bx+3, by-3-flap*0.3, 4, 2, 0.4, 0, Math.PI*2); ctx.fill();
-    }
+function render3DHiveCanvasNow(c) {
+  if (!c || !c.isConnected || !S.nodes.length) return;
+  // FIXED: read immutable logical height from data-h (NEVER c.getAttribute('height')!), cap DPR <= 2!
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = c.getBoundingClientRect();
+  const w = Math.max(120, Math.round(rect.width || c.parentElement?.clientWidth || 640));
+  const h = Math.max(120, parseInt(c.dataset.h || '175', 10));
+  const targetW = Math.round(w * dpr);
+  const targetH = Math.round(h * dpr);
+  if (c.width !== targetW || c.height !== targetH) {
+    c.width = targetW;
+    c.height = targetH;
   }
-  requestAnimationFrame(draw3DHiveFrame);
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0b0a12';
+  ctx.fillRect(0, 0, w, h);
+
+  const compact = c.dataset.compact === '1';
+  const cx = w * 0.5, hy = h * (compact ? 0.30 : 0.33), cy = h * (compact ? 0.59 : 0.60);
+  const drift = Math.sin(S.animT * 0.45) * 24;
+
+  // Smooth radial aurora sky
+  const g1 = ctx.createRadialGradient(w*0.24+drift, h*0.2, 6, w*0.24+drift, h*0.2, w*0.44);
+  g1.addColorStop(0, 'rgba(109,40,217,0.32)'); g1.addColorStop(1, 'transparent');
+  ctx.fillStyle = g1; ctx.fillRect(0,0,w,h);
+  const g2 = ctx.createRadialGradient(w*0.76-drift*0.4, hy, 6, w*0.76-drift*0.4, hy, w*0.38);
+  g2.addColorStop(0, `rgba(245,158,11,${0.22 + S.burst*0.18})`); g2.addColorStop(1, 'transparent');
+  ctx.fillStyle = g2; ctx.fillRect(0,0,w,h);
+
+  // Perspective vanishing-point floor grid
+  ctx.strokeStyle = 'rgba(192,132,252,0.14)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, hy); ctx.lineTo(w, hy); ctx.stroke();
+  for (let i = 0; i <= 14; i++) {
+    const f = (i / 14) * 2 - 1;
+    ctx.strokeStyle = `rgba(129,140,248,${0.05 + (1-Math.abs(f))*0.07})`;
+    ctx.beginPath(); ctx.moveTo(cx + f*w*0.28, hy); ctx.lineTo(cx + f*w*1.15, h); ctx.stroke();
+  }
+  for (let r = 1; r <= 7; r++) {
+    const u = (r/7)**1.9;
+    const y = hy + u * (h - hy);
+    ctx.strokeStyle = `rgba(129,140,248,${0.04 + u*0.09})`;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+
+  // Extruded 3D Hex Prisms scaled by Device-Aware Reliability Weightage!
+  const rHex = compact ? Math.min(20, Math.max(13, h*0.105)) : Math.min(34, Math.max(20, h*0.095));
+  const items = S.nodes.slice(0, HEX_SPIRAL.length).map((n, idx) => {
+    const [q, r] = HEX_SPIRAL[idx];
+    const px = cx + rHex * Math.sqrt(3) * (q + r * 0.5);
+    const py = cy + rHex * 1.5 * r * 0.56;
+    return { n, idx, px, py };
+  }).sort((a,b) => a.py - b.py);
+
+  for (const it of items) {
+    const up = it.n.state === 'Alive';
+    const queen = it.idx === 0;
+    const wt = deviceWeight(it.n.device_profile);
+    const aging = isAgingDevice(it.n.device_profile);
+    const lift = up
+      ? (queen ? rHex*0.76 : rHex*(0.24 + wt*0.42) + Math.sin(S.animT*2+it.idx)*2.0)
+      : rHex*0.12;
+    const topY = it.py - lift;
+    const verts = [];
+    for (let k = 0; k < 6; k++) {
+      const a = Math.PI/6 + k * Math.PI/3;
+      verts.push([it.px + Math.cos(a)*rHex*0.92, topY + Math.sin(a)*rHex*0.92*0.56]);
+    }
+    // Extruded side walls
+    for (let k = 0; k < 3; k++) {
+      const a = verts[k], b = verts[(k+1)%6];
+      ctx.fillStyle = queen
+        ? (k===1?'#b45309':'#78350f')
+        : (!up ? '#4c0519' : aging ? (k===1?'#78350f':'#451a03') : (k===1?'#312e81':'#1e1b4b'));
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      ctx.lineTo(b[0], b[1]+lift); ctx.lineTo(a[0], a[1]+lift);
+      ctx.closePath(); ctx.fill();
+    }
+    // Top lit face
+    ctx.fillStyle = queen ? '#f59e0b' : (!up ? '#881337' : aging ? '#451a03' : '#282647');
+    ctx.strokeStyle = queen
+      ? 'rgba(254,240,138,0.85)'
+      : (!up ? 'rgba(251,113,133,0.65)' : aging ? 'rgba(251,191,36,0.75)' : 'rgba(129,140,248,0.58)');
+    ctx.lineWidth = 1.25;
+    ctx.beginPath(); verts.forEach((v,i)=> i?ctx.lineTo(v[0],v[1]):ctx.moveTo(v[0],v[1])); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Center status gem
+    ctx.fillStyle = queen ? '#fef08a' : (!up ? '#fb7185' : aging ? '#fbbf24' : '#34d399');
+    ctx.beginPath(); ctx.arc(it.px, topY, queen?4.2:2.9, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Animated 3D Orbiting Bees with Fluttering Wings & Ground Shadows
+  const bees = compact ? 6 : 12;
+  for (let i = 0; i < bees; i++) {
+    const speed = (1.1 + (i%3)*0.32) * (1 + S.migrationPulse * 1.4);
+    const ang = S.animT * speed + i * 1.35;
+    const rad = rHex * (1.5 + (i%3)*1.15);
+    const bx = cx + Math.cos(ang) * rad;
+    const by = cy - rHex*1.1 + Math.sin(ang) * rad * 0.44 + Math.sin(S.animT*4.5 + i)*5;
+    const col = i%3===0 ? '#fbbf24' : (i%3===1 ? '#38bdf8' : '#c084fc');
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath(); ctx.ellipse(bx, by+22, 5, 2.2, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(bx, by, compact?3.2:4.2, 0, Math.PI*2); ctx.fill();
+    const flap = Math.sin(S.animT * 32 + i) * 3.5;
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.beginPath(); ctx.ellipse(bx-3, by-3+flap*0.3, 4, 2, -0.4, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(bx+3, by-3-flap*0.3, 4, 2, 0.4, 0, Math.PI*2); ctx.fill();
+  }
 }
 
-refreshAll();
-setInterval(() => { if (!document.querySelector('.modal-backdrop.open')) refreshAll(); }, 5000);
-requestAnimationFrame(draw3DHiveFrame);
+function animLoop() {
+  S.animT += 0.016;
+  S.burst = Math.max(0, S.burst - 0.01);
+  S.migrationPulse = Math.max(0, S.migrationPulse - 0.008);
+  if (S.liveCanvas && S.liveCanvas.isConnected) {
+    render3DHiveCanvasNow(S.liveCanvas);
+  }
+  requestAnimationFrame(animLoop);
+}
+
+refreshAll(false);
+setInterval(() => {
+  if (!document.querySelector('.modal-backdrop.open') && S.uploadPct === null) {
+    refreshAll(true);
+  }
+}, 5000);
+requestAnimationFrame(animLoop);
 </script>
 </body>
 </html>
