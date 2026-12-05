@@ -9,7 +9,7 @@ use s3_fly_core::{
     VersioningState,
 };
 use s3_fly_server::build_router;
-use s3_fly_swarm::{HiveOrganism, OrganismStatus};
+use s3_fly_swarm::{GroupOverview, HiveOrganism, OrganismStatus};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,6 +36,8 @@ pub struct DesktopCore {
     pub next_host_seq: usize,
     pub next_bucket_seq: usize,
     pub next_obj_seq: usize,
+    pub next_group_seq: usize,
+    pub next_device_seq: usize,
 }
 
 impl DesktopCore {
@@ -131,6 +133,11 @@ impl DesktopCore {
             });
         }
 
+        // Seed a default Swarm Group bound to `hive-media` if none exist yet
+        if hive.list_groups().is_empty() {
+            let _ = hive.create_group("Personal Hive", Some("hive-media"));
+        }
+
         // Launch live S3 REST API + Swarm RPC + /_fly/* Control HTTP Server
         let app = build_router(Arc::clone(&hive), endpoint_url.clone());
         rt.spawn(async move {
@@ -145,6 +152,7 @@ impl DesktopCore {
 
         let host_count = hive.list_nodes().len();
         let bucket_count = hive.list_buckets().len();
+        let group_count = hive.list_groups().len();
         Self {
             rt,
             hive,
@@ -153,7 +161,123 @@ impl DesktopCore {
             next_host_seq: host_count,
             next_bucket_seq: bucket_count + 1,
             next_obj_seq: 1,
+            next_group_seq: group_count + 1,
+            next_device_seq: 1,
         }
+    }
+
+    pub fn list_groups(&self) -> Vec<GroupOverview> {
+        self.hive.list_groups()
+    }
+
+    pub fn create_next_group(&mut self) -> Result<GroupOverview, String> {
+        let names = [
+            "Family Cloud",
+            "Studio Assets",
+            "Team Vault",
+            "Travel Media",
+            "Work Archive",
+        ];
+        let idx = self.next_group_seq.saturating_sub(1);
+        let name = if idx < names.len() {
+            names[idx].to_string()
+        } else {
+            format!("Swarm Group {:02}", self.next_group_seq)
+        };
+        self.next_group_seq += 1;
+        self.hive
+            .create_group(&name, None)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn spawn_join_group_magnet(
+        &self,
+        magnet_uri: String,
+    ) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: "Joining BitTorrent Swarm Group...".into(),
+                detail: "Authenticating magnet secret, pulling 16 KiB metadata torrent & syncing pieces...".into(),
+                fraction: 0.4,
+            });
+            let res = hive
+                .join_group_by_magnet(&magnet_uri)
+                .await
+                .map(|ov| {
+                    format!(
+                        "Joined '{}' ({} pieces synced · {:.0}% seeding)",
+                        ov.group.name, ov.total_pieces, ov.local_seed_percent
+                    )
+                })
+                .map_err(|e| e.to_string());
+            *transfer.write() = None;
+            let _ = tx.send(res);
+        });
+        rx
+    }
+
+    pub fn spawn_add_group_device(
+        &mut self,
+        group_id: String,
+    ) -> oneshot::Receiver<Result<String, String>> {
+        let names = ["MacBook-Air", "Studio-iMac", "Linux-NAS", "Home-Mini", "Edge-Box"];
+        let label = format!(
+            "{}-{}",
+            names[(self.next_device_seq.saturating_sub(1)) % names.len()],
+            self.next_device_seq
+        );
+        self.next_device_seq += 1;
+
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        let transfer = Arc::clone(&self.transfer);
+        self.rt.spawn(async move {
+            *transfer.write() = Some(TransferProgress {
+                title: format!("Connecting '{label}' to group swarm..."),
+                detail: "Replicating metadata torrent & rarest-first pieces onto new device...".into(),
+                fraction: 0.5,
+            });
+            let res = hive
+                .add_local_device_to_group(&group_id, &label)
+                .await
+                .map(|ov| {
+                    format!(
+                        "Device '{label}' joined '{}' ({} devices seeding {} pieces)",
+                        ov.group.name,
+                        ov.group.devices.len(),
+                        ov.total_pieces
+                    )
+                })
+                .map_err(|e| e.to_string());
+            *transfer.write() = None;
+            let _ = tx.send(res);
+        });
+        rx
+    }
+
+    pub fn spawn_sync_group(&self, group_id: String) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        self.rt.spawn(async move {
+            let res = hive
+                .sync_group(&group_id)
+                .await
+                .map(|ov| {
+                    format!(
+                        "Synced '{}' (rev #{} · info_hash {}.. · {} devices)",
+                        ov.group.name,
+                        ov.group.metadata_torrent.revision,
+                        &ov.group.metadata_torrent.metadata_info_hash[..8],
+                        ov.group.devices.len()
+                    )
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        rx
     }
 
     pub fn active_transfer(&self) -> Option<TransferProgress> {

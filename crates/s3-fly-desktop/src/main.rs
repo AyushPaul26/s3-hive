@@ -12,7 +12,7 @@ use gpui::{
     WindowBounds, WindowOptions,
 };
 use s3_fly_core::{BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent};
-use s3_fly_swarm::OrganismStatus;
+use s3_fly_swarm::{GroupOverview, OrganismStatus};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,7 @@ pub enum UserMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
     Buckets,
+    Groups,
     Hive,
     Cortex,
     Immune,
@@ -52,6 +53,7 @@ pub struct S3FlyDesktopApp {
     pub nodes: Vec<NodeInfo>,
     pub buckets: Vec<BucketConfig>,
     pub objects: Vec<ObjectMetadata>,
+    pub groups: Vec<GroupOverview>,
     pub events: Vec<OrganismEvent>,
     pub toast_message: String,
     pub toast_is_error: bool,
@@ -69,6 +71,7 @@ impl S3FlyDesktopApp {
             .map(|b| b.name.clone())
             .unwrap_or_else(|| "hive-media".to_string());
         let objects = core.list_objects(&selected_bucket);
+        let groups = core.list_groups();
 
         let app = Self {
             core,
@@ -80,6 +83,7 @@ impl S3FlyDesktopApp {
             nodes,
             buckets,
             objects,
+            groups,
             events,
             toast_message: "Your hive is online and protecting your files".to_string(),
             toast_is_error: false,
@@ -147,6 +151,7 @@ impl S3FlyDesktopApp {
             }
         }
         self.objects = self.core.list_objects(&self.selected_bucket);
+        self.groups = self.core.list_groups();
         self.events = events;
     }
 
@@ -470,6 +475,99 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
+    // BitTorrent Swarm Group Actions
+    // =========================================================================
+
+    pub(crate) fn action_create_group(&mut self, cx: &mut Context<Self>) {
+        match self.core.create_next_group() {
+            Ok(ov) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(ov.magnet_uri.clone()));
+                self.set_toast(
+                    format!(
+                        "Created group '{}' & copied s3fly:// invite link to clipboard",
+                        ov.group.name
+                    ),
+                    false,
+                );
+            }
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub(crate) fn action_join_group_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let clip_text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let trimmed = clip_text.trim().to_string();
+        if !trimmed.starts_with("s3fly://join?") && !trimmed.starts_with("magnet:?") {
+            self.set_toast(
+                "Copy a 's3fly://join?...' group invite link from another device first, then click Join",
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        let rx = self.core.spawn_join_group_magnet(trimmed);
+        self.set_toast("Connecting to group peers & pulling BitTorrent metadata...", false);
+        cx.notify();
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn action_add_group_device(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let rx = self.core.spawn_add_group_device(group_id.to_string());
+        self.set_toast("Connecting new device & syncing group pieces...", false);
+        cx.notify();
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn action_sync_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let rx = self.core.spawn_sync_group(group_id.to_string());
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    // =========================================================================
     // Unified Sleek macOS Sidebar (adapts cleanly between Simple & Tech modes)
     // =========================================================================
 
@@ -477,6 +575,7 @@ impl S3FlyDesktopApp {
         let nav_items: Vec<(NavTab, &'static str, String)> = if self.is_tech() {
             vec![
                 (NavTab::Buckets, "Files & Buckets", format!("{}", self.status.object_count)),
+                (NavTab::Groups, "Swarm Groups", format!("{}", self.groups.len())),
                 (
                     NavTab::Hive,
                     "Swarm Colony",
@@ -498,6 +597,7 @@ impl S3FlyDesktopApp {
         } else {
             vec![
                 (NavTab::Buckets, "My Files", format!("{}", self.status.object_count)),
+                (NavTab::Groups, "Groups & Devices", format!("{}", self.groups.len())),
                 (
                     NavTab::Hive,
                     "Live Hive",
@@ -798,6 +898,24 @@ impl S3FlyDesktopApp {
                     format_bytes(self.objects.iter().map(|o| o.size).sum())
                 ),
             ),
+            NavTab::Groups => (
+                if self.is_tech() {
+                    "Swarm Groups (BitTorrent-S3)".into()
+                } else {
+                    "Groups & Devices".into()
+                },
+                if self.is_tech() {
+                    format!(
+                        "{} groups · content-addressed 16 KiB MetadataTorrents, PEX & bitfields",
+                        self.groups.len()
+                    )
+                } else {
+                    format!(
+                        "{} private group(s) · invite any device with a single link to sync automatically",
+                        self.groups.len()
+                    )
+                },
+            ),
             NavTab::Hive => {
                 if self.is_tech() {
                     (
@@ -893,6 +1011,45 @@ impl S3FlyDesktopApp {
                         }))
                         .child("↑ Upload Files"),
                 );
+            }
+            NavTab::Groups => {
+                right_actions = right_actions
+                    .child(
+                        div()
+                            .id("hdr-join-clip")
+                            .cursor_pointer()
+                            .px_3()
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(SURFACE_CARD))
+                            .hover(|s| s.bg(rgb(SURFACE_RAISED)))
+                            .border_1()
+                            .border_color(rgb(BORDER_STRONG))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(INK_PRIMARY))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_join_group_from_clipboard(cx);
+                            }))
+                            .child("Join from Clipboard"),
+                    )
+                    .child(
+                        div()
+                            .id("hdr-create-group")
+                            .cursor_pointer()
+                            .px_4()
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(ACCENT_PRIMARY))
+                            .hover(|s| s.bg(rgb(ACCENT_PRIMARY_HOVER)))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_create_group(cx);
+                            }))
+                            .child("+ Create Group"),
+                    );
             }
             NavTab::Hive => {
                 if self.is_tech() {
@@ -1069,6 +1226,7 @@ impl Render for S3FlyDesktopApp {
 
         stage = match self.active_tab {
             NavTab::Buckets => stage.child(self.render_buckets_view(cx)),
+            NavTab::Groups => stage.child(self.render_groups_view(cx)),
             NavTab::Hive => stage.child(self.render_hive_view(cx)),
             NavTab::Cortex => stage.child(self.render_cortex_view(cx)),
             NavTab::Immune => stage.child(self.render_immune_view(cx)),

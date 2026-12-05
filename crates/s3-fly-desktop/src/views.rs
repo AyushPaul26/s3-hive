@@ -840,6 +840,421 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
+    // VIEW 1B: BitTorrent-Style Swarm Groups (Magnet Invites, Metadata Torrents & Devices)
+    // =========================================================================
+    pub(crate) fn render_groups_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tech = self.is_tech();
+        let mut page = div().flex().flex_col().gap_5().w_full();
+
+        if let Some(tp) = self.core.active_transfer() {
+            page = page.child(
+                panel()
+                    .px_4()
+                    .py_3()
+                    .gap_2()
+                    .border_color(rgba(TINT_INDIGO_BD))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child(tp.title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_MUTED))
+                                    .child(format!("{:.0}%", tp.fraction * 100.0)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(INK_SECONDARY))
+                            .child(tp.detail),
+                    )
+                    .child(progress_meter(tp.fraction, ACCENT_PRIMARY)),
+            );
+        }
+
+        // How it works banner (calm & crystal clear)
+        page = page.child(
+            panel()
+                .px_5()
+                .py_4()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child(if tech {
+                                    "BitTorrent-Style S3 Groups (Decentralized Metadata Torrents)"
+                                } else {
+                                    "Private Peer-to-Peer Groups"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .child(if tech {
+                                    "Every group encrypts buckets with its own AES-256-GCM secret, chunks metadata into 16 KiB BLAKE3 torrent pieces (info_hash), and syncs across joined devices via PEX, Bitfields & rarest-first seeding."
+                                } else {
+                                    "Create a group and share its private invite link with your other Macs or friends. Any device that joins automatically syncs and helps keep every file fast and safe."
+                                }),
+                        ),
+                )
+                .child(soft_chip(
+                    if tech { "BEP-9 + PEX + LPD" } else { "End-to-End Private" },
+                    TINT_AMBER_BG,
+                    TINT_AMBER_BD,
+                    SEM_AMBER,
+                )),
+        );
+
+        if self.groups.is_empty() {
+            return page.child(
+                panel().p_6().items_center().gap_2().child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(INK_SECONDARY))
+                        .child("No groups yet. Click '+ Create Group' above to start a swarm group."),
+                ),
+            );
+        }
+
+        for (gidx, ov) in self.groups.iter().enumerate() {
+            let g = &ov.group;
+            let gid_add = g.id.clone();
+            let gid_sync = g.id.clone();
+            let magnet_copy = ov.magnet_uri.clone();
+            let primary_bucket = g
+                .buckets
+                .first()
+                .cloned()
+                .unwrap_or_else(|| self.selected_bucket.clone());
+            let b_open = primary_bucket.clone();
+
+            let short_info = &g.metadata_torrent.metadata_info_hash
+                [..12.min(g.metadata_torrent.metadata_info_hash.len())];
+
+            let mut card = panel()
+                .p_5()
+                .gap_4()
+                .child(
+                    // Group Title + Action Buttons Row
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(SEM_AMBER)))
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(g.name.clone()),
+                                )
+                                .child(soft_chip(
+                                    format!("Seeding {:.0}%", ov.local_seed_percent),
+                                    TINT_GREEN_BG,
+                                    TINT_GREEN_BD,
+                                    SEM_GREEN,
+                                ))
+                                .child(neutral_chip(format!(
+                                    "{} device{}",
+                                    g.devices.len(),
+                                    if g.devices.len() == 1 { "" } else { "s" }
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-open-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded(px(7.0))
+                                        .bg(rgb(SURFACE_RAISED))
+                                        .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .text_xs()
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_bucket = b_open.clone();
+                                            this.active_tab = NavTab::Buckets;
+                                            this.refresh();
+                                            cx.notify();
+                                        }))
+                                        .child("Open Files"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-dev-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded(px(7.0))
+                                        .bg(rgb(SURFACE_RAISED))
+                                        .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .text_xs()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_add_group_device(&gid_add, cx);
+                                        }))
+                                        .child("+ Add Device"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-sync-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded(px(7.0))
+                                        .bg(rgb(SURFACE_RAISED))
+                                        .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .text_xs()
+                                        .text_color(rgb(SEM_CYAN))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_sync_group(&gid_sync, cx);
+                                        }))
+                                        .child("Sync"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-copy-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded(px(7.0))
+                                        .bg(rgba(TINT_AMBER_BG))
+                                        .hover(|s| s.bg(rgba(TINT_AMBER_BD)))
+                                        .border_1()
+                                        .border_color(rgba(TINT_AMBER_BD))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(SEM_AMBER))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_copy_text(
+                                                magnet_copy.clone(),
+                                                "Copied s3fly:// group invite link to clipboard",
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Copy Invite Link"),
+                                ),
+                        ),
+                );
+
+            // BitTorrent Metadata Torrent Strip (Pro/Tech shows info_hash, rev, pieces; Simple shows clean invite well)
+            if tech {
+                card = card.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(SEM_CYAN))
+                                        .child(format!(
+                                            "metadata_info_hash: {short_info}..  ·  rev #{}  ·  bucket: {}",
+                                            g.metadata_torrent.revision, primary_bucket
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(format!(
+                                            "{} meta pieces (16 KiB) · {} object shards · min replicas: {}",
+                                            ov.metadata_pieces,
+                                            ov.object_pieces,
+                                            ov.rarest_piece_replicas
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .child(ov.magnet_uri.clone()),
+                        ),
+                );
+            } else {
+                card = card.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .child(format!(
+                                    "Shared space: '{}'  ·  Invite link ready to copy for your other devices",
+                                    primary_bucket
+                                )),
+                        )
+                        .child(soft_chip(
+                            format!("{} synced pieces", ov.total_pieces),
+                            TINT_INDIGO_BG,
+                            TINT_INDIGO_BD,
+                            0x818cf8,
+                        )),
+                );
+            }
+
+            // Connected Devices & BitTorrent Piece Bitfields List
+            let mut dev_list = div().flex().flex_col().gap_2().child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK_MUTED))
+                    .child(if tech {
+                        "SWARM PEERS & PIECE BITFIELDS (PEX)"
+                    } else {
+                        "DEVICES IN THIS GROUP"
+                    }),
+            );
+
+            for dev in g.devices.values() {
+                let ratio = dev.seed_ratio(ov.total_pieces);
+                let pct = ratio * 100.0;
+                dev_list = dev_list.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .w(px(7.0))
+                                                .h(px(7.0))
+                                                .rounded_full()
+                                                .bg(rgb(if dev.online {
+                                                    SEM_GREEN
+                                                } else {
+                                                    SEM_RED
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(INK_PRIMARY))
+                                                .child(dev.device_name.clone()),
+                                        )
+                                        .child(neutral_chip(if dev.is_local {
+                                            "This Mac / LAN".to_string()
+                                        } else {
+                                            dev.addr.clone()
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(if pct >= 99.0 {
+                                            SEM_GREEN
+                                        } else {
+                                            SEM_AMBER
+                                        }))
+                                        .child(if tech {
+                                            format!(
+                                                "{:.0}% Seeding ({}/{} pieces)",
+                                                pct,
+                                                dev.have_pieces.len().min(ov.total_pieces),
+                                                ov.total_pieces
+                                            )
+                                        } else if pct >= 99.0 {
+                                            "Synced & Seeding".to_string()
+                                        } else {
+                                            format!("Syncing {:.0}%", pct)
+                                        }),
+                                ),
+                        )
+                        .child(progress_meter(
+                            ratio,
+                            if pct >= 99.0 { SEM_GREEN } else { SEM_AMBER },
+                        )),
+                );
+            }
+
+            card = card.child(dev_list);
+            page = page.child(card);
+        }
+
+        page
+    }
+
+    // =========================================================================
     // VIEW 2: Live Hive (Simple serene overview OR Pro Swarm Colony + Chaos Lab)
     // =========================================================================
     pub(crate) fn render_hive_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
