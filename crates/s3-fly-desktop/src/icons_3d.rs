@@ -1,5 +1,5 @@
 use crate::theme::*;
-use gpui::{canvas, div, point, prelude::*, px, rgb, rgba, FontWeight, IntoElement, PathBuilder, Pixels, Point, Window};
+use gpui::{canvas, point, prelude::*, px, rgba, IntoElement, PathBuilder, Pixels, Point, Window};
 use std::f32::consts::TAU;
 
 /// JetBrains Toolbox–inspired **3D Isometric Shaded Cube Brand Mark** rendered on Apple Metal.
@@ -53,57 +53,19 @@ pub fn render_3d_hive_cube(t: f32) -> impl IntoElement {
     .flex_shrink_0()
 }
 
-/// JetBrains Toolbox–inspired **3D Layered Stacked-Card Icon** (`PyCharm` / `All Products Pack` style).
-/// Renders two offset luminous colored plates peeking behind a crisp dark obsidian front tile with
-/// a bold typographic monogram!
-pub fn render_3d_layered_badge(label: &'static str, back_rgb: u32, mid_rgb: u32) -> impl IntoElement {
-    div()
-        .relative()
-        .w(px(38.0))
-        .h(px(38.0))
-        .flex_shrink_0()
-        // Back luminous layer (top-right offset)
-        .child(
-            div()
-                .absolute()
-                .top(px(0.0))
-                .right(px(0.0))
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded(px(7.0))
-                .bg(rgb(back_rgb)),
-        )
-        // Mid accent layer (bottom-left offset)
-        .child(
-            div()
-                .absolute()
-                .bottom(px(0.0))
-                .left(px(0.0))
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded(px(7.0))
-                .bg(rgb(mid_rgb)),
-        )
-        // Front sculpted obsidian card with specular rim & crisp monogram
-        .child(
-            div()
-                .absolute()
-                .top(px(5.0))
-                .left(px(5.0))
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(7.0))
-                .bg(rgb(0x11101d))
-                .border_1()
-                .border_color(rgba(0xffffff38))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(INK_PRIMARY))
-                .child(label),
-        )
+/// Clean Apple-style rounded squircle icon tile unified across Everyday, Standard & Pro.
+pub fn render_3d_layered_badge(label: &'static str, _back_rgb: u32, _mid_rgb: u32) -> impl IntoElement {
+    let (bg_rgba, ink_rgb) = match label {
+        "DIR" => (APPLE_BLUE_TINT, APPLE_BLUE),
+        "GRP" => (APPLE_AMBER_TINT, APPLE_AMBER),
+        "IMG" => (APPLE_VIOLET_TINT, APPLE_VIOLET),
+        "VID" | "PDF" => (APPLE_RED_TINT, APPLE_RED),
+        "AUD" | "ARC" => (APPLE_AMBER_TINT, APPLE_AMBER),
+        "TXT" => (APPLE_GREEN_TINT, APPLE_GREEN),
+        "DAT" => (APPLE_BLUE_TINT, APPLE_BLUE),
+        _ => (0x0000000c, LIGHT_INK_SECONDARY),
+    };
+    light_icon_tile(label, bg_rgba, ink_rgb)
 }
 
 /// MongoDB Compass × Apple Arcade–inspired **3D Floating Isometric Vault Prism Sculpture**
@@ -190,8 +152,7 @@ pub fn render_3d_upload_prism(t: f32) -> impl IntoElement {
     .flex_shrink_0()
 }
 
-/// Atmospheric Apple Arcade / JetBrains Toolbox velvet aurora glow strip painted across the top
-/// of the window behind the floating frosted glass navigation pill.
+#[allow(dead_code)]
 pub fn render_top_aurora_wash(t: f32) -> impl IntoElement {
     canvas(
         |bounds, _, _| bounds,

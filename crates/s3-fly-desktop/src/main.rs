@@ -6,7 +6,7 @@ mod theme;
 mod views;
 
 use crate::hive_canvas::HiveCellSnapshot;
-use crate::icons_3d::{render_3d_hive_cube, render_top_aurora_wash};
+use crate::icons_3d::render_3d_hive_cube;
 use crate::state::DesktopCore;
 use crate::theme::*;
 use gpui::{
@@ -757,7 +757,7 @@ impl S3FlyDesktopApp {
     pub fn action_submit_vault_recover(&mut self, cx: &mut Context<Self>) {
         let phrase = self.input_vault_phrase.trim().to_string();
         if phrase.len() < 8 {
-            self.set_toast("Enter your 8-word Private Vault recovery phrase", true);
+            self.set_toast("Enter your 16-word Private Vault recovery phrase", true);
             cx.notify();
             return;
         }
@@ -1770,17 +1770,15 @@ impl S3FlyDesktopApp {
             ]
         };
 
-        // Crisp segmented top navigation bar
+        // Crisp Apple-style segmented top navigation bar
         let mut glass_pill = div()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(2.0))
             .p(px(3.0))
-            .rounded(px(10.0))
+            .rounded_full()
             .bg(rgb(SURFACE_WELL))
-            .border_1()
-            .border_color(rgba(RIM_SUBTLE))
             .flex_shrink_0();
 
         for (tab, label) in tabs {
@@ -1790,14 +1788,14 @@ impl S3FlyDesktopApp {
                     .id(SharedString::from(format!("pill-nav-{label}")))
                     .cursor_pointer()
                     .px(px(13.0))
-                    .py(px(6.0))
-                    .rounded(px(7.0))
+                    .py(px(5.0))
+                    .rounded_full()
                     .bg(if active {
-                        rgb(SURFACE_ELEVATED).into()
+                        rgb(SURFACE_CARD).into()
                     } else {
                         rgba(0x00000000)
                     })
-                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                    .hover(|s| s.text_color(rgb(INK_PRIMARY)))
                     .text_xs()
                     .whitespace_nowrap()
                     .font_weight(if active {
@@ -1822,10 +1820,8 @@ impl S3FlyDesktopApp {
             .items_center()
             .gap(px(2.0))
             .p(px(3.0))
-            .rounded(px(9.0))
+            .rounded_full()
             .bg(rgb(SURFACE_WELL))
-            .border_1()
-            .border_color(rgba(RIM_SUBTLE))
             .flex_shrink_0();
         for (m, lbl, id) in [
             (UserMode::Everyday, "Everyday", "seg-mode-everyday"),
@@ -1837,11 +1833,11 @@ impl S3FlyDesktopApp {
                 div()
                     .id(id)
                     .cursor_pointer()
-                    .px(px(9.0))
-                    .py(px(4.0))
-                    .rounded(px(6.0))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded_full()
                     .bg(if act {
-                        rgb(SURFACE_ELEVATED).into()
+                        rgb(SURFACE_CARD).into()
                     } else {
                         rgba(0x00000000)
                     })
@@ -1869,13 +1865,11 @@ impl S3FlyDesktopApp {
                 div()
                     .id("top-search-trigger")
                     .cursor_pointer()
-                    .px(px(10.0))
+                    .px(px(12.0))
                     .py(px(6.0))
-                    .rounded(px(8.0))
-                    .bg(rgba(GLASS_BTN_BG))
-                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(RIM_MEDIUM)))
-                    .border_1()
-                    .border_color(rgba(RIM_SUBTLE))
+                    .rounded_full()
+                    .bg(rgb(SURFACE_WELL))
+                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1892,7 +1886,9 @@ impl S3FlyDesktopApp {
                             .px(px(5.0))
                             .py(px(1.0))
                             .rounded(px(4.0))
-                            .bg(rgba(GLASS_BTN_HOVER))
+                            .bg(rgb(SURFACE_CARD))
+                            .border_1()
+                            .border_color(rgba(RIM_SUBTLE))
                             .text_color(rgb(INK_MUTED))
                             .child("⌘K"),
                     ),
@@ -1901,13 +1897,11 @@ impl S3FlyDesktopApp {
                 div()
                     .id("top-open-web-ui")
                     .cursor_pointer()
-                    .px(px(10.0))
+                    .px(px(12.0))
                     .py(px(6.0))
-                    .rounded(px(8.0))
-                    .bg(rgba(GLASS_BTN_BG))
-                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)).border_color(rgba(RIM_MEDIUM)))
-                    .border_1()
-                    .border_color(rgba(RIM_SUBTLE))
+                    .rounded_full()
+                    .bg(rgb(SURFACE_WELL))
+                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
                     .text_xs()
                     .whitespace_nowrap()
                     .font_weight(FontWeight::MEDIUM)
@@ -1942,18 +1936,19 @@ impl S3FlyDesktopApp {
                     div()
                         .id("top-upload-cta")
                         .cursor_pointer()
-                        .px(px(14.0))
+                        .px(px(15.0))
                         .py(px(7.0))
-                        .rounded(px(9.0))
+                        .rounded_full()
                         .bg(rgb(ACCENT_BLUE))
                         .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
                         .text_xs()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK_PRIMARY))
+                        .text_color(rgb(INK_ON_ACCENT))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.action_pick_and_upload_files(cx);
                         }))
-                        .child("↑ Upload Files"),
+                        .child("+ Upload"),
                 );
             }
             NavTab::Groups => {
@@ -1961,14 +1956,15 @@ impl S3FlyDesktopApp {
                     div()
                         .id("top-new-group-cta")
                         .cursor_pointer()
-                        .px(px(14.0))
+                        .px(px(15.0))
                         .py(px(7.0))
-                        .rounded(px(9.0))
+                        .rounded_full()
                         .bg(rgb(ACCENT_BLUE))
                         .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
                         .text_xs()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK_PRIMARY))
+                        .text_color(rgb(INK_ON_ACCENT))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.action_create_group(cx);
                         }))
@@ -1981,14 +1977,15 @@ impl S3FlyDesktopApp {
                         div()
                             .id("top-add-host-cta")
                             .cursor_pointer()
-                            .px(px(14.0))
+                            .px(px(15.0))
                             .py(px(7.0))
-                            .rounded(px(9.0))
+                            .rounded_full()
                             .bg(rgb(ACCENT_BLUE))
                             .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
                             .text_xs()
+                            .whitespace_nowrap()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_PRIMARY))
+                            .text_color(rgb(INK_ON_ACCENT))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.action_hot_add_host(cx);
                             }))
@@ -1999,14 +1996,15 @@ impl S3FlyDesktopApp {
                         div()
                             .id("top-heal-cta")
                             .cursor_pointer()
-                            .px(px(14.0))
+                            .px(px(15.0))
                             .py(px(7.0))
-                            .rounded(px(9.0))
+                            .rounded_full()
                             .bg(rgb(ACCENT_BLUE))
                             .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
                             .text_xs()
+                            .whitespace_nowrap()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK_PRIMARY))
+                            .text_color(rgb(INK_ON_ACCENT))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.action_heal_swarm(cx);
                             }))
@@ -2019,14 +2017,15 @@ impl S3FlyDesktopApp {
                     div()
                         .id("top-evolve-cta")
                         .cursor_pointer()
-                        .px(px(14.0))
+                        .px(px(15.0))
                         .py(px(7.0))
-                        .rounded(px(9.0))
+                        .rounded_full()
                         .bg(rgb(ACCENT_BLUE))
                         .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
                         .text_xs()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK_PRIMARY))
+                        .text_color(rgb(INK_ON_ACCENT))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.action_evolve_cortex(cx);
                         }))
@@ -2036,7 +2035,7 @@ impl S3FlyDesktopApp {
             _ => {}
         }
 
-        let mut top_bar = div()
+        let top_bar = div()
             .relative()
             .w_full()
             .h(px(58.0))
@@ -2045,15 +2044,6 @@ impl S3FlyDesktopApp {
             .border_b_1()
             .border_color(rgba(RIM_SUBTLE))
             .overflow_hidden();
-
-        if !ev {
-            top_bar = top_bar.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(render_top_aurora_wash(self.anim_time())),
-            );
-        }
 
         top_bar.child(
             div()
@@ -2176,7 +2166,11 @@ impl S3FlyDesktopApp {
                                         FontWeight::NORMAL
                                     })
                                     .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
-                                    .child(b.name.clone()),
+                                    .child(if self.is_tech() {
+                                        b.name.clone()
+                                    } else {
+                                        humanize_space_name(&b.name)
+                                    }),
                             ),
                     )
                     .child(
@@ -2347,14 +2341,14 @@ impl S3FlyDesktopApp {
                         .cursor_pointer()
                         .px_3()
                         .py(px(6.0))
-                        .rounded(px(7.0))
+                        .rounded_full()
                         .bg(rgb(ACCENT_BLUE))
                         .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
                         .flex()
                         .justify_center()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK_PRIMARY))
+                        .text_color(rgb(INK_ON_ACCENT))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.action_revive_all_and_heal(cx);
                         }))
@@ -2366,10 +2360,11 @@ impl S3FlyDesktopApp {
             div()
                 .m_3()
                 .p_3()
-                .rounded(px(12.0))
+                .rounded(px(14.0))
                 .bg(rgb(SURFACE_CARD))
                 .border_1()
                 .border_color(rgba(RIM_SUBTLE))
+                .shadow(light_card_shadows())
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
@@ -2631,10 +2626,10 @@ impl S3FlyDesktopApp {
 
     fn render_status_bar(&self) -> impl IntoElement {
         div()
-            .h(px(34.0))
+            .h(px(32.0))
             .flex_shrink_0()
             .px_6()
-            .bg(rgb(VOID_BASE))
+            .bg(rgb(SURFACE_RAIL))
             .border_t_1()
             .border_color(rgba(RIM_SUBTLE))
             .flex()
@@ -2725,12 +2720,18 @@ impl S3FlyDesktopApp {
             .gap_2();
 
         let sr = &self.search_results;
-        let has_any = !sr.files.is_empty()
+        let ev = self.is_everyday();
+        let visible_files: Vec<_> = sr
+            .files
+            .iter()
+            .filter(|f| !ev || !f.name.ends_with(".shard"))
+            .collect();
+        let has_any = !visible_files.is_empty()
             || !sr.folders.is_empty()
             || !sr.buckets.is_empty()
             || !sr.groups.is_empty();
 
-        if !sr.files.is_empty() {
+        if !visible_files.is_empty() {
             results = results.child(
                 div()
                     .px_2()
@@ -2739,30 +2740,42 @@ impl S3FlyDesktopApp {
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(INK_MUTED))
-                    .child(format!("FILES ({})", sr.files.len())),
+                    .child(format!("FILES ({})", visible_files.len())),
             );
-            for (idx, f) in sr.files.iter().take(10).enumerate() {
+            for (idx, f) in visible_files.iter().take(12).enumerate() {
                 let b = f.bucket.clone();
                 let folder = f.folder.clone();
                 let key = f.key.clone();
                 let f_scope = f.storage_scope;
                 let (v_lbl, v_bg, v_bd, v_ink) = match f.storage_scope {
                     StorageVisibility::PrivateVault => {
-                        ("Private · Only Me", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
+                        ("Private", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
                     }
                     StorageVisibility::LocalOnly => ("Local", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN),
                     StorageVisibility::Common => {
                         ("Common", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
                     }
                 };
+                let (ft_lbl, ft_bg, ft_ink) = light_file_style(&f.name);
+                let loc = if ev {
+                    if f.folder.is_empty() {
+                        humanize_space_name(&f.bucket)
+                    } else {
+                        format!("{}/{}", humanize_space_name(&f.bucket), f.folder)
+                    }
+                } else {
+                    format!("{}/{}", f.bucket, f.folder)
+                };
                 results = results.child(
                     div()
                         .id(SharedString::from(format!("sr-file-{idx}")))
                         .cursor_pointer()
+                        .w_full()
+                        .min_w_0()
                         .flex_shrink_0()
                         .px_3()
                         .py_2()
-                        .rounded(px(9.0))
+                        .rounded(px(11.0))
                         .hover(|s| s.bg(rgba(TINT_BLUE_BG)))
                         .flex()
                         .flex_row()
@@ -2778,26 +2791,36 @@ impl S3FlyDesktopApp {
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap(px(2.0))
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
                                 .flex_1()
                                 .min_w_0()
+                                .child(light_icon_tile(ft_lbl, ft_bg, ft_ink))
                                 .child(
                                     div()
-                                        .w_full()
-                                        .truncate()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(INK_PRIMARY))
-                                        .child(f.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(rgb(INK_MUTED))
-                                        .child(format!("{}/{}", f.bucket, f.folder)),
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .truncate()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(INK_PRIMARY))
+                                                .child(f.name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .truncate()
+                                                .text_xs()
+                                                .text_color(rgb(INK_MUTED))
+                                                .child(loc),
+                                        ),
                                 ),
                         )
                         .child(
@@ -3002,7 +3025,7 @@ impl S3FlyDesktopApp {
             .id("search-backdrop")
             .absolute()
             .inset_0()
-            .bg(rgba(0x06050ccc))
+            .bg(rgba(0x1d1d1f5c))
             .flex()
             .flex_col()
             .items_center()
@@ -3018,7 +3041,7 @@ impl S3FlyDesktopApp {
                     .rounded(px(18.0))
                     .bg(rgb(SURFACE_CARD))
                     .border_1()
-                    .border_color(rgba(RIM_MEDIUM))
+                    .border_color(rgba(RIM_SUBTLE))
                     .shadow(float_shadows())
                     .overflow_hidden()
                     .flex()
@@ -3032,7 +3055,7 @@ impl S3FlyDesktopApp {
                             .px_5()
                             .py_4()
                             .flex_shrink_0()
-                            .bg(rgb(SURFACE_WELL))
+                            .bg(rgb(SURFACE_CARD))
                             .border_b_1()
                             .border_color(rgba(RIM_SUBTLE))
                             .flex()
@@ -3148,7 +3171,7 @@ impl Render for S3FlyDesktopApp {
             .min_w_0()
             .min_h_0()
             .child(stage);
-        if !ev {
+        if self.is_tech() {
             main_col = main_col.child(self.render_status_bar());
         }
 

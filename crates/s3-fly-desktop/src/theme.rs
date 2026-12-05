@@ -1,12 +1,11 @@
 use gpui::{div, point, prelude::*, px, rgb, rgba, BoxShadow, Div, FontWeight};
 
 // =============================================================================
-// S3-Hive Dual Design System
-// 1. Everyday Mode: Apple HIG Daylight (macOS Sequoia Finder / iCloud Drive)
-// 2. Standard & Pro Modes: Apple Dark / Linear Pro Charcoal
+// S3-Hive Unified Apple HIG Daylight Design System
+// Shared across Everyday, Standard, and Pro modes (macOS Sequoia / iCloud clarity)
 // =============================================================================
 
-// --- Apple HIG Daylight Palette (Everyday Non-Tech View) ---
+// --- Apple HIG Daylight Palette (Everyday View Tokens) ---
 pub const LIGHT_CANVAS: u32 = 0xf5f5f7;
 pub const LIGHT_SIDEBAR: u32 = 0xfbfbfd;
 pub const LIGHT_CARD: u32 = 0xffffff;
@@ -34,60 +33,52 @@ pub const APPLE_VIOLET: u32 = 0x7d4cdb;
 pub const APPLE_VIOLET_TINT: u32 = 0xaf52de1a;
 pub const APPLE_CYAN: u32 = 0x007aff;
 
-// --- Apple Dark / Linear Pro Palette (Standard & Pro Views) ---
-pub const VOID_BASE: u32 = 0x0a0b0e;
-pub const SURFACE_RAIL: u32 = 0x111217;
-pub const SURFACE_CANVAS: u32 = 0x0d0e12;
-pub const SURFACE_CARD: u32 = 0x16181f;
-pub const SURFACE_ELEVATED: u32 = 0x1e212b;
-pub const SURFACE_WELL: u32 = 0x0e1015;
+// --- Unified Apple HIG Daylight Tokens (Standard & Pro Views) ---
+pub const HIVE_STAGE_BG: u32 = 0x0b0d14;
+pub const SURFACE_RAIL: u32 = LIGHT_SIDEBAR;
+pub const SURFACE_CANVAS: u32 = LIGHT_CANVAS;
+pub const SURFACE_CARD: u32 = LIGHT_CARD;
+pub const SURFACE_ELEVATED: u32 = LIGHT_HOVER;
+pub const SURFACE_WELL: u32 = LIGHT_WELL;
 
-pub const GLASS_BTN_BG: u32 = 0xffffff0b;
-pub const GLASS_BTN_HOVER: u32 = 0xffffff16;
+pub const GLASS_BTN_BG: u32 = 0x0000000a;
+pub const GLASS_BTN_HOVER: u32 = 0x00000014;
 
-pub const RIM_SUBTLE: u32 = 0xffffff10;
-pub const RIM_MEDIUM: u32 = 0xffffff1e;
+pub const RIM_SUBTLE: u32 = 0x0000000f;
+pub const RIM_MEDIUM: u32 = 0x0000001c;
 
-pub const INK_PRIMARY: u32 = 0xf5f5f7;
-pub const INK_SECONDARY: u32 = 0xa1a5b4;
-pub const INK_MUTED: u32 = 0x6c7080;
+pub const INK_PRIMARY: u32 = LIGHT_INK_PRIMARY;
+pub const INK_SECONDARY: u32 = LIGHT_INK_SECONDARY;
+pub const INK_MUTED: u32 = LIGHT_INK_MUTED;
+pub const INK_ON_ACCENT: u32 = 0xffffff;
 
-pub const ACCENT_BLUE: u32 = 0x3b82f6;
-pub const ACCENT_BLUE_HOVER: u32 = 0x2563eb;
-pub const ACCENT_HONEY: u32 = 0xf5b841;
-pub const ACCENT_EMERALD: u32 = 0x34d399;
-pub const ACCENT_CYAN: u32 = 0x38bdf8;
-pub const ACCENT_VIOLET: u32 = 0xa78bfa;
-pub const ACCENT_ROSE: u32 = 0xfb7185;
+pub const ACCENT_BLUE: u32 = APPLE_BLUE;
+pub const ACCENT_BLUE_HOVER: u32 = APPLE_BLUE_HOVER;
+pub const ACCENT_HONEY: u32 = APPLE_AMBER;
+pub const ACCENT_EMERALD: u32 = APPLE_GREEN;
+pub const ACCENT_CYAN: u32 = APPLE_CYAN;
+pub const ACCENT_VIOLET: u32 = APPLE_VIOLET;
+pub const ACCENT_ROSE: u32 = APPLE_RED;
 
-pub const TINT_GREEN_BG: u32 = 0x34d3991e;
-pub const TINT_GREEN_BD: u32 = 0x34d39948;
-pub const TINT_BLUE_BG: u32 = 0x3b82f620;
-pub const TINT_BLUE_BD: u32 = 0x3b82f654;
-pub const TINT_GOLD_BG: u32 = 0xf5b8411e;
-pub const TINT_GOLD_BD: u32 = 0xf5b84148;
-pub const TINT_RED_BG: u32 = 0xfb71851e;
-pub const TINT_RED_BD: u32 = 0xfb718548;
-pub const TINT_CYAN_BG: u32 = 0x38bdf81e;
-pub const TINT_CYAN_BD: u32 = 0x38bdf848;
-pub const TINT_VIOLET_BG: u32 = 0xa78bfa20;
-pub const TINT_VIOLET_BD: u32 = 0xa78bfa4c;
-
-pub fn card_shadows() -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: rgba(0x00000032).into(),
-        offset: point(px(0.0), px(4.0)),
-        blur_radius: px(16.0),
-        spread_radius: px(-2.0),
-    }]
-}
+pub const TINT_GREEN_BG: u32 = APPLE_GREEN_TINT;
+pub const TINT_GREEN_BD: u32 = 0x34c75938;
+pub const TINT_BLUE_BG: u32 = APPLE_BLUE_TINT;
+pub const TINT_BLUE_BD: u32 = 0x0071e338;
+pub const TINT_GOLD_BG: u32 = APPLE_AMBER_TINT;
+pub const TINT_GOLD_BD: u32 = 0xff95003a;
+pub const TINT_RED_BG: u32 = APPLE_RED_TINT;
+pub const TINT_RED_BD: u32 = 0xff3b3038;
+pub const TINT_CYAN_BG: u32 = 0x007aff18;
+pub const TINT_CYAN_BD: u32 = 0x007aff38;
+pub const TINT_VIOLET_BG: u32 = APPLE_VIOLET_TINT;
+pub const TINT_VIOLET_BD: u32 = 0xaf52de38;
 
 pub fn float_shadows() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: rgba(0x00000050).into(),
+        color: rgba(0x00000024).into(),
         offset: point(px(0.0), px(12.0)),
-        blur_radius: px(32.0),
-        spread_radius: px(0.0),
+        blur_radius: px(36.0),
+        spread_radius: px(-2.0),
     }]
 }
 
@@ -186,7 +177,7 @@ pub fn humanize_space_name(slug: &str) -> String {
         .join(" ")
 }
 
-/// Elevated dark card panel with subtle specular rim & soft depth shadow (Standard & Pro).
+/// Elevated pure white Apple HIG sheet (unified across Everyday, Standard & Pro).
 pub fn glass_panel() -> Div {
     div()
         .w_full()
@@ -194,39 +185,35 @@ pub fn glass_panel() -> Div {
         .flex_col()
         .flex_shrink_0()
         .min_w_0()
-        .rounded(px(14.0))
+        .rounded(px(16.0))
         .bg(rgb(SURFACE_CARD))
         .border_1()
         .border_color(rgba(RIM_SUBTLE))
-        .shadow(card_shadows())
+        .shadow(light_card_shadows())
 }
 
-/// Translucent semantic status pill (Standard & Pro).
-pub fn soft_chip(label: impl Into<String>, bg_rgba: u32, bd_rgba: u32, ink_rgb: u32) -> Div {
+/// Clean tinted Apple pill badge (Standard & Pro).
+pub fn soft_chip(label: impl Into<String>, bg_rgba: u32, _bd_rgba: u32, ink_rgb: u32) -> Div {
     div()
-        .px(px(9.0))
-        .py(px(3.0))
+        .px(px(10.0))
+        .py(px(3.5))
         .rounded_full()
         .bg(rgba(bg_rgba))
-        .border_1()
-        .border_color(rgba(bd_rgba))
         .text_color(rgb(ink_rgb))
         .text_xs()
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .flex_shrink_0()
         .child(label.into())
 }
 
-/// Quiet frosted neutral chip (Standard & Pro).
+/// Quiet soft neutral pill (Standard & Pro).
 pub fn neutral_chip(label: impl Into<String>) -> Div {
     div()
-        .px(px(9.0))
-        .py(px(3.0))
+        .px(px(10.0))
+        .py(px(3.5))
         .rounded_full()
         .bg(rgba(GLASS_BTN_BG))
-        .border_1()
-        .border_color(rgba(RIM_SUBTLE))
         .text_color(rgb(INK_SECONDARY))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
@@ -324,20 +311,14 @@ pub fn light_progress_meter(ratio: f64, fill_rgb: u32) -> Div {
 /// Tactile macOS-style sliding toggle knob.
 pub fn toggle_knob(on: bool, accent_rgb: u32) -> Div {
     let mut track = div()
-        .w(px(46.0))
-        .h(px(26.0))
+        .w(px(44.0))
+        .h(px(24.0))
         .rounded_full()
-        .p(px(3.0))
+        .p(px(2.5))
         .bg(if on {
             rgb(accent_rgb)
         } else {
-            rgb(SURFACE_ELEVATED)
-        })
-        .border_1()
-        .border_color(if on {
-            rgba(RIM_MEDIUM)
-        } else {
-            rgba(RIM_SUBTLE)
+            rgb(0xd1d1d6)
         })
         .flex()
         .flex_row()
@@ -352,11 +333,11 @@ pub fn toggle_knob(on: bool, accent_rgb: u32) -> Div {
 
     track.child(
         div()
-            .w(px(18.0))
-            .h(px(18.0))
+            .w(px(19.0))
+            .h(px(19.0))
             .rounded_full()
-            .bg(rgb(INK_PRIMARY))
-            .shadow(card_shadows()),
+            .bg(rgb(INK_ON_ACCENT))
+            .shadow(light_card_shadows()),
     )
 }
 
