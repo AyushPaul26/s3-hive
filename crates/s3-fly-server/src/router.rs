@@ -1,14 +1,18 @@
+use crate::web_auth::WebUiAuth;
+use crate::web_ui;
 use crate::xml;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use percent_encoding::percent_decode_str;
-use s3_fly_core::crypto::{generate_presigned_url, verify_presigned_query};
-use s3_fly_core::{EncryptionConfig, S3FlyError, VersioningState};
+use s3_fly_core::crypto::{
+    generate_presigned_url, generate_presigned_url_with_params, verify_presigned_query,
+};
+use s3_fly_core::{EncryptionConfig, S3FlyError, StorageVisibility, VersioningState};
 use s3_fly_swarm::{GossipMessage, HiveOrganism, TorrentHandshakeReq, TorrentSyncMsg};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -20,10 +24,16 @@ use uuid::Uuid;
 pub struct AppState {
     pub hive: Arc<HiveOrganism>,
     pub endpoint_url: String,
+    pub web_auth: Arc<WebUiAuth>,
 }
 
 pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
-    let state = AppState { hive, endpoint_url };
+    let web_auth = Arc::new(WebUiAuth::open(&hive.data_dir));
+    let state = AppState {
+        hive,
+        endpoint_url,
+        web_auth,
+    };
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -31,6 +41,30 @@ pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
         .allow_headers(Any);
 
     Router::new()
+        // Built-in Aero Hive 3D Web UI (matching desktop dark cosmic-plum theme!)
+        .route("/ui", get(serve_web_ui))
+        .route("/ui/", get(serve_web_ui))
+        // Optional LAN / iPhone Web UI Passcode Authentication
+        .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
+        .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
+        .route("/_fly/ui/auth/passcode", post(fly_ui_set_passcode))
+        // Global Search, Folder Browser, Preview, Spaces & Personal Vault APIs
+        .route("/_fly/search", get(fly_search))
+        .route("/_fly/buckets", get(fly_list_buckets).post(fly_create_bucket))
+        .route(
+            "/_fly/buckets/{bucket}/visibility",
+            post(fly_set_bucket_visibility),
+        )
+        .route(
+            "/_fly/buckets/{bucket}/settings",
+            post(fly_update_bucket_settings),
+        )
+        .route("/_fly/browse/{bucket}", get(fly_browse_bucket))
+        .route("/_fly/folders/{bucket}", post(fly_create_folder))
+        .route("/_fly/preview/{bucket}/{*key}", get(fly_preview_object))
+        .route("/_fly/p2p", get(fly_p2p_status))
+        .route("/_fly/vault", get(fly_vault_info))
+        .route("/_fly/vault/recover", post(fly_vault_recover))
         // Organism Control & Telemetry API (JSON)
         .route("/_fly/status", get(fly_status))
         .route("/_fly/nodes", get(fly_nodes))
@@ -44,9 +78,13 @@ pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
         .route("/_fly/immune", get(fly_immune))
         .route("/_fly/events", get(fly_events))
         .route("/_fly/presign", get(fly_presign))
-        // BitTorrent-Style Swarm Group APIs
+        // BitTorrent-Style Swarm Group + iroh NAT-P2P APIs
         .route("/_fly/groups", get(fly_list_groups).post(fly_create_group))
         .route("/_fly/groups/join", post(fly_join_group))
+        .route(
+            "/_fly/groups/join-passphrase",
+            post(fly_join_group_passphrase),
+        )
         .route("/_fly/groups/{id}/torrent", get(fly_inspect_group_torrent))
         .route("/_fly/groups/{id}/sync", post(fly_sync_group))
         .route("/_fly/groups/{id}/devices", post(fly_add_group_device))
@@ -171,6 +209,15 @@ async fn s3_list_buckets(
     uri: Uri,
 ) -> Response {
     let query = parse_query_map(&uri);
+    // If opened directly in a web browser (`Accept: text/html`) with no S3 query params,
+    // redirect cleanly to the matching Aero Hive 3D Web UI (`/ui`). AWS CLI & curl still get pure S3 XML!
+    if query.is_empty() {
+        if let Some(accept) = headers.get("accept").and_then(|v| v.to_str().ok()) {
+            if accept.contains("text/html") {
+                return Redirect::temporary("/ui").into_response();
+            }
+        }
+    }
     if let Err(resp) = check_immune_and_presign(&state, &Method::GET, &uri, &headers, &query) {
         return resp;
     }
@@ -848,26 +895,47 @@ struct PresignQuery {
 #[derive(Serialize)]
 struct PresignResp {
     url: String,
+    download_url: String,
     expires_secs: u64,
 }
 
 async fn fly_presign(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<PresignQuery>,
 ) -> impl IntoResponse {
     let expires = q.expires.unwrap_or(300).clamp(10, 604800);
     let method = q.method.unwrap_or_else(|| "GET".to_string());
+    let base = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .map(|h| format!("http://{h}"))
+        .unwrap_or_else(|| state.endpoint_url.clone());
+    let now = Utc::now();
     let url = generate_presigned_url(
-        &state.endpoint_url,
+        &base,
         &method,
         &q.bucket,
         &q.key,
         &state.hive.creds,
         expires,
-        Utc::now(),
+        now,
+    );
+    let fname = q.key.rsplit('/').next().unwrap_or(&q.key).replace('"', "");
+    let disp = format!("attachment; filename=\"{fname}\"");
+    let download_url = generate_presigned_url_with_params(
+        &base,
+        &method,
+        &q.bucket,
+        &q.key,
+        &state.hive.creds,
+        expires,
+        now,
+        &[("response-content-disposition", &disp)],
     );
     Json(PresignResp {
         url,
+        download_url,
         expires_secs: expires,
     })
 }
@@ -935,16 +1003,50 @@ async fn fly_list_groups(State(state): State<AppState>) -> impl IntoResponse {
 #[derive(Deserialize)]
 struct CreateGroupReq {
     name: String,
+    passphrase: Option<String>,
     bucket: Option<String>,
 }
 
 async fn fly_create_group(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<CreateGroupReq>,
 ) -> Response {
-    match state.hive.create_group(&req.name, req.bucket.as_deref()) {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.create_group_with_passphrase(
+        &req.name,
+        req.passphrase.as_deref(),
+        req.bucket.as_deref(),
+    ) {
         Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/groups"),
+    }
+}
+
+#[derive(Deserialize)]
+struct JoinGroupPassphraseReq {
+    name: String,
+    passphrase: String,
+    peer_hint: Option<String>,
+}
+
+async fn fly_join_group_passphrase(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<JoinGroupPassphraseReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state
+        .hive
+        .join_group_by_passphrase(&req.name, &req.passphrase, req.peer_hint.as_deref())
+        .await
+    {
+        Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups/join-passphrase"),
     }
 }
 
@@ -1028,5 +1130,337 @@ async fn peer_torrent_piece(
         Ok(Some(bytes)) => (StatusCode::OK, Bytes::from(bytes)).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(e) => s3_err_response(e, "/_peer/torrent/piece"),
+    }
+}
+
+// =============================================================================
+// Aero Hive 3D Web UI, Passcode Auth, Global Search, Folder Browser & Vault APIs
+// =============================================================================
+
+async fn serve_web_ui() -> impl IntoResponse {
+    Html(web_ui::INDEX_HTML)
+}
+
+#[derive(Serialize)]
+struct UiAuthStatusResp {
+    passcode_enabled: bool,
+    authenticated: bool,
+    is_localhost: bool,
+}
+
+async fn fly_ui_auth_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    Json(UiAuthStatusResp {
+        passcode_enabled: state.web_auth.is_enabled(),
+        authenticated: state.web_auth.is_authorized(&headers),
+        is_localhost: WebUiAuth::is_localhost_request(&headers),
+    })
+}
+
+#[derive(Deserialize)]
+struct UiLoginReq {
+    passcode: String,
+}
+
+async fn fly_ui_auth_login(
+    State(state): State<AppState>,
+    Json(req): Json<UiLoginReq>,
+) -> Response {
+    if let Some(token) = state.web_auth.verify_and_issue_token(&req.passcode) {
+        let cookie = format!("s3fly_ui_session={token}; Path=/; HttpOnly; SameSite=Lax");
+        let mut resp = (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "token": token })),
+        )
+            .into_response();
+        if let Ok(val) = HeaderValue::from_str(&cookie) {
+            resp.headers_mut().insert(HeaderName::from_static("set-cookie"), val);
+        }
+        resp
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "error": "Incorrect passcode" })),
+        )
+            .into_response()
+    }
+}
+
+#[derive(Deserialize)]
+struct SetPasscodeReq {
+    passcode: Option<String>,
+}
+
+async fn fly_ui_set_passcode(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetPasscodeReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    state.web_auth.set_passcode(req.passcode.as_deref());
+    Json(serde_json::json!({
+        "ok": true,
+        "passcode_enabled": state.web_auth.is_enabled()
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: Option<String>,
+}
+
+async fn fly_search(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<SearchQuery>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.search_all(q.q.as_deref().unwrap_or(""))).into_response()
+}
+
+#[derive(Serialize)]
+struct BucketSummary {
+    name: String,
+    visibility: StorageVisibility,
+    visibility_label: &'static str,
+    owner_group_id: Option<String>,
+    vault_locked: bool,
+    object_count: usize,
+    versioning: VersioningState,
+    encryption_enabled: bool,
+    erasure_label: String,
+}
+
+async fn fly_list_buckets(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let my_vault = state.hive.vault_owner_id();
+    let list: Vec<BucketSummary> = state
+        .hive
+        .list_buckets()
+        .into_iter()
+        .map(|b| {
+            let vault_locked = b.visibility.is_private_vault()
+                && b.vault_owner_id
+                    .as_deref()
+                    .map(|o| o != my_vault)
+                    .unwrap_or(false);
+            let object_count = state
+                .hive
+                .browse_bucket(&b.name, "")
+                .map(|br| br.total_files)
+                .unwrap_or(0);
+            BucketSummary {
+                visibility_label: b.visibility.short_label(),
+                name: b.name,
+                visibility: b.visibility,
+                owner_group_id: b.owner_group_id,
+                vault_locked,
+                object_count,
+                versioning: b.versioning,
+                encryption_enabled: b.encryption.enabled,
+                erasure_label: b.erasure_profile.label(),
+            }
+        })
+        .collect();
+    Json(list).into_response()
+}
+
+#[derive(Deserialize)]
+struct CreateBucketApiReq {
+    name: String,
+    visibility: Option<String>,
+    group_id: Option<String>,
+}
+
+async fn fly_create_bucket(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateBucketApiReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let vis = req
+        .visibility
+        .as_deref()
+        .and_then(StorageVisibility::from_str_loose)
+        .unwrap_or(StorageVisibility::Common);
+    let slug = s3_fly_core::slugify_bucket(&req.name);
+    match state
+        .hive
+        .create_bucket_with_visibility(&slug, vis, req.group_id.as_deref())
+    {
+        Ok(cfg) => (StatusCode::OK, Json(cfg)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/buckets"),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateVisibilityReq {
+    visibility: String,
+    group_id: Option<String>,
+}
+
+async fn fly_set_bucket_visibility(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(bucket): Path<String>,
+    Json(req): Json<UpdateVisibilityReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(vis) = StorageVisibility::from_str_loose(&req.visibility) else {
+        return s3_err_response(
+            S3FlyError::InvalidArgument("visibility must be common, private_vault, or local_only".into()),
+            "/_fly/buckets/visibility",
+        );
+    };
+    match state
+        .hive
+        .set_bucket_visibility(&bucket, vis, req.group_id.as_deref())
+    {
+        Ok(cfg) => (StatusCode::OK, Json(cfg)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/buckets/visibility"),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateBucketSettingsReq {
+    versioning: Option<bool>,
+    encryption: Option<bool>,
+}
+
+async fn fly_update_bucket_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(bucket): Path<String>,
+    Json(req): Json<UpdateBucketSettingsReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if let Some(ver) = req.versioning {
+        let v = if ver {
+            VersioningState::Enabled
+        } else {
+            VersioningState::Suspended
+        };
+        if let Err(e) = state.hive.set_bucket_versioning(&bucket, v) {
+            return s3_err_response(e, "/_fly/buckets/settings");
+        }
+    }
+    if let Some(enc) = req.encryption {
+        let cfg = EncryptionConfig {
+            enabled: enc,
+            algorithm: if enc { "AES256".into() } else { "NONE".into() },
+        };
+        if let Err(e) = state.hive.set_bucket_encryption(&bucket, cfg) {
+            return s3_err_response(e, "/_fly/buckets/settings");
+        }
+    }
+    match state.hive.get_bucket(&bucket) {
+        Ok(cfg) => (StatusCode::OK, Json(cfg)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/buckets/settings"),
+    }
+}
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+    prefix: Option<String>,
+}
+
+async fn fly_browse_bucket(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(bucket): Path<String>,
+    Query(q): Query<BrowseQuery>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state
+        .hive
+        .browse_bucket(&bucket, q.prefix.as_deref().unwrap_or(""))
+    {
+        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/browse"),
+    }
+}
+
+#[derive(Deserialize)]
+struct CreateFolderReq {
+    path: String,
+}
+
+async fn fly_create_folder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(bucket): Path<String>,
+    Json(req): Json<CreateFolderReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.create_folder(&bucket, &req.path).await {
+        Ok(prefix) => (StatusCode::OK, Json(serde_json::json!({ "prefix": prefix }))).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/folders"),
+    }
+}
+
+async fn fly_preview_object(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((bucket, key)): Path<(String, String)>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let clean_key = key.trim_start_matches('/');
+    match state.hive.preview_object(&bucket, clean_key).await {
+        Ok(prev) => (StatusCode::OK, Json(prev)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/preview"),
+    }
+}
+
+async fn fly_p2p_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.p2p_status()).into_response()
+}
+
+async fn fly_vault_info(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.vault_info()).into_response()
+}
+
+#[derive(Deserialize)]
+struct RecoverVaultReq {
+    phrase: String,
+}
+
+async fn fly_vault_recover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<RecoverVaultReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.recover_vault(&req.phrase) {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/vault/recover"),
     }
 }

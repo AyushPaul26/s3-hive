@@ -1,0 +1,1455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>S3-Fly — Aero Hive 3D</title>
+<style>
+  :root {
+    --void: #0b0a12;
+    --rail: #100f1b;
+    --canvas: #12111f;
+    --card: #181728;
+    --elevated: #211f35;
+    --well: #0e0d18;
+    --glass-nav: rgba(31, 29, 52, 0.82);
+    --glass-pill: rgba(255, 255, 255, 0.13);
+    --glass-btn: rgba(255, 255, 255, 0.06);
+    --glass-btn-hover: rgba(255, 255, 255, 0.12);
+    --rim-subtle: rgba(255, 255, 255, 0.08);
+    --rim-medium: rgba(255, 255, 255, 0.15);
+    --ink-1: #f5f6fa;
+    --ink-2: #b2b4c8;
+    --ink-3: #7a7d99;
+    --blue: #4f7cff;
+    --blue-h: #3d68eb;
+    --honey: #fbbf24;
+    --emerald: #34d399;
+    --cyan: #38bdf8;
+    --violet: #c084fc;
+    --rose: #fb7185;
+    --shadow-card: 0 10px 26px rgba(0, 0, 0, 0.38);
+    --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.56);
+    --radius-card: 14px;
+    --radius-btn: 9px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--canvas); color: var(--ink-1); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; overflow: hidden; }
+  button, input, select { font-family: inherit; color: inherit; }
+  button { cursor: pointer; border: none; background: none; }
+  a { color: var(--blue); text-decoration: none; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 99px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  .app { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+
+  /* Top Chrome with Smooth Velvet Aurora */
+  .topbar {
+    position: relative; height: 64px; flex-shrink: 0;
+    background: var(--rail); border-bottom: 1px solid var(--rim-subtle);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 20px; gap: 14px; overflow: hidden; z-index: 10;
+  }
+  .topbar::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(ellipse 42% 170% at 24% 12%, rgba(109,40,217,0.28), transparent 72%),
+      radial-gradient(ellipse 36% 155% at 54% 6%, rgba(192,38,211,0.18), transparent 70%),
+      radial-gradient(ellipse 34% 150% at 82% 18%, rgba(245,158,11,0.16), transparent 72%);
+  }
+  .topbar > * { position: relative; z-index: 2; }
+  .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .brand-cube { width: 30px; height: 30px; }
+  .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
+  .brand-sub { font-size: 11px; color: var(--ink-3); }
+
+  .nav-pill {
+    display: flex; align-items: center; gap: 3px; padding: 4px;
+    border-radius: 999px; background: var(--glass-nav);
+    backdrop-filter: blur(16px); border: 1px solid var(--rim-medium);
+    box-shadow: var(--shadow-float); flex-shrink: 0;
+  }
+  .nav-btn {
+    padding: 6px 13px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    color: var(--ink-2); transition: 0.15s; white-space: nowrap;
+  }
+  .nav-btn:hover { background: var(--glass-btn-hover); color: var(--ink-1); }
+  .nav-btn.active { background: var(--glass-pill); color: var(--ink-1); font-weight: 600; }
+
+  .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .search-trigger {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px; background: var(--glass-btn);
+    border: 1px solid var(--rim-subtle); color: var(--ink-2); font-size: 12px;
+    transition: 0.15s; white-space: nowrap;
+  }
+  .search-trigger:hover { background: var(--glass-btn-hover); border-color: var(--rim-medium); color: var(--ink-1); }
+  .kbd { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,0.08); color: var(--ink-3); border: 1px solid var(--rim-subtle); }
+
+  .btn {
+    padding: 7px 13px; border-radius: var(--radius-btn); font-size: 12px; font-weight: 600;
+    border: 1px solid var(--rim-subtle); background: var(--glass-btn); color: var(--ink-1);
+    display: inline-flex; align-items: center; gap: 6px; transition: 0.14s; white-space: nowrap;
+  }
+  .btn:hover { background: var(--glass-btn-hover); border-color: var(--rim-medium); }
+  .btn-primary { background: var(--blue); border-color: transparent; color: #fff; }
+  .btn-primary:hover { background: var(--blue-h); }
+  .btn-gold { background: rgba(245,158,11,0.16); border-color: rgba(251,191,36,0.38); color: var(--honey); }
+  .btn-gold:hover { background: rgba(245,158,11,0.26); }
+  .btn-cyan { background: rgba(14,165,233,0.16); border-color: rgba(56,189,248,0.38); color: var(--cyan); }
+  .btn-cyan:hover { background: rgba(14,165,233,0.26); }
+  .btn-green { background: rgba(16,185,129,0.16); border-color: rgba(52,211,153,0.38); color: var(--emerald); }
+  .btn-green:hover { background: rgba(16,185,129,0.26); }
+  .btn-red { background: rgba(244,63,94,0.16); border-color: rgba(251,113,133,0.38); color: var(--rose); }
+  .btn-red:hover { background: rgba(244,63,94,0.26); }
+  .btn-sm { padding: 5px 10px; font-size: 11px; border-radius: 7px; }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    border: 1px solid var(--rim-subtle); background: var(--glass-btn); color: var(--ink-2);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .chip-green { background: rgba(16,185,129,0.16); border-color: rgba(52,211,153,0.38); color: var(--emerald); }
+  .chip-blue { background: rgba(79,124,255,0.16); border-color: rgba(79,124,255,0.42); color: var(--blue); }
+  .chip-gold { background: rgba(245,158,11,0.16); border-color: rgba(251,191,36,0.4); color: var(--honey); }
+  .chip-violet { background: rgba(168,85,247,0.16); border-color: rgba(192,132,252,0.4); color: var(--violet); }
+  .chip-cyan { background: rgba(14,165,233,0.16); border-color: rgba(56,189,248,0.4); color: var(--cyan); }
+  .chip-red { background: rgba(244,63,94,0.16); border-color: rgba(251,113,133,0.4); color: var(--rose); }
+
+  /* Workspace Body */
+  .body { display: flex; flex: 1; min-height: 0; }
+  .rail {
+    width: 244px; flex-shrink: 0; background: var(--rail);
+    border-right: 1px solid var(--rim-subtle);
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .rail-scroll { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 18px; }
+  .rail-hdr {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-3);
+  }
+  .rail-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 9px; color: var(--ink-2);
+    border: 1px solid transparent; transition: 0.12s; cursor: pointer; margin-bottom: 2px;
+  }
+  .rail-item:hover { background: var(--glass-btn); color: var(--ink-1); }
+  .rail-item.active { background: rgba(79,124,255,0.15); border-color: rgba(79,124,255,0.36); color: var(--ink-1); font-weight: 600; }
+  .rail-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .rail-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+  .dot { width: 7px; height: 7px; border-radius: 99px; flex-shrink: 0; }
+  .dot-sq { border-radius: 2.5px; }
+  .rail-card {
+    margin: 12px; padding: 12px; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--rim-subtle);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+
+  .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .stage { flex: 1; overflow-y: auto; padding: 22px 26px 40px; display: flex; flex-direction: column; gap: 18px; }
+  .statusbar {
+    height: 34px; flex-shrink: 0; background: var(--void);
+    border-top: 1px solid var(--rim-subtle); padding: 0 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    font-size: 11.5px; color: var(--ink-2);
+  }
+
+  /* Glass Panels & Grid */
+  .panel {
+    background: var(--card); border: 1px solid var(--rim-subtle);
+    border-radius: var(--radius-card); box-shadow: var(--shadow-card);
+    flex-shrink: 0;
+  }
+  .panel-pad { padding: 18px 20px; }
+  .page-hdr { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .page-sub { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+
+  /* Upload Dropzone */
+  .dropzone {
+    padding: 16px 20px; border-radius: 16px; background: var(--card);
+    border: 1px dashed var(--rim-medium); box-shadow: var(--shadow-card);
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    cursor: pointer; transition: 0.16s;
+  }
+  .dropzone:hover, .dropzone.dragover { background: var(--elevated); border-color: var(--blue); border-style: solid; }
+
+  /* Split-Pane File Browser */
+  .browser-shell {
+    display: grid; grid-template-columns: 205px minmax(0, 1fr); gap: 14px; align-items: start;
+  }
+  .browser-shell.with-preview { grid-template-columns: 195px minmax(0, 1fr) 310px; }
+  .tree-card { padding: 12px; }
+  .tree-title { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-3); padding: 2px 6px 8px; }
+  .tree-node {
+    display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px;
+    font-size: 12px; color: var(--ink-2); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tree-node:hover { background: var(--glass-btn); color: var(--ink-1); }
+  .tree-node.active { background: rgba(79,124,255,0.16); color: var(--ink-1); font-weight: 600; }
+
+  .crumb-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 11px 16px; background: var(--well); border-bottom: 1px solid var(--rim-subtle);
+    border-radius: 14px 14px 0 0;
+  }
+  .crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+  .crumb { padding: 3px 8px; border-radius: 6px; color: var(--ink-2); cursor: pointer; }
+  .crumb:hover { background: var(--glass-btn-hover); color: var(--ink-1); }
+  .crumb.current { color: var(--ink-1); font-weight: 600; }
+
+  .file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 11px 16px; border-top: 1px solid var(--rim-subtle); transition: 0.12s; cursor: pointer;
+  }
+  .file-row:hover { background: var(--elevated); }
+  .file-row.selected { background: rgba(79,124,255,0.12); }
+  .file-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+  .file-name { font-size: 13px; font-weight: 600; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-meta { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .file-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  /* JetBrains 3D Stacked File Badges */
+  .badge-3d { position: relative; width: 36px; height: 36px; flex-shrink: 0; }
+  .badge-3d .b-back { position: absolute; top: 0; right: 0; width: 22px; height: 22px; border-radius: 6px; }
+  .badge-3d .b-mid { position: absolute; bottom: 0; left: 0; width: 22px; height: 22px; border-radius: 6px; }
+  .badge-3d .b-front {
+    position: absolute; top: 5px; left: 5px; width: 26px; height: 26px; border-radius: 6px;
+    background: #11101d; border: 1px solid rgba(255,255,255,0.22);
+    display: flex; align-items: center; justify-content: center; font-size: 9.5px; font-weight: 800; color: var(--ink-1);
+  }
+
+  /* Quick Preview Drawer */
+  .preview-panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .preview-box {
+    background: var(--well); border: 1px solid var(--rim-subtle); border-radius: 10px;
+    padding: 12px; max-height: 290px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px; line-height: 1.5; color: var(--ink-2); white-space: pre-wrap; word-break: break-word;
+  }
+  .preview-box img { max-width: 100%; max-height: 250px; border-radius: 8px; display: block; margin: 0 auto; }
+
+  /* KPI Grid & Progress */
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+  .kpi-val { font-size: 21px; font-weight: 700; margin: 6px 0 4px; }
+  .meter { height: 6px; width: 100%; border-radius: 99px; background: var(--well); border: 1px solid var(--rim-subtle); overflow: hidden; }
+  .meter-fill { height: 100%; border-radius: 99px; transition: width 0.25s; }
+
+  /* 3D Hive Canvas Wrapper */
+  .hive-stage { background: var(--void); border-radius: 16px; border: 1px solid var(--rim-medium); overflow: hidden; box-shadow: var(--shadow-float); }
+  .hive-hdr { padding: 12px 18px; background: var(--card); border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  canvas.hive-canvas { display: block; width: 100%; }
+
+  /* Modals (Global Cmd+K Search, Create/Join Group, Create Space, Passcode Lock) */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(6, 5, 12, 0.74); backdrop-filter: blur(10px);
+    display: none; align-items: flex-start; justify-content: center; padding-top: 8vh; z-index: 100;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(640px, 92vw); background: var(--card); border: 1px solid var(--rim-medium);
+    border-radius: 18px; box-shadow: var(--shadow-float); overflow: hidden;
+    display: flex; flex-direction: column; max-height: 80vh;
+  }
+  .modal-hdr { padding: 16px 20px; border-bottom: 1px solid var(--rim-subtle); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .modal-body { padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+  .input, .select {
+    width: 100%; padding: 9px 12px; border-radius: 10px;
+    background: var(--well); border: 1px solid var(--rim-medium);
+    color: var(--ink-1); font-size: 13px; outline: none;
+  }
+  .input:focus, .select:focus { border-color: var(--blue); }
+  .search-input-lg {
+    width: 100%; padding: 14px 18px; font-size: 15px; background: transparent;
+    border: none; border-bottom: 1px solid var(--rim-subtle); color: var(--ink-1); outline: none;
+  }
+  .search-hit {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 14px; border-radius: 10px; cursor: pointer; transition: 0.1s;
+  }
+  .search-hit:hover, .search-hit.active { background: rgba(79,124,255,0.16); }
+  .code-well {
+    padding: 9px 12px; border-radius: 9px; background: var(--well);
+    border: 1px solid var(--rim-subtle); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px; color: var(--ink-2); word-break: break-all;
+  }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .tab-bar { display: flex; gap: 6px; padding: 4px; background: var(--well); border-radius: 10px; border: 1px solid var(--rim-subtle); }
+  .tab-opt { flex: 1; padding: 7px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--ink-2); text-align: center; }
+  .tab-opt.active { background: var(--elevated); color: var(--ink-1); }
+
+  @media (max-width: 960px) {
+    .rail { display: none; }
+    .browser-shell, .browser-shell.with-preview { grid-template-columns: 1fr; }
+    .topbar { padding: 0 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Unified Velvet Aurora Top Chrome -->
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-cube" viewBox="0 0 36 36" fill="none">
+        <circle cx="18" cy="18" r="16" fill="rgba(232,121,249,0.14)"/>
+        <polygon points="18,4 30,11 18,18 6,11" fill="#fbbf24"/>
+        <polygon points="6,11 18,18 18,32 6,25" fill="#e879f9"/>
+        <polygon points="18,18 30,11 30,25 18,32" fill="#19172c"/>
+        <polyline points="6,11 18,18 30,11" stroke="rgba(255,255,255,0.45)" stroke-width="1.2"/>
+        <line x1="18" y1="18" x2="18" y2="32" stroke="rgba(255,255,255,0.45)" stroke-width="1.2"/>
+      </svg>
+      <div>
+        <div class="brand-title">S3-Fly</div>
+        <div class="brand-sub" id="brand-sub">Hive Drive · Web UI</div>
+      </div>
+    </div>
+
+    <nav class="nav-pill" id="nav-pill"></nav>
+
+    <div class="top-right">
+      <button class="search-trigger" onclick="openSearch()" title="Global Search (Cmd+K)">
+        <span>🔍 Search…</span>
+        <span class="kbd">⌘K</span>
+      </button>
+      <button class="chip chip-gold" id="mode-pill" onclick="toggleMode()">Simple</button>
+      <button class="btn btn-primary" id="top-cta" onclick="handleTopCta()">↑ Upload Files</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="body">
+    <aside class="rail">
+      <div class="rail-scroll">
+        <div>
+          <div class="rail-hdr">
+            <span id="rail-spaces-label">SPACES</span>
+            <button style="color:var(--blue);font-weight:700;font-size:11px" onclick="openCreateSpaceModal()">+ New</button>
+          </div>
+          <div id="rail-spaces"></div>
+        </div>
+        <div>
+          <div class="rail-hdr">
+            <span>SWARM GROUPS</span>
+            <button style="color:var(--honey);font-weight:700;font-size:11px" onclick="openCreateGroupModal()">+ New</button>
+          </div>
+          <div id="rail-groups"></div>
+        </div>
+      </div>
+      <div class="rail-card" id="rail-status-card"></div>
+    </aside>
+
+    <div class="main-col">
+      <main class="stage" id="stage"></main>
+      <footer class="statusbar">
+        <div class="row" style="min-width:0;flex:1">
+          <span class="dot" id="toast-dot" style="background:var(--emerald)"></span>
+          <span id="toast-msg" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Aero Hive 3D Web UI connected — encrypted & self-healing</span>
+        </div>
+        <div id="status-right" style="color:var(--ink-3);white-space:nowrap">Aero Hive 3D · P2P QUIC</div>
+      </footer>
+    </div>
+  </div>
+</div>
+
+<!-- Hidden File Picker -->
+<input type="file" id="hidden-file-input" multiple style="display:none" onchange="uploadFileList(this.files); this.value='';" />
+
+<!-- 1. Global Cmd+K Search Modal -->
+<div class="modal-backdrop" id="modal-search" onclick="if(event.target===this) closeModals()">
+  <div class="modal">
+    <input class="search-input-lg" id="search-input" placeholder="Search files, folders, spaces, or Swarm Groups…" oninput="runSearch(this.value)" />
+    <div class="modal-body" id="search-results" style="padding:12px 14px;gap:8px"></div>
+    <div style="padding:9px 16px;border-top:1px solid var(--rim-subtle);font-size:11px;color:var(--ink-3);display:flex;justify-content:space-between">
+      <span>Zero-Knowledge Private Vaults owned by others are automatically excluded</span>
+      <span>ESC to close</span>
+    </div>
+  </div>
+</div>
+
+<!-- 2. Create Space Modal (Common / Private Vault / Local Only) -->
+<div class="modal-backdrop" id="modal-space" onclick="if(event.target===this) closeModals()">
+  <div class="modal">
+    <div class="modal-hdr">
+      <strong style="font-size:15px">Create Storage Space</strong>
+      <button class="btn btn-sm" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>Space Name (S3 Bucket)</label>
+        <input class="input" id="new-space-name" placeholder="e.g. family-photos or my-private-vault" />
+      </div>
+      <div class="field">
+        <label>Storage Visibility &amp; Durability Tier</label>
+        <select class="select" id="new-space-vis">
+          <option value="common">Common · Group Shared — Everyone in the group can browse &amp; edit; RS shards replicate across group Macs</option>
+          <option value="private_vault">Private Vault · Zero-Knowledge — Encrypted with YOUR personal recovery key; group peers hold opaque shards for durability</option>
+          <option value="local_only">Local Only · This Device — Stays strictly on this Mac's disks; never synced to peers</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Owning Swarm Group (for Common &amp; Private Vault durability)</label>
+        <select class="select" id="new-space-group"></select>
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:6px">
+        <button class="btn" onclick="closeModals()">Cancel</button>
+        <button class="btn btn-primary" onclick="submitCreateSpace()">Create Space</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 3. Create / Join Group Modal (Passphrase + iroh Internet P2P + Magnet) -->
+<div class="modal-backdrop" id="modal-group" onclick="if(event.target===this) closeModals()">
+  <div class="modal">
+    <div class="modal-hdr">
+      <strong style="font-size:15px">Swarm Groups · NAT-Traversing Internet P2P</strong>
+      <button class="btn btn-sm" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="tab-bar">
+        <button class="tab-opt active" id="gtab-create" onclick="setGroupModalTab('create')">Create Group</button>
+        <button class="tab-opt" id="gtab-pass" onclick="setGroupModalTab('pass')">Join by Name + Passphrase</button>
+        <button class="tab-opt" id="gtab-magnet" onclick="setGroupModalTab('magnet')">Join by Invite Link</button>
+      </div>
+
+      <div id="gpanel-create" style="display:flex;flex-direction:column;gap:12px">
+        <div class="field">
+          <label>Group Name</label>
+          <input class="input" id="cg-name" placeholder="e.g. Family Cloud or Dev Team" />
+        </div>
+        <div class="field">
+          <label>Shared Passphrase (optional — lets another Mac join using Name + Passphrase!)</label>
+          <input class="input" id="cg-pass" placeholder="e.g. golden-honey-2026" />
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn" onclick="closeModals()">Cancel</button>
+          <button class="btn btn-primary" onclick="submitCreateGroup()">Create &amp; Copy Invite Link</button>
+        </div>
+      </div>
+
+      <div id="gpanel-pass" style="display:none;flex-direction:column;gap:12px">
+        <div class="field">
+          <label>Group Name (exact match)</label>
+          <input class="input" id="jp-name" placeholder="e.g. Family Cloud" />
+        </div>
+        <div class="field">
+          <label>Group Passphrase</label>
+          <input class="input" id="jp-pass" placeholder="e.g. golden-honey-2026" />
+        </div>
+        <div class="field">
+          <label>Remote Peer iroh ID or URL (leave blank for automatic Wi-Fi LAN discovery!)</label>
+          <input class="input" id="jp-peer" placeholder="Optional: paste Person A's iroh EndpointId for across-internet NAT connection" />
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn" onclick="closeModals()">Cancel</button>
+          <button class="btn btn-primary" onclick="submitJoinPassphrase()">Join Swarm Group</button>
+        </div>
+      </div>
+
+      <div id="gpanel-magnet" style="display:none;flex-direction:column;gap:12px">
+        <div class="field">
+          <label>Paste s3fly://join?... Magnet Invite Link</label>
+          <input class="input" id="jm-uri" placeholder="s3fly://join?xt=urn:s3fly:..." />
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn" onclick="closeModals()">Cancel</button>
+          <button class="btn btn-primary" onclick="submitJoinMagnet()">Connect via iroh P2P</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 4. Passcode Lock Modal (Optional LAN/iPhone Protection) -->
+<div class="modal-backdrop" id="modal-lock">
+  <div class="modal" style="max-width:400px">
+    <div class="modal-hdr">
+      <strong style="font-size:15px">🔒 S3-Fly Web UI Locked</strong>
+    </div>
+    <div class="modal-body">
+      <p style="color:var(--ink-2);font-size:12px">Enter the LAN Web Passcode configured in Settings to access this hive from your browser or phone.</p>
+      <input class="input" id="lock-passcode" type="password" placeholder="Enter passcode…" onkeydown="if(event.key==='Enter') submitUnlock()" />
+      <div id="lock-err" style="color:var(--rose);font-size:12px;display:none"></div>
+      <button class="btn btn-primary" style="justify-content:center" onclick="submitUnlock()">Unlock Hive</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const S = {
+  tab: 'files',
+  tech: localStorage.getItem('s3fly_mode') === 'tech',
+  bucket: '',
+  prefix: '',
+  selectedFile: null,
+  preview: null,
+  shareLink: null,
+  uploadPct: null,
+  uploadName: '',
+  status: null,
+  p2p: null,
+  vault: null,
+  auth: { passcode_enabled: false, authenticated: true, is_localhost: true },
+  buckets: [],
+  browse: null,
+  groups: [],
+  nodes: [],
+  events: [],
+  token: localStorage.getItem('s3fly_token') || '',
+  animT: 0,
+  burst: 0,
+};
+
+function apiHeaders(extra = {}) {
+  const h = { ...extra };
+  if (S.token) h['X-S3Fly-Token'] = S.token;
+  return h;
+}
+async function apiGet(url) {
+  const r = await fetch(url, { headers: apiHeaders() });
+  if (r.status === 401) { showLockModal(); throw new Error('Locked'); }
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function apiPost(url, body = {}) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: apiHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+  if (r.status === 401) { showLockModal(); throw new Error('Locked'); }
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+function toast(msg, err = false) {
+  document.getElementById('toast-msg').textContent = msg;
+  document.getElementById('toast-dot').style.background = err ? 'var(--rose)' : 'var(--emerald)';
+  if (!err) S.burst = 1.0;
+}
+
+function fmtBytes(b) {
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+  if (b >= 1048576) return (b / 1048576).toFixed(2) + ' MB';
+  if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
+  return b + ' B';
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function badgeStyle(name) {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  if (['png','jpg','jpeg','gif','webp','svg','heic'].includes(ext)) return ['IMG','#e879f9','#8b5cf6'];
+  if (['mp4','mov','mkv','webm'].includes(ext)) return ['VID','#fb7185','#f97316'];
+  if (['mp3','wav','flac','m4a'].includes(ext)) return ['AUD','#fbbf24','#f43f5e'];
+  if (ext === 'pdf') return ['PDF','#f43f5e','#d946ef'];
+  if (['json','yaml','yml','toml','xml','csv'].includes(ext)) return ['DAT','#38bdf8','#6366f1'];
+  if (['rs','ts','js','py','go','md','txt','log','html','css'].includes(ext)) return ['TXT','#34d399','#06b6d4'];
+  if (['zip','tar','gz','zst'].includes(ext)) return ['ARC','#fbbf24','#f97316'];
+  return ['BIN','#818cf8','#4f46e5'];
+}
+function badgeHtml(lbl, c1, c2) {
+  return `<div class="badge-3d"><div class="b-back" style="background:${c1}"></div><div class="b-mid" style="background:${c2}"></div><div class="b-front">${esc(lbl)}</div></div>`;
+}
+function visChip(v) {
+  if (v === 'private_vault') return '<span class="chip chip-violet">🔒 Private Vault</span>';
+  if (v === 'local_only') return '<span class="chip">💻 Local Only</span>';
+  return '<span class="chip chip-green">🌐 Common · Group</span>';
+}
+
+function showLockModal() { document.getElementById('modal-lock').classList.add('open'); }
+function closeModals() {
+  for (const id of ['modal-search','modal-space','modal-group']) document.getElementById(id).classList.remove('open');
+}
+
+async function submitUnlock() {
+  const code = document.getElementById('lock-passcode').value;
+  const r = await fetch('/_fly/ui/auth/login', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ passcode: code })
+  });
+  const data = await r.json();
+  if (data.ok) {
+    S.token = data.token;
+    localStorage.setItem('s3fly_token', data.token);
+    document.getElementById('modal-lock').classList.remove('open');
+    await refreshAll();
+    toast('Web UI unlocked');
+  } else {
+    const el = document.getElementById('lock-err');
+    el.textContent = data.error || 'Wrong passcode';
+    el.style.display = 'block';
+  }
+}
+
+async function refreshAll() {
+  try {
+    S.auth = await fetch('/_fly/ui/auth/status', { headers: apiHeaders() }).then(r => r.json());
+    if (S.auth.passcode_enabled && !S.auth.authenticated) { showLockModal(); return; }
+
+    const [status, p2p, vault, buckets, groups, nodes, events] = await Promise.all([
+      apiGet('/_fly/status'),
+      apiGet('/_fly/p2p'),
+      apiGet('/_fly/vault'),
+      apiGet('/_fly/buckets'),
+      apiGet('/_fly/groups'),
+      apiGet('/_fly/nodes'),
+      apiGet('/_fly/events'),
+    ]);
+    S.status = status; S.p2p = p2p; S.vault = vault;
+    S.buckets = buckets; S.groups = groups; S.nodes = nodes; S.events = events;
+
+    if (!S.bucket || !buckets.some(b => b.name === S.bucket)) {
+      S.bucket = buckets[0]?.name || '';
+      S.prefix = '';
+      S.selectedFile = null; S.preview = null;
+    }
+    if (S.bucket) {
+      S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(S.prefix)}`);
+    }
+    renderChrome();
+    renderStage();
+  } catch (e) {
+    if (String(e).indexOf('Locked') === -1) toast('Refresh error: ' + e.message, true);
+  }
+}
+
+function toggleMode() {
+  S.tech = !S.tech;
+  localStorage.setItem('s3fly_mode', S.tech ? 'tech' : 'simple');
+  if (!S.tech && ['cortex','immune','api'].includes(S.tab)) S.tab = 'files';
+  renderChrome();
+  renderStage();
+  toast(S.tech ? 'Pro / Tech mode unlocked — Swarm, Cortex, Immune & S3 API' : 'Simple mode — clean personal cloud drive');
+}
+
+function setTab(t) { S.tab = t; renderChrome(); renderStage(); }
+
+function handleTopCta() {
+  if (S.tab === 'files') document.getElementById('hidden-file-input').click();
+  else if (S.tab === 'groups') openCreateGroupModal();
+  else if (S.tab === 'hive') triggerHeal();
+  else if (S.tab === 'cortex') triggerEvolve();
+}
+
+function renderChrome() {
+  const tabs = S.tech
+    ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
+    : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['settings','Settings']];
+  document.getElementById('nav-pill').innerHTML = tabs.map(([id, lbl]) =>
+    `<button class="nav-btn ${S.tab===id?'active':''}" onclick="setTab('${id}')">${lbl}</button>`
+  ).join('');
+
+  const mp = document.getElementById('mode-pill');
+  mp.textContent = S.tech ? 'Pro Mode' : 'Simple';
+  mp.className = S.tech ? 'chip chip-blue' : 'chip chip-gold';
+
+  document.getElementById('brand-sub').textContent = S.tech ? 'Bio-S3 Swarm · Web' : 'Hive Drive · Web';
+  const cta = document.getElementById('top-cta');
+  if (S.tab === 'files') { cta.textContent = '↑ Upload Files'; cta.style.display = 'inline-flex'; }
+  else if (S.tab === 'groups') { cta.textContent = '+ Create / Join Group'; cta.style.display = 'inline-flex'; }
+  else if (S.tab === 'hive') { cta.textContent = 'Heal Hive'; cta.style.display = 'inline-flex'; }
+  else if (S.tab === 'cortex') { cta.textContent = 'Evolve DNA'; cta.style.display = 'inline-flex'; }
+  else { cta.style.display = 'none'; }
+
+  // Rail spaces
+  document.getElementById('rail-spaces-label').textContent = S.tech ? 'S3 BUCKETS' : 'SPACES';
+  document.getElementById('rail-spaces').innerHTML = S.buckets.map(b => {
+    const active = S.tab === 'files' && S.bucket === b.name;
+    const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--ink-3)' : 'var(--blue)');
+    return `<div class="rail-item ${active?'active':''}" onclick="selectBucket('${esc(b.name)}','')">
+      <div class="rail-item-left"><span class="dot dot-sq" style="background:${dotCol}"></span><span class="rail-name">${esc(b.name)}</span></div>
+      <span style="font-size:11px;color:var(--ink-3)">${b.object_count}</span>
+    </div>`;
+  }).join('');
+
+  // Rail groups
+  document.getElementById('rail-groups').innerHTML = S.groups.map(ov => `
+    <div class="rail-item ${S.tab==='groups'?'active':''}" onclick="setTab('groups')">
+      <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><span class="rail-name">${esc(ov.group.name)}</span></div>
+      <span style="font-size:11px;color:var(--ink-3)">${Object.keys(ov.group.devices).length}d</span>
+    </div>
+  `).join('');
+
+  if (S.status) {
+    const st = S.status;
+    document.getElementById('rail-status-card').innerHTML = `
+      <div class="row-between">
+        <div class="row" style="gap:6px"><span class="dot" style="background:var(--emerald)"></span><strong style="font-size:11.5px">${st.alive_nodes}/${st.total_nodes} Cells Online</strong></div>
+        <span style="color:var(--emerald);font-weight:700;font-size:11px">${S.tech ? st.durability.durability_nines.toFixed(1)+'x9' : 'Safe'}</span>
+      </div>
+      <div style="font-size:11px;color:var(--ink-3)">${S.p2p?.iroh_online ? '🌐 iroh NAT-P2P Online' : 'LAN Discovery Active'}</div>
+    `;
+    document.getElementById('status-right').textContent = S.tech
+      ? `p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_heals} heals · ${S.p2p?.iroh_online ? 'iroh QUIC' : 'LAN'}`
+      : `Aero Hive 3D · ${S.p2p?.iroh_online ? 'Internet P2P Active' : 'Encrypted & Self-Healing'}`;
+  }
+}
+
+async function selectBucket(name, prefix = '') {
+  S.bucket = name; S.prefix = prefix; S.tab = 'files';
+  S.selectedFile = null; S.preview = null;
+  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(name)}?prefix=${encodeURIComponent(prefix)}`);
+  renderChrome(); renderStage();
+}
+
+async function openFolder(prefix) {
+  S.prefix = prefix; S.selectedFile = null; S.preview = null;
+  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(prefix)}`);
+  renderStage();
+}
+
+async function selectFile(key) {
+  S.selectedFile = key;
+  S.preview = null;
+  renderStage();
+  try {
+    S.preview = await apiGet(`/_fly/preview/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
+    renderStage();
+  } catch (e) {
+    toast('Preview failed: ' + e.message, true);
+  }
+}
+
+async function promptNewFolder() {
+  const name = prompt('New folder name (inside ' + (S.prefix || S.bucket) + '):');
+  if (!name || !name.trim()) return;
+  const full = (S.prefix ? S.prefix : '') + name.trim();
+  await apiPost(`/_fly/folders/${encodeURIComponent(S.bucket)}`, { path: full });
+  toast(`Created folder '${full}/'`);
+  await refreshAll();
+}
+
+async function changeVisibility(vis) {
+  await apiPost(`/_fly/buckets/${encodeURIComponent(S.bucket)}/visibility`, { visibility: vis });
+  toast(`Updated '${S.bucket}' storage tier to ${vis.replace('_',' ')}`);
+  await refreshAll();
+}
+
+async function uploadFileList(files) {
+  if (!files || !files.length || !S.bucket) return;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const key = (S.prefix || '') + f.name;
+    S.uploadName = f.name; S.uploadPct = 0; renderStage();
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', `/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
+      if (S.token) xhr.setRequestHeader('X-S3Fly-Token', S.token);
+      xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) {
+          S.uploadPct = Math.round((e.loaded / e.total) * 100);
+          const bar = document.getElementById('upload-progress-fill');
+          const lbl = document.getElementById('upload-progress-pct');
+          if (bar) bar.style.width = S.uploadPct + '%';
+          if (lbl) lbl.textContent = S.uploadPct + '%';
+        }
+      };
+      xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error('HTTP ' + xhr.status));
+      xhr.onerror = () => reject(new Error('Network error'));
+      xhr.send(f);
+    });
+    toast(`Uploaded '${key}' — AES-256-GCM encrypted & RS-replicated!`);
+  }
+  S.uploadPct = null; S.uploadName = '';
+  await refreshAll();
+}
+
+async function copyShareLink(bucket, key) {
+  const res = await apiGet(`/_fly/presign?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}&expires=300`);
+  S.shareLink = { key, download_url: res.download_url, url: res.url };
+  navigator.clipboard?.writeText(res.download_url).catch(()=>{});
+  toast(`Copied 5-min download link for '${key}'`);
+  renderStage();
+}
+
+async function deleteObject(bucket, key) {
+  if (!confirm(`Delete '${key}' from '${bucket}'?`)) return;
+  await fetch(`/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
+    method: 'DELETE', headers: apiHeaders()
+  });
+  if (S.selectedFile === key) { S.selectedFile = null; S.preview = null; }
+  toast(`Deleted '${key}'`);
+  await refreshAll();
+}
+
+function renderStage() {
+  const el = document.getElementById('stage');
+  if (S.tab === 'files') el.innerHTML = renderFilesView();
+  else if (S.tab === 'groups') el.innerHTML = renderGroupsView();
+  else if (S.tab === 'hive') el.innerHTML = renderHiveView();
+  else if (S.tab === 'cortex') el.innerHTML = renderCortexView();
+  else if (S.tab === 'immune') el.innerHTML = renderImmuneView();
+  else if (S.tab === 'api') el.innerHTML = renderApiView();
+  else el.innerHTML = renderSettingsView();
+
+  wireDropzone();
+}
+
+function wireDropzone() {
+  const dz = document.getElementById('dropzone');
+  if (!dz) return;
+  dz.ondragover = e => { e.preventDefault(); dz.classList.add('dragover'); };
+  dz.ondragleave = () => dz.classList.remove('dragover');
+  dz.ondrop = e => { e.preventDefault(); dz.classList.remove('dragover'); uploadFileList(e.dataTransfer.files); };
+}
+
+function renderFilesView() {
+  const b = S.browse;
+  if (!b) return `<div class="panel panel-pad">Select or create a storage space to begin.</div>`;
+
+  const treeHtml = `
+    <div class="panel tree-card">
+      <div class="row-between" style="padding:2px 6px 8px">
+        <span class="tree-title" style="padding:0">FOLDERS</span>
+        <button style="color:var(--blue);font-size:11px;font-weight:700" onclick="promptNewFolder()">+ Folder</button>
+      </div>
+      <div class="tree-node ${S.prefix===''?'active':''}" onclick="openFolder('')">📁 ${esc(b.bucket)} (root)</div>
+      ${b.all_folder_paths.map(p => {
+        const depth = p.split('/').filter(Boolean).length - 1;
+        const name = p.replace(/\/$/,'').split('/').pop();
+        return `<div class="tree-node ${S.prefix===p?'active':''}" style="padding-left:${10 + depth*14}px" onclick="openFolder('${esc(p)}')">📂 ${esc(name)}</div>`;
+      }).join('')}
+      ${b.all_folder_paths.length === 0 ? `<div style="padding:8px 6px;font-size:11px;color:var(--ink-3)">No subfolders yet</div>` : ''}
+    </div>
+  `;
+
+  const crumbsHtml = b.breadcrumbs.map((c, idx) => `
+    ${idx > 0 ? '<span style="color:var(--ink-3)">/</span>' : ''}
+    <span class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(c.label)}</span>
+  `).join('');
+
+  let listRows = '';
+  if (b.vault_locked) {
+    listRows = `<div style="padding:36px 20px;text-align:center">
+      <div style="font-size:28px;margin-bottom:8px">🔒</div>
+      <div style="font-weight:700;font-size:14px">Zero-Knowledge Private Vault (Owned by Group Peer)</div>
+      <div style="color:var(--ink-2);font-size:12px;margin-top:6px">Your Mac is securely hosting <strong>${b.peer_vault_shards_hosted} encrypted shards (${fmtBytes(b.peer_vault_bytes_hosted)})</strong> for group durability. Neither filenames nor contents are readable without the owner's personal recovery phrase.</div>
+    </div>`;
+  } else {
+    if (b.prefix) {
+      const parent = b.prefix.replace(/\/$/,'').split('/').slice(0,-1).join('/');
+      const parentPref = parent ? parent + '/' : '';
+      listRows += `<div class="file-row" onclick="openFolder('${esc(parentPref)}')">
+        <div class="file-left">${badgeHtml('UP','#64748b','#334155')}<div><div class="file-name">.. (Up one folder)</div></div></div>
+      </div>`;
+    }
+    for (const f of b.folders) {
+      listRows += `<div class="file-row" onclick="openFolder('${esc(f.prefix)}')">
+        <div class="file-left">
+          ${badgeHtml('DIR','#fbbf24','#f59e0b')}
+          <div style="min-width:0"><div class="file-name">${esc(f.name)}/</div><div class="file-meta">${f.file_count} files · ${fmtBytes(f.total_bytes)}</div></div>
+        </div>
+        <span class="chip">Folder →</span>
+      </div>`;
+    }
+    for (const f of b.files) {
+      const [kind, c1, c2] = badgeStyle(f.name);
+      const sel = S.selectedFile === f.key;
+      const dlUrl = `/${encodeURIComponent(b.bucket)}/${f.key.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+f.name+'"')}`;
+      listRows += `<div class="file-row ${sel?'selected':''}" onclick="selectFile('${esc(f.key)}')">
+        <div class="file-left">
+          ${badgeHtml(kind, c1, c2)}
+          <div style="min-width:0">
+            <div class="file-name">${esc(f.name)}</div>
+            <div class="file-meta">${S.tech ? `blake3:${f.blake3_root.slice(0,8)} · ${f.shard_count} RS shards · ${f.access_count} reads` : `Encrypted · ${new Date(f.created_at).toLocaleString()}`}</div>
+          </div>
+        </div>
+        <div class="file-actions" onclick="event.stopPropagation()">
+          <span style="font-size:11.5px;color:var(--ink-2);margin-right:4px">${fmtBytes(f.size)}</span>
+          ${f.is_private_vault ? '<span class="chip chip-violet">Vault</span>' : '<span class="chip chip-green">Protected</span>'}
+          <a class="btn btn-sm" href="${dlUrl}" download="${esc(f.name)}">Download</a>
+          <button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')">Share</button>
+          <button class="btn btn-sm btn-red" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')">×</button>
+        </div>
+      </div>`;
+    }
+    if (!b.folders.length && !b.files.length) {
+      listRows += `<div style="padding:38px 20px;text-align:center;color:var(--ink-3)">
+        <div style="color:var(--ink-1);font-weight:600;margin-bottom:4px">This folder is empty</div>
+        Drop files onto the upload box above or click <strong>+ Folder</strong>.
+      </div>`;
+    }
+  }
+
+  let previewHtml = '';
+  if (S.selectedFile) {
+    const p = S.preview;
+    const fname = S.selectedFile.split('/').pop();
+    const dlUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}`;
+    previewHtml = `<div class="panel preview-panel">
+      <div class="row-between">
+        <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</strong>
+        <button class="btn btn-sm" onclick="S.selectedFile=null;S.preview=null;renderStage()">✕</button>
+      </div>
+      ${!p ? `<div class="preview-box">Loading decrypted preview…</div>` :
+        p.kind === 'image' ? `<div class="preview-box"><img src="${p.image_data_url}" alt="${esc(fname)}" /></div>` :
+        p.kind === 'text' ? `<div class="preview-box">${esc(p.text_preview)}${p.truncated ? '\n\n… (truncated at 64 KB)' : ''}</div>` :
+        `<div class="preview-box">Binary file (${esc(p.content_type)}, ${fmtBytes(p.size)})\nBLAKE3: ${esc(p.blake3_root)}\nShards: ${p.shard_count} RS(k,m)</div>`
+      }
+      <div class="row" style="flex-wrap:wrap">
+        <a class="btn btn-primary btn-sm" href="${dlUrl}" download="${esc(fname)}">↓ Download</a>
+        <button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">Copy Link</button>
+      </div>
+    </div>`;
+  }
+
+  const uploadBanner = S.uploadPct !== null ? `
+    <div class="panel panel-pad" style="border-color:rgba(79,124,255,0.45)">
+      <div class="row-between" style="margin-bottom:8px">
+        <strong>Uploading &amp; RS-Encoding: ${esc(S.uploadName)}</strong>
+        <span id="upload-progress-pct" style="color:var(--blue);font-weight:700">${S.uploadPct}%</span>
+      </div>
+      <div class="meter"><div id="upload-progress-fill" class="meter-fill" style="width:${S.uploadPct}%;background:var(--blue)"></div></div>
+    </div>` : '';
+
+  const shareBanner = S.shareLink ? `
+    <div class="panel panel-pad" style="border-color:rgba(56,189,248,0.45)">
+      <div class="row-between" style="margin-bottom:8px">
+        <div class="row"><span class="chip chip-cyan">Link Ready · 5m</span><strong>${esc(S.shareLink.key)}</strong></div>
+        <div class="row">
+          <button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Copied download link')">Copy Download Link</button>
+          <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open Preview</a>
+          <button class="btn btn-sm" onclick="S.shareLink=null;renderStage()">×</button>
+        </div>
+      </div>
+      <div class="code-well">${esc(S.shareLink.download_url)}</div>
+    </div>` : '';
+
+  return `
+    <div class="page-hdr">
+      <div>
+        <div class="page-title">${esc(b.bucket)} ${visChip(b.visibility)}</div>
+        <div class="page-sub">${b.total_files} files · ${fmtBytes(b.total_bytes)} stored ${b.visibility==='private_vault' ? '· Zero-Knowledge Encrypted (sharded across group for durability)' : (b.visibility==='common' ? '· Shared & replicated across group Macs' : '· Local device only')}</div>
+      </div>
+      <div class="row">
+        <select class="select" style="width:auto;padding:6px 10px;font-size:12px" onchange="changeVisibility(this.value)">
+          <option value="common" ${b.visibility==='common'?'selected':''}>🌐 Common (Group Shared)</option>
+          <option value="private_vault" ${b.visibility==='private_vault'?'selected':''}>🔒 Private Vault (ZK on Group)</option>
+          <option value="local_only" ${b.visibility==='local_only'?'selected':''}>💻 Local Only</option>
+        </select>
+        <button class="btn" onclick="promptNewFolder()">+ New Folder</button>
+      </div>
+    </div>
+
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('hidden-file-input').click()">
+      <div class="row" style="gap:14px">
+        <div style="font-size:26px">🧊</div>
+        <div>
+          <div style="font-weight:600;font-size:13.5px">Drop files into '${esc(b.bucket)}/${esc(S.prefix)}' — or click to browse</div>
+          <div style="color:var(--ink-2);font-size:11.5px;margin-top:3px">Encrypts with AES-256-GCM (${b.visibility==='private_vault'?'Personal Vault Key':'Group Key'}) &amp; Reed-Solomon encodes across ${S.status?.alive_nodes||10} cells.</div>
+        </div>
+      </div>
+      <span class="btn">Choose Files…</span>
+    </div>
+
+    ${uploadBanner}
+    ${shareBanner}
+
+    <div class="browser-shell ${S.selectedFile ? 'with-preview' : ''}">
+      ${treeHtml}
+      <div class="panel" style="overflow:hidden">
+        <div class="crumb-bar">
+          <div class="crumbs">${crumbsHtml}</div>
+          <span style="font-size:11px;color:var(--ink-3)">${b.folders.length} folders · ${b.files.length} files</span>
+        </div>
+        <div>${listRows}</div>
+      </div>
+      ${previewHtml}
+    </div>
+
+    <div class="hive-stage" style="cursor:pointer" onclick="setTab('hive')">
+      <div class="hive-hdr">
+        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>Live 3D Honeycomb Colony</strong><span style="color:var(--ink-3);font-size:11.5px">${S.status?.alive_nodes||0}/${S.status?.total_nodes||0} 3D cells active</span></div>
+        <span style="color:var(--honey);font-size:12px;font-weight:600">Enter 3D Hive →</span>
+      </div>
+      <canvas class="hive-canvas" id="hive-canvas" data-compact="1" height="175"></canvas>
+    </div>
+  `;
+}
+
+function renderGroupsView() {
+  const p = S.p2p || {};
+  return `
+    <div class="page-hdr">
+      <div>
+        <div class="page-title">${S.tech ? 'BitTorrent Swarm Groups · iroh Internet P2P' : 'Private Groups &amp; Connected Macs'}</div>
+        <div class="page-sub">Connect Macs across Wi-Fi OR anywhere on the internet through NATs using iroh QUIC + DERP relays. Files in Common &amp; Private Vault spaces chunk &amp; replicate automatically.</div>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="openCreateGroupModal('pass')">Join by Name + Passphrase</button>
+        <button class="btn btn-primary" onclick="openCreateGroupModal('create')">+ Create Group</button>
+      </div>
+    </div>
+
+    <div class="panel panel-pad">
+      <div class="row-between" style="margin-bottom:8px">
+        <div class="row">
+          <span class="chip ${p.iroh_online ? 'chip-green' : 'chip-gold'}">${p.iroh_online ? '🌐 iroh NAT-P2P Online' : '📡 LAN Multicast Only'}</span>
+          <strong>This Mac's Internet P2P Identity</strong>
+        </div>
+        ${p.iroh_node_id ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(p.iroh_node_id)}');toast('Copied iroh EndpointId')">Copy Peer ID</button>` : ''}
+      </div>
+      <div class="code-well">${esc(p.iroh_node_id || 'Starting iroh QUIC endpoint…')}</div>
+      <div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Web UI on Wi-Fi/iPhone: <strong style="color:var(--ink-2)">${esc(p.lan_web_ui_url || location.href)}</strong></div>
+    </div>
+
+    ${S.groups.map(ov => {
+      const g = ov.group;
+      const devs = Object.values(g.devices);
+      return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
+        <div class="row-between">
+          <div class="row" style="gap:12px">
+            ${badgeHtml('GRP','#fbbf24','#e879f9')}
+            <div>
+              <div class="row"><strong style="font-size:15px">${esc(g.name)}</strong><span class="chip chip-green">Seeding ${ov.local_seed_percent.toFixed(0)}%</span></div>
+              <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Spaces: ${esc(g.buckets.join(', '))} · ${devs.length} device(s) · rev #${g.metadata_torrent.revision}</div>
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" onclick="selectBucket('${esc(g.buckets[0]||S.bucket)}','')">Open Files</button>
+            <button class="btn btn-sm" onclick="addSimDevice('${esc(g.id)}')">+ Add Device</button>
+            <button class="btn btn-cyan btn-sm" onclick="syncGroup('${esc(g.id)}')">Sync</button>
+            <button class="btn btn-gold btn-sm" onclick="navigator.clipboard?.writeText('${esc(ov.magnet_uri)}');toast('Copied s3fly:// internet invite link!')">Copy Invite Link</button>
+          </div>
+        </div>
+        <div class="code-well">${esc(ov.magnet_uri)}</div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${devs.map(d => {
+            const pct = ov.total_pieces ? Math.min(100, Math.round((d.have_pieces.length / ov.total_pieces)*100)) : 100;
+            return `<div style="padding:11px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
+              <div class="row-between" style="margin-bottom:6px">
+                <div class="row">
+                  <span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>
+                  <strong>${esc(d.device_name)}</strong>
+                  <span class="chip">${esc(d.transport || (d.is_local?'local':'peer'))}</span>
+                  ${d.iroh_node_id ? `<span class="chip chip-cyan">iroh:${esc(d.iroh_node_id.slice(0,10))}…</span>` : ''}
+                </div>
+                <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% Seeding (${d.have_pieces.length}/${ov.total_pieces} pieces)</span>
+              </div>
+              <div class="meter"><div class="meter-fill" style="width:${pct}%;background:${pct>=99?'var(--emerald)':'var(--honey)'}"></div></div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+    }).join('')}
+  `;
+}
+
+function renderHiveView() {
+  const st = S.status;
+  return `
+    <div class="hive-stage">
+      <div class="hive-hdr">
+        <div class="row">
+          <span class="dot" style="background:var(--honey)"></span>
+          <strong>${S.tech ? '3D Isometric Swarm Colony' : 'Your Living 3D Hive'}</strong>
+          <span class="chip chip-gold">${st ? st.durability.profile.data_shards+','+st.durability.profile.parity_shards+' · '+st.durability.durability_nines.toFixed(1)+' Nines' : '11+ Nines'}</span>
+        </div>
+        <div class="row" style="font-size:11.5px;color:var(--ink-2)">
+          <span class="row" style="gap:5px"><span class="dot" style="background:var(--honey)"></span>Foragers</span>
+          <span class="row" style="gap:5px"><span class="dot" style="background:var(--cyan)"></span>Healers</span>
+          <span class="row" style="gap:5px"><span class="dot" style="background:var(--violet)"></span>Guards</span>
+        </div>
+      </div>
+      <canvas class="hive-canvas" id="hive-canvas" data-compact="0" height="350"></canvas>
+    </div>
+
+    ${st ? `<div class="kpi-grid">
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">DURABILITY</span><div class="kpi-val">${st.durability.durability_nines.toFixed(1)} Nines</div><div style="font-size:11.5px;color:var(--ink-2)">Survives ${st.durability.max_simultaneous_losses} simultaneous host losses</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${st.alive_nodes}/${st.total_nodes} hosts online</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">P99 LATENCY</span><div class="kpi-val">${st.latency.p99_ms.toFixed(2)} ms</div><div style="font-size:11.5px;color:var(--ink-2)">${st.total_heals} self-repairs completed</div></div>
+    </div>` : ''}
+
+    ${S.tech ? `
+      <div class="panel panel-pad row-between">
+        <div><strong>Chaos Engineering &amp; Self-Repair Lab</strong><div class="page-sub">Kill hosts or corrupt shards on disk and watch 3D prisms sink &amp; self-heal with zero downtime.</div></div>
+        <div class="row">
+          <button class="btn btn-red" onclick="triggerBitRot()">Inject Bit-Rot</button>
+          <button class="btn btn-green" onclick="triggerHeal()">Heal Swarm</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        ${S.nodes.map(n => {
+          const up = n.state === 'Alive';
+          return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px">
+            <div class="row-between">
+              <div class="row"><span class="dot" style="background:${up?'var(--emerald)':'var(--rose)'}"></span><strong>${esc(n.id)}</strong><span class="chip">${esc(n.zone)}</span></div>
+              <button class="btn btn-sm ${up?'btn-red':'btn-green'}" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Take Offline':'Bring Online'}</button>
+            </div>
+            <div style="font-size:11.5px;color:var(--ink-3)">${n.ewma_rtt_ms.toFixed(2)}ms RTT · ${n.shard_count} shards (${fmtBytes(n.bytes_stored)}) · Trust ${Math.round(n.trust_score*100)}%</div>
+            <div class="meter"><div class="meter-fill" style="width:${Math.round(n.trust_score*100)}%;background:${up?'var(--emerald)':'var(--rose)'}"></div></div>
+          </div>`;
+        }).join('')}
+      </div>` : ''}
+  `;
+}
+
+function renderCortexView() {
+  const c = S.status?.cortex;
+  if (!c) return '';
+  return `
+    <div class="page-hdr"><div><div class="page-title">Neuro-Endocrine AI Cortex</div><div class="page-sub">Autonomous UCB1 contextual bandit &amp; evolutionary genome optimizer with SLA rollback protection.</div></div></div>
+    <div class="kpi-grid">
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">GENERATION</span><div class="kpi-val">Gen #${c.generation}</div><div style="font-size:11.5px;color:var(--ink-2)">${c.rollbacks} SLA rollbacks</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">FITNESS</span><div class="kpi-val">${(c.current_fitness*100).toFixed(1)}%</div><div style="font-size:11.5px;color:var(--ink-2)">Best ${(c.best_fitness*100).toFixed(1)}%</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">ACTIVE GENOME</span><div class="kpi-val">RS(${c.active_genome.recommended_profile.data_shards},${c.active_genome.recommended_profile.parity_shards})</div><div style="font-size:11.5px;color:var(--ink-2)">Hedge +${c.active_genome.hedged_read_fanout} · ${c.active_genome.hot_cache_mb}MB L1</div></div>
+    </div>
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <strong style="font-size:11.5px;color:var(--ink-3)">UCB1 CONTEXTUAL BANDIT ARMS</strong>
+      ${c.bandit_arms.map(a => `<div>
+        <div class="row-between" style="font-size:12px;margin-bottom:5px"><strong>${esc(a.arm)}</strong><span style="color:var(--ink-3)">${a.pulls} pulls · reward ${a.mean_reward.toFixed(2)}</span></div>
+        <div class="meter"><div class="meter-fill" style="width:${Math.round(a.mean_reward*100)}%;background:var(--violet)"></div></div>
+      </div>`).join('')}
+    </div>
+  `;
+}
+
+function renderImmuneView() {
+  const im = S.status?.immune;
+  if (!im) return '';
+  return `
+    <div class="page-hdr"><div><div class="page-title">Adaptive Immune Defense</div><div class="page-sub">Byzantine quarantine, BLAKE3 bit-rot neutralization, T-Cell throttling, and Ransomware shield.</div></div></div>
+    <div class="kpi-grid">
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">BIT-ROT CAUGHT</span><div class="kpi-val">${im.bit_rot_neutralized}</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">QUARANTINED</span><div class="kpi-val">${im.quarantined_nodes.length}</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">RANSOMWARE SHIELDS</span><div class="kpi-val">${im.ransomware_shields_triggered}</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">T-CELL CEILING</span><div class="kpi-val">${im.rate_limit_rps} rps</div></div>
+    </div>
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:10px">
+      <strong style="font-size:11.5px;color:var(--ink-3)">RECENT IMMUNE ALERTS</strong>
+      ${im.recent_alerts.length ? im.recent_alerts.slice().reverse().slice(0,10).map(a => `<div class="code-well"><strong style="color:var(--rose)">${esc(a.kind)}</strong> · ${esc(a.target)} — ${esc(a.action_taken)}</div>`).join('') : '<div style="color:var(--emerald)">All healthy — zero active threats.</div>'}
+    </div>
+  `;
+}
+
+function renderApiView() {
+  const ep = location.origin;
+  const snips = [
+    ['List Buckets (S3 XML)', `curl ${ep}/`],
+    ['Upload File into Folder (S3 PUT)', `curl -X PUT ${ep}/hive-media/docs/hello.txt --data-binary @./hello.txt`],
+    ['Global Search (JSON)', `curl "${ep}/_fly/search?q=welcome" | jq`],
+    ['Folder Browser (JSON)', `curl "${ep}/_fly/browse/hive-media?prefix=" | jq`],
+    ['AWS CLI v2', `AWS_ACCESS_KEY_ID=s3flyadmin AWS_SECRET_ACCESS_KEY=s3flysecretkey aws --endpoint-url ${ep} s3 ls`],
+    ['iroh P2P & Vault Status', `curl ${ep}/_fly/p2p | jq`],
+  ];
+  return `
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between"><strong style="font-size:15px">S3-Compatible REST XML &amp; Swarm API</strong><span class="chip chip-green">Listening · ${esc(ep)}</span></div>
+      ${snips.map(([t, cmd]) => `<div class="code-well row-between"><div><div style="font-size:11px;color:var(--ink-3);margin-bottom:3px">${esc(t)}</div><div style="color:var(--ink-1)">${esc(cmd)}</div></div><button class="btn btn-sm" onclick="navigator.clipboard?.writeText(${JSON.stringify(cmd)});toast('Copied command')">Copy</button></div>`).join('')}
+    </div>
+  `;
+}
+
+function renderSettingsView() {
+  const v = S.vault || {};
+  const p = S.p2p || {};
+  return `
+    <div class="page-hdr"><div><div class="page-title">Settings</div><div class="page-sub">Configure Simple vs Pro mode, Zero-Knowledge Personal Vault recovery, and optional LAN Web Passcode.</div></div></div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div class="row-between">
+        <div><strong>Interface Mode</strong><div class="page-sub">Switch anytime between everyday drive and the distributed S3 workbench.</div></div>
+        <button class="btn ${S.tech?'btn-primary':'btn-gold'}" onclick="toggleMode()">Currently: ${S.tech?'Pro / Tech Mode':'Simple Mode'} (Switch)</button>
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between">
+        <div><strong>🔒 Zero-Knowledge Personal Vault Key</strong><div class="page-sub">Files in Private Vault spaces are encrypted with this personal recovery phrase BEFORE RS sharding across your group. Save it to restore your vault on a new Mac!</div></div>
+        <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
+      </div>
+      <div class="code-well row-between">
+        <span>${esc(v.recovery_phrase || '')}</span>
+        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 8-word Private Vault recovery phrase')">Copy Phrase</button>
+      </div>
+      <div class="row">
+        <input class="input" id="recover-phrase-input" placeholder="Restore on another Mac: paste your 8-word recovery phrase…" />
+        <button class="btn btn-primary" onclick="submitRecoverVault()">Restore Vault</button>
+      </div>
+    </div>
+
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between">
+        <div><strong>📱 Optional LAN / iPhone Web UI Passcode</strong><div class="page-sub">Open this Web UI from any phone or browser on Wi-Fi at <strong>${esc(p.lan_web_ui_url || location.href)}</strong>. Localhost stays instant; external Wi-Fi browsers prompt for your passcode when enabled.</div></div>
+        <span class="chip ${S.auth.passcode_enabled ? 'chip-green' : ''}">${S.auth.passcode_enabled ? 'Passcode Active' : 'No Passcode'}</span>
+      </div>
+      <div class="row">
+        <input class="input" id="new-passcode-input" type="password" placeholder="Enter new LAN passcode (leave blank &amp; click Save to disable)…" />
+        <button class="btn btn-primary" onclick="submitSetPasscode()">Save Passcode</button>
+      </div>
+    </div>
+  `;
+}
+
+/* Modal & Action Handlers */
+function openSearch() {
+  document.getElementById('modal-search').classList.add('open');
+  const inp = document.getElementById('search-input');
+  inp.value = ''; inp.focus();
+  runSearch('');
+}
+async function runSearch(q) {
+  const res = await apiGet(`/_fly/search?q=${encodeURIComponent(q)}`);
+  let html = '';
+  if (res.files.length) {
+    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:4px 8px">FILES (${res.files.length})</div>`;
+    html += res.files.slice(0,12).map(f => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(f.bucket)}','${esc(f.folder)}').then(()=>selectFile('${esc(f.key)}'))">
+      <div class="row"><span>📄</span><div><strong>${esc(f.name)}</strong><div style="font-size:11px;color:var(--ink-3)">${esc(f.bucket)}/${esc(f.folder)}</div></div></div>
+      <div class="row">${visChip(f.visibility)}<span style="font-size:11px;color:var(--ink-3)">${fmtBytes(f.size)}</span></div>
+    </div>`).join('');
+  }
+  if (res.folders.length) {
+    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:6px 8px 4px">FOLDERS (${res.folders.length})</div>`;
+    html += res.folders.slice(0,8).map(f => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(f.bucket)}','${esc(f.prefix)}')">
+      <div class="row"><span>📁</span><div><strong>${esc(f.name)}/</strong><div style="font-size:11px;color:var(--ink-3)">${esc(f.bucket)}/${esc(f.prefix)}</div></div></div>
+      <span class="chip">${f.file_count} files</span>
+    </div>`).join('');
+  }
+  if (res.buckets.length) {
+    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:6px 8px 4px">SPACES (${res.buckets.length})</div>`;
+    html += res.buckets.map(b => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(b.name)}','')">
+      <div class="row"><span>🧊</span><strong>${esc(b.name)}</strong></div>
+      <div class="row">${visChip(b.visibility)}<span class="chip">${b.object_count} files</span></div>
+    </div>`).join('');
+  }
+  if (res.groups.length) {
+    html += `<div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:6px 8px 4px">SWARM GROUPS (${res.groups.length})</div>`;
+    html += res.groups.map(g => `<div class="search-hit" onclick="closeModals();setTab('groups')">
+      <div class="row"><span>🐝</span><strong>${esc(g.name)}</strong></div>
+      <span class="chip chip-gold">${g.device_count} devices</span>
+    </div>`).join('');
+  }
+  if (!html) html = `<div style="padding:24px;text-align:center;color:var(--ink-3)">No matching files, folders, spaces, or groups found.</div>`;
+  document.getElementById('search-results').innerHTML = html;
+}
+
+function openCreateSpaceModal() {
+  document.getElementById('new-space-group').innerHTML = S.groups.map(ov => `<option value="${esc(ov.group.id)}">${esc(ov.group.name)}</option>`).join('') || '<option value="">Default Group</option>';
+  document.getElementById('new-space-name').value = '';
+  document.getElementById('modal-space').classList.add('open');
+  document.getElementById('new-space-name').focus();
+}
+async function submitCreateSpace() {
+  const name = document.getElementById('new-space-name').value.trim();
+  const visibility = document.getElementById('new-space-vis').value;
+  const group_id = document.getElementById('new-space-group').value || null;
+  if (!name) return;
+  const cfg = await apiPost('/_fly/buckets', { name, visibility, group_id });
+  closeModals();
+  S.bucket = cfg.name; S.prefix = '';
+  toast(`Created space '${cfg.name}' (${visibility.replace('_',' ')})`);
+  await refreshAll();
+}
+
+function setGroupModalTab(t) {
+  for (const k of ['create','pass','magnet']) {
+    document.getElementById('gtab-'+k).classList.toggle('active', k===t);
+    document.getElementById('gpanel-'+k).style.display = k===t ? 'flex' : 'none';
+  }
+}
+function openCreateGroupModal(tab = 'create') {
+  setGroupModalTab(tab);
+  document.getElementById('modal-group').classList.add('open');
+}
+async function submitCreateGroup() {
+  const name = document.getElementById('cg-name').value.trim();
+  const passphrase = document.getElementById('cg-pass').value.trim() || null;
+  if (!name) return;
+  const ov = await apiPost('/_fly/groups', { name, passphrase });
+  navigator.clipboard?.writeText(ov.magnet_uri).catch(()=>{});
+  closeModals();
+  toast(`Created group '${ov.group.name}' & copied s3fly:// invite link!`);
+  S.tab = 'groups'; await refreshAll();
+}
+async function submitJoinPassphrase() {
+  const name = document.getElementById('jp-name').value.trim();
+  const passphrase = document.getElementById('jp-pass').value.trim();
+  const peer_hint = document.getElementById('jp-peer').value.trim() || null;
+  if (!name || !passphrase) return toast('Enter both Group Name and Passphrase', true);
+  try {
+    const ov = await apiPost('/_fly/groups/join-passphrase', { name, passphrase, peer_hint });
+    closeModals();
+    toast(`Joined group '${ov.group.name}' (${Object.keys(ov.group.devices).length} devices synced!)`);
+    S.tab = 'groups'; await refreshAll();
+  } catch (e) { toast('Join failed: ' + e.message, true); }
+}
+async function submitJoinMagnet() {
+  const magnet_uri = document.getElementById('jm-uri').value.trim();
+  if (!magnet_uri) return;
+  try {
+    const ov = await apiPost('/_fly/groups/join', { magnet_uri });
+    closeModals();
+    toast(`Connected via iroh P2P & joined '${ov.group.name}'!`);
+    S.tab = 'groups'; await refreshAll();
+  } catch (e) { toast('Magnet join failed: ' + e.message, true); }
+}
+
+async function syncGroup(id) {
+  await apiPost(`/_fly/groups/${encodeURIComponent(id)}/sync`, {});
+  toast('Synced group MetadataTorrent & RS pieces with peers');
+  await refreshAll();
+}
+async function addSimDevice(id) {
+  const name = prompt('Device name to join & seed:', 'MacBook-Air-LAN');
+  if (!name) return;
+  await apiPost(`/_fly/groups/${encodeURIComponent(id)}/devices`, { device_name: name });
+  toast(`Added '${name}' & synced all group pieces`);
+  await refreshAll();
+}
+async function triggerHeal() {
+  const r = await apiPost('/_fly/heal', {});
+  toast(`Hive heal complete — ${r.shards_healed} shard(s) regenerated`);
+  await refreshAll();
+}
+async function triggerBitRot() {
+  const r = await apiPost('/_fly/chaos/corrupt', {});
+  toast(r.injected ? `Injected bit-rot on ${r.node_id}` : 'No shards to corrupt');
+  await refreshAll();
+}
+async function triggerEvolve() {
+  const d = await apiPost('/_fly/cortex/evolve', {});
+  toast(`AI Cortex Gen #${d.generation}: ${d.arm}`);
+  await refreshAll();
+}
+async function toggleNode(id, isUp) {
+  await apiPost(`/_fly/nodes/${encodeURIComponent(id)}/${isUp?'kill':'revive'}`, {});
+  toast(isUp ? `Took host '${id}' offline` : `Revived host '${id}'`);
+  await refreshAll();
+}
+async function submitRecoverVault() {
+  const phrase = document.getElementById('recover-phrase-input').value.trim();
+  if (!phrase) return;
+  const info = await apiPost('/_fly/vault/recover', { phrase });
+  toast(`Personal Vault restored (${info.owner_id}) — private spaces unlocked!`);
+  await refreshAll();
+}
+async function submitSetPasscode() {
+  const code = document.getElementById('new-passcode-input').value.trim();
+  const res = await apiPost('/_fly/ui/auth/passcode', { passcode: code || null });
+  document.getElementById('new-passcode-input').value = '';
+  toast(res.passcode_enabled ? 'LAN Web UI passcode enabled' : 'LAN Web UI passcode removed');
+  await refreshAll();
+}
+
+/* Global Cmd+K / Ctrl+K & Escape keyboard shortcuts */
+window.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+  else if (e.key === 'Escape') closeModals();
+});
+
+/* 60fps 3D Isometric Honeycomb Colony Canvas (mirrors Desktop GPUI Metal 3D Stage!) */
+const HEX_SPIRAL = [[0,0],[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1],[2,0],[1,1],[0,2],[-1,2],[-2,2],[-2,1],[-2,0],[-1,-1],[0,-2],[1,-2],[2,-2],[2,-1]];
+function draw3DHiveFrame() {
+  S.animT += 0.016;
+  S.burst = Math.max(0, S.burst - 0.01);
+  const c = document.getElementById('hive-canvas');
+  if (c && S.nodes.length) {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = c.getBoundingClientRect();
+    const w = Math.max(100, Math.round(rect.width));
+    const h = parseInt(c.getAttribute('height') || '175', 10);
+    if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b0a12'; ctx.fillRect(0, 0, w, h);
+
+    const compact = c.dataset.compact === '1';
+    const cx = w * 0.5, hy = h * (compact ? 0.30 : 0.34), cy = h * (compact ? 0.58 : 0.60);
+    const drift = Math.sin(S.animT * 0.45) * 24;
+
+    // Smooth radial aurora sky
+    const g1 = ctx.createRadialGradient(w*0.24+drift, h*0.2, 6, w*0.24+drift, h*0.2, w*0.44);
+    g1.addColorStop(0, 'rgba(109,40,217,0.32)'); g1.addColorStop(1, 'transparent');
+    ctx.fillStyle = g1; ctx.fillRect(0,0,w,h);
+    const g2 = ctx.createRadialGradient(w*0.76-drift*0.4, hy, 6, w*0.76-drift*0.4, hy, w*0.38);
+    g2.addColorStop(0, `rgba(245,158,11,${0.22 + S.burst*0.18})`); g2.addColorStop(1, 'transparent');
+    ctx.fillStyle = g2; ctx.fillRect(0,0,w,h);
+
+    // Perspective vanishing-point floor grid
+    ctx.strokeStyle = 'rgba(192,132,252,0.14)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, hy); ctx.lineTo(w, hy); ctx.stroke();
+    for (let i = 0; i <= 14; i++) {
+      const f = (i / 14) * 2 - 1;
+      ctx.strokeStyle = `rgba(129,140,248,${0.05 + (1-Math.abs(f))*0.07})`;
+      ctx.beginPath(); ctx.moveTo(cx + f*w*0.28, hy); ctx.lineTo(cx + f*w*1.15, h); ctx.stroke();
+    }
+    for (let r = 1; r <= 7; r++) {
+      const u = (r/7)**1.9;
+      const y = hy + u * (h - hy);
+      ctx.strokeStyle = `rgba(129,140,248,${0.04 + u*0.09})`;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+
+    // Extruded 3D Hex Prisms sorted back-to-front
+    const rHex = compact ? Math.min(20, Math.max(13, h*0.105)) : Math.min(34, Math.max(20, h*0.095));
+    const items = S.nodes.slice(0, HEX_SPIRAL.length).map((n, idx) => {
+      const [q, r] = HEX_SPIRAL[idx];
+      const px = cx + rHex * Math.sqrt(3) * (q + r * 0.5);
+      const py = cy + rHex * 1.5 * r * 0.56;
+      return { n, idx, px, py };
+    }).sort((a,b) => a.py - b.py);
+
+    for (const it of items) {
+      const up = it.n.state === 'Alive';
+      const queen = it.idx === 0;
+      const lift = up ? (queen ? rHex*0.72 : rHex*0.44 + Math.sin(S.animT*2+it.idx)*2.2) : rHex*0.14;
+      const topY = it.py - lift;
+      const verts = [];
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI/6 + k * Math.PI/3;
+        verts.push([it.px + Math.cos(a)*rHex*0.92, topY + Math.sin(a)*rHex*0.92*0.56]);
+      }
+      // Extruded side walls
+      for (let k = 0; k < 3; k++) {
+        const a = verts[k], b = verts[(k+1)%6];
+        ctx.fillStyle = queen ? (k===1?'#b45309':'#78350f') : (up ? (k===1?'#312e81':'#1e1b4b') : '#4c0519');
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+        ctx.lineTo(b[0], b[1]+lift); ctx.lineTo(a[0], a[1]+lift);
+        ctx.closePath(); ctx.fill();
+      }
+      // Top lit face
+      ctx.fillStyle = queen ? '#f59e0b' : (up ? '#282647' : '#881337');
+      ctx.strokeStyle = queen ? 'rgba(254,240,138,0.8)' : (up ? 'rgba(129,140,248,0.55)' : 'rgba(251,113,133,0.6)');
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); verts.forEach((v,i)=> i?ctx.lineTo(v[0],v[1]):ctx.moveTo(v[0],v[1])); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      // Center status gem
+      ctx.fillStyle = queen ? '#fef08a' : (up ? '#34d399' : '#fb7185');
+      ctx.beginPath(); ctx.arc(it.px, topY, queen?4.2:2.8, 0, Math.PI*2); ctx.fill();
+    }
+
+    // Animated 3D Orbiting Bees with ground shadows
+    const bees = compact ? 6 : 11;
+    for (let i = 0; i < bees; i++) {
+      const ang = S.animT * (1.1 + (i%3)*0.32) + i * 1.4;
+      const rad = rHex * (1.5 + (i%3)*1.15);
+      const bx = cx + Math.cos(ang) * rad;
+      const by = cy - rHex*1.1 + Math.sin(ang) * rad * 0.44 + Math.sin(S.animT*4.5 + i)*5;
+      const col = i%3===0 ? '#fbbf24' : (i%3===1 ? '#38bdf8' : '#c084fc');
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath(); ctx.ellipse(bx, by+22, 5, 2.2, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(bx, by, compact?3.2:4.2, 0, Math.PI*2); ctx.fill();
+      // Fluttering wings
+      const flap = Math.sin(S.animT * 32 + i) * 3.5;
+      ctx.fillStyle = 'rgba(255,255,255,0.68)';
+      ctx.beginPath(); ctx.ellipse(bx-3, by-3+flap*0.3, 4, 2, -0.4, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(bx+3, by-3-flap*0.3, 4, 2, 0.4, 0, Math.PI*2); ctx.fill();
+    }
+  }
+  requestAnimationFrame(draw3DHiveFrame);
+}
+
+refreshAll();
+setInterval(() => { if (!document.querySelector('.modal-backdrop.open')) refreshAll(); }, 5000);
+requestAnimationFrame(draw3DHiveFrame);
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@ axum.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 clap.workspace = true
+parking_lot.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 s3-fly-core.workspace = true

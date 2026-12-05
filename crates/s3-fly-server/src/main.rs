@@ -16,8 +16,8 @@ struct Args {
     #[arg(long, default_value = "bee-queen-01")]
     node_id: String,
 
-    /// Bind address for S3 REST API + Swarm RPC + /_fly/* Control API
-    #[arg(long, default_value = "127.0.0.1:9000")]
+    /// Bind address for S3 REST API + Swarm RPC + /_fly/* Control API + Aero Hive 3D Web UI (/ui)
+    #[arg(long, default_value = "0.0.0.0:9000")]
     bind: String,
 
     /// Availability zone / failure domain label
@@ -80,6 +80,10 @@ async fn main() -> Result<()> {
         creds,
     )?;
 
+    if let Err(e) = hive.start_iroh_p2p().await {
+        tracing::warn!("iroh P2P startup warning (LAN/HTTP remains active): {e}");
+    }
+
     if let Some(seed) = &args.join {
         hive.join_remote_peer("seed-peer", seed, "az-seed");
         hive.gossip_tick().await;
@@ -99,14 +103,16 @@ async fn main() -> Result<()> {
 
     let _loops = hive.spawn_background_loops();
     let status = hive.organism_status();
+    let p2p = hive.p2p_status();
 
     tracing::info!(
-        "🐝 S3-Fly Organism online at {} | hosts={} | profile={} | durability={:.2} nines | availability={:.2} nines",
+        "🐝 S3-Fly Organism online at {} | Web UI: {} (LAN: {}) | iroh P2P: {} | hosts={} | durability={:.2} nines",
         endpoint_url,
+        p2p.web_ui_url,
+        p2p.lan_web_ui_url,
+        p2p.iroh_node_id.as_deref().unwrap_or("offline"),
         status.alive_nodes,
-        status.durability.profile.label(),
         status.durability.durability_nines,
-        status.durability.availability_nines,
     );
 
     let app = build_router(hive, endpoint_url);
