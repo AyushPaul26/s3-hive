@@ -185,6 +185,7 @@ impl HiveOrganism {
         let sse_key = SseKey::from_secret(cluster_secret);
         let http_client = Client::builder()
             .pool_max_idle_per_host(16)
+            .connect_timeout(Duration::from_millis(1200))
             .timeout(Duration::from_secs(5))
             .build()
             .map_err(|e| S3FlyError::Internal(format!("http client init failed: {e}")))?;
@@ -571,6 +572,26 @@ impl HiveOrganism {
             format!("Revoked Pollinator Pass '{pass_id}' ({})", out.guest_name),
         );
         Ok(out)
+    }
+
+    /// Override the advertised URL for this container/host (e.g. `http://hive-node-1:9000` in Docker).
+    pub fn set_advertise_addr(&self, advertise_url: &str) {
+        let clean = if advertise_url.starts_with("http://") || advertise_url.starts_with("https://") {
+            advertise_url.trim_end_matches('/').to_string()
+        } else {
+            format!("http://{}", advertise_url.trim_end_matches('/'))
+        };
+        *self.lan_endpoint.write() = clean.clone();
+        if let Some(mut entry) = self.peers.get_mut(&self.local_node_id) {
+            entry.info.addr = clean;
+        }
+    }
+
+    /// Configure the local node's DeviceProfile explicitly (e.g. from CLI flags in Docker clusters).
+    pub fn set_local_device_profile(&self, profile: DeviceProfile) {
+        if let Some(mut entry) = self.peers.get_mut(&self.local_node_id) {
+            entry.info.device_profile = profile;
+        }
     }
 
     /// Hot-add a real remote host over HTTP (`http://host:port`) into the live hive mesh.
@@ -1490,11 +1511,14 @@ impl HiveOrganism {
             }
             let mut slots: Vec<Option<Vec<u8>>> = vec![None; total];
             let mut needs_heal: Vec<(usize, Option<NodeId>)> = Vec::new();
+            let mut claimed_hosts: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             let expected_hashes: Vec<String> = obj.shards.iter().map(|s| s.blake3_hash.clone()).collect();
 
             for shard in &obj.shards {
                 report.shards_checked += 1;
                 let mut found_valid = false;
+                let mut valid_host: Option<NodeId> = None;
                 let mut bit_rot_host: Option<NodeId> = None;
 
                 for nid in &shard.assigned_nodes {
@@ -1510,6 +1534,7 @@ impl HiveOrganism {
                                 self.update_peer_rtt(nid, rtt, true);
                                 slots[shard.index] = Some(bytes);
                                 found_valid = true;
+                                valid_host = Some(nid.clone());
                                 break;
                             } else {
                                 report.bit_rot_found += 1;
@@ -1525,6 +1550,13 @@ impl HiveOrganism {
 
                 if !found_valid {
                     needs_heal.push((shard.index, bit_rot_host));
+                } else if let Some(host_id) = valid_host {
+                    // Anti-affinity check: if two shards of the same object were co-located onto
+                    // the same host during an outage and another healthy failure domain is now online,
+                    // re-home the duplicate shard onto the recovered host to restore full fault isolation!
+                    if !claimed_hosts.insert(host_id) && alive_nodes.len() > claimed_hosts.len() {
+                        needs_heal.push((shard.index, None));
+                    }
                 }
             }
 
@@ -1534,6 +1566,11 @@ impl HiveOrganism {
 
             match erasure::heal_shards(obj.erasure_profile, slots, &expected_hashes) {
                 Ok((reconstructed, _)) => {
+                    let mut used_in_obj: std::collections::HashSet<String> = obj
+                        .shards
+                        .iter()
+                        .flat_map(|s| s.assigned_nodes.iter().cloned())
+                        .collect();
                     for (idx, corrupt_host) in needs_heal {
                         let shard_hash = &expected_hashes[idx];
                         let bytes = &reconstructed[idx];
@@ -1556,14 +1593,9 @@ impl HiveOrganism {
                             None
                         }
                         .or_else(|| {
-                            let used: std::collections::HashSet<&str> = obj
-                                .shards
-                                .iter()
-                                .flat_map(|s| s.assigned_nodes.iter().map(String::as_str))
-                                .collect();
                             alive_nodes
                                 .iter()
-                                .find(|n| !used.contains(n.id.as_str()))
+                                .find(|n| !used_in_obj.contains(&n.id))
                                 .or_else(|| alive_nodes.get(idx % alive_nodes.len().max(1)))
                                 .map(|n| n.id.clone())
                         });
@@ -1579,6 +1611,7 @@ impl HiveOrganism {
                                         idx,
                                         vec![tid.clone()],
                                     );
+                                    used_in_obj.insert(tid.clone());
                                     report.shards_healed += 1;
                                     self.total_heals.fetch_add(1, Ordering::Relaxed);
                                     self.emit_event(
@@ -1819,23 +1852,107 @@ impl HiveOrganism {
         let sender = self
             .peers
             .get(&self.local_node_id)
-            .map(|p| p.info.clone())
+            .map(|p| {
+                let mut info = p.info.clone();
+                if let Some((count, bytes)) = p.local_stats() {
+                    info.shard_count = count;
+                    info.bytes_stored = bytes;
+                }
+                info
+            })
             .unwrap_or_else(|| NodeInfo::new(&self.local_node_id, &self.bind_addr, "az-alpha"));
         GossipMessage {
             sender,
             peers: self.list_nodes(),
-            catalog: self.metadata.export_snapshot(),
+            catalog: self.export_gossip_catalog(),
         }
     }
 
+    /// Build a privacy-preserving catalog snapshot for SWIM gossip:
+    /// - Drops `LocalOnly` buckets & objects so local-only files never leave this node.
+    /// - Scrubs `PrivateVault` plaintext keys to opaque `vault/<24hex>.enc` aliases while keeping
+    ///   `encrypted_key_b64`, `vault_owner_id`, and `shards` for zero-knowledge multi-node durability!
+    fn export_gossip_catalog(&self) -> CatalogSnapshot {
+        let full = self.metadata.export_snapshot();
+        let mut out = CatalogSnapshot::default();
+        for (bname, bcfg) in &full.buckets {
+            if !bcfg.visibility.replicates_to_group() {
+                continue;
+            }
+            out.buckets.insert(bname.clone(), bcfg.clone());
+            if let Some(objs) = full.objects.get(bname) {
+                let mut filtered = BTreeMap::new();
+                for (orig_key, versions) in objs {
+                    let mut out_versions = Vec::new();
+                    let mut map_key = orig_key.clone();
+                    for v in versions {
+                        if !v.storage_scope.replicates_to_group() {
+                            continue;
+                        }
+                        if bcfg.visibility.is_private_vault()
+                            || v.storage_scope.is_private_vault()
+                            || v.vault_owner_id.is_some()
+                        {
+                            let mut cloned = v.clone();
+                            if !cloned.key.starts_with("vault/") {
+                                let owner = cloned
+                                    .vault_owner_id
+                                    .as_deref()
+                                    .or(bcfg.vault_owner_id.as_deref())
+                                    .unwrap_or("vault");
+                                let material = format!(
+                                    "s3fly-opaque-alias-v1::{owner}::{bname}::{}",
+                                    cloned.key
+                                );
+                                let digest = blake3_hex(material.as_bytes());
+                                let alias = format!("vault/{}.enc", &digest[..24]);
+                                map_key = alias.clone();
+                                cloned.key = alias;
+                            } else {
+                                map_key = cloned.key.clone();
+                            }
+                            cloned.user_metadata.clear();
+                            cloned.tags.clear();
+                            out_versions.push(cloned);
+                        } else {
+                            out_versions.push(v.clone());
+                        }
+                    }
+                    if !out_versions.is_empty() {
+                        filtered.insert(map_key, out_versions);
+                    }
+                }
+                out.objects.insert(bname.clone(), filtered);
+            }
+        }
+        out
+    }
+
     pub fn merge_gossip(&self, msg: GossipMessage) -> Result<usize> {
-        for peer in msg.peers {
+        let incoming_peers = std::iter::once(msg.sender).chain(msg.peers.into_iter());
+        for peer in incoming_peers {
             if peer.id == self.local_node_id || peer.is_virtual {
+                continue;
+            }
+            if !peer.addr.starts_with("http://") && !peer.addr.starts_with("https://") {
                 continue;
             }
             if !self.peers.contains_key(&peer.id) {
                 self.join_remote_peer(&peer.id, &peer.addr, &peer.zone);
+                if let Some(mut added) = self.peers.get_mut(&peer.id) {
+                    added.info.device_profile = peer.device_profile;
+                    added.info.shard_count = peer.shard_count;
+                    added.info.bytes_stored = peer.bytes_stored;
+                }
             } else if let Some(mut existing) = self.peers.get_mut(&peer.id) {
+                existing.info.device_profile = peer.device_profile;
+                if peer.shard_count > 0 || existing.info.shard_count == 0 {
+                    existing.info.shard_count = peer.shard_count;
+                    existing.info.bytes_stored = peer.bytes_stored;
+                }
+                if !peer.zone.is_empty() {
+                    existing.info.zone = peer.zone;
+                }
                 if peer.incarnation > existing.info.incarnation {
                     existing.info.state = peer.state;
                     existing.info.incarnation = peer.incarnation;
@@ -1896,10 +2013,10 @@ impl HiveOrganism {
     pub fn spawn_background_loops(self: &Arc<Self>) -> Vec<JoinHandle<()>> {
         let mut handles = Vec::new();
 
-        // 1. SWIM Gossip, Heartbeats & BitTorrent Group PEX / LPD Sync loop
+        // 1. SWIM Gossip, Heartbeats & BitTorrent Group PEX / LPD Sync loop (2s fast failover!)
         let org1 = Arc::clone(self);
         handles.push(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(4));
+            let mut interval = tokio::time::interval(Duration::from_secs(2));
             loop {
                 interval.tick().await;
                 org1.gossip_tick().await;
@@ -2129,8 +2246,9 @@ impl HiveOrganism {
             entry.info.last_heartbeat = Utc::now();
             if success {
                 entry.info.pheromone_score = (entry.info.pheromone_score * 0.85 + 0.15).min(1.0);
-                if entry.info.state == NodeState::Suspect {
+                if matches!(entry.info.state, NodeState::Suspect | NodeState::Dead) {
                     entry.info.state = NodeState::Alive;
+                    entry.info.incarnation += 1;
                 }
             } else {
                 entry.info.pheromone_score = (entry.info.pheromone_score * 0.75).max(0.05);
@@ -2498,6 +2616,33 @@ impl HiveOrganism {
         for entry in self.peers.iter() {
             if let PeerBackend::Local(store) = &entry.value().backend {
                 if let Ok(Some(bytes)) = store.get_shard_raw(hash) {
+                    return Ok(Some(bytes));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Retrieve a BLAKE3-verified piece from local disk OR relay-fetch it from any alive remote
+    /// cluster peer (enables 100% BitTorrent Swarm Group seeding across real multi-container clusters!).
+    pub async fn get_piece_from_cluster(&self, hash: &str) -> Result<Option<Vec<u8>>> {
+        if let Some(local) = self.get_piece_raw(hash)? {
+            if blake3_hex(&local) == hash {
+                return Ok(Some(local));
+            }
+        }
+        let remotes: Vec<PeerHandle> = self
+            .peers
+            .iter()
+            .filter(|e| {
+                matches!(e.value().backend, PeerBackend::Remote { .. })
+                    && e.value().info.is_routable()
+            })
+            .map(|e| e.value().clone())
+            .collect();
+        for peer in remotes {
+            if let Ok((Some(bytes), _)) = peer.get_shard_raw(hash).await {
+                if blake3_hex(&bytes) == hash {
                     return Ok(Some(bytes));
                 }
             }

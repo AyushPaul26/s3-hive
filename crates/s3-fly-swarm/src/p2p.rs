@@ -168,7 +168,7 @@ impl IrohP2pNode {
                                 return;
                             }
                             let resp = match serde_json::from_slice::<P2pRequest>(&body) {
-                                Ok(req) => handle_p2p_request(&hive_inner, req),
+                                Ok(req) => handle_p2p_request(&hive_inner, req).await,
                                 Err(e) => P2pResponse::Error {
                                     message: format!("invalid p2p payload: {e}"),
                                 },
@@ -187,7 +187,7 @@ impl IrohP2pNode {
     }
 }
 
-fn handle_p2p_request(hive: &HiveOrganism, req: P2pRequest) -> P2pResponse {
+async fn handle_p2p_request(hive: &HiveOrganism, req: P2pRequest) -> P2pResponse {
     match req {
         P2pRequest::Handshake(hreq) => match hive.handle_torrent_handshake(hreq) {
             Ok(resp) => P2pResponse::Handshake(resp),
@@ -201,7 +201,7 @@ fn handle_p2p_request(hive: &HiveOrganism, req: P2pRequest) -> P2pResponse {
                 message: e.to_string(),
             },
         },
-        P2pRequest::GetPiece { hash } => match hive.get_piece_raw(&hash) {
+        P2pRequest::GetPiece { hash } => match hive.get_piece_from_cluster(&hash).await {
             Ok(bytes) => P2pResponse::Piece { hash, bytes },
             Err(e) => P2pResponse::Error {
                 message: e.to_string(),

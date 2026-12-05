@@ -98,6 +98,8 @@ pub fn build_router_with_auth(
         .route("/_fly/nodes/{id}/revive", post(fly_revive_node))
         .route("/_fly/chaos/corrupt", post(fly_corrupt_shard))
         .route("/_fly/heal", post(fly_heal))
+        .route("/_fly/gossip", post(fly_gossip_now))
+        .route("/_fly/cache/clear", post(fly_clear_cache))
         .route("/_fly/cortex", get(fly_cortex))
         .route("/_fly/cortex/evolve", post(fly_cortex_evolve))
         .route("/_fly/immune", get(fly_immune))
@@ -995,9 +997,25 @@ async fn fly_corrupt_shard(State(state): State<AppState>) -> Response {
 
 async fn fly_heal(State(state): State<AppState>) -> Response {
     match state.hive.heal_swarm().await {
-        Ok(rep) => (StatusCode::OK, Json(rep)).into_response(),
+        Ok(rep) => {
+            state.hive.gossip_tick().await;
+            (StatusCode::OK, Json(rep)).into_response()
+        }
         Err(e) => s3_err_response(e, "/_fly/heal"),
     }
+}
+
+async fn fly_gossip_now(State(state): State<AppState>) -> impl IntoResponse {
+    state.hive.gossip_tick().await;
+    Json(serde_json::json!({
+        "ok": true,
+        "nodes": state.hive.list_nodes().len(),
+    }))
+}
+
+async fn fly_clear_cache(State(state): State<AppState>) -> impl IntoResponse {
+    state.hive.cache.invalidate_prefix("");
+    Json(serde_json::json!({ "ok": true }))
 }
 
 async fn fly_cortex(State(state): State<AppState>) -> impl IntoResponse {
@@ -1258,7 +1276,7 @@ async fn peer_torrent_piece(
     State(state): State<AppState>,
     Path(hash): Path<String>,
 ) -> Response {
-    match state.hive.get_piece_raw(&hash) {
+    match state.hive.get_piece_from_cluster(&hash).await {
         Ok(Some(bytes)) => (StatusCode::OK, Bytes::from(bytes)).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(e) => s3_err_response(e, "/_peer/torrent/piece"),

@@ -172,6 +172,12 @@ impl AiCortex {
         self.inner.read().active_genome.clone()
     }
 
+    pub fn set_recommended_profile(&self, profile: ErasureProfile) {
+        let mut guard = self.inner.write();
+        guard.active_genome.recommended_profile = profile;
+        guard.champion_genome.recommended_profile = profile;
+    }
+
     /// Composite multi-objective fitness score in `[0.0, 1.0]`:
     /// - 35% Durability margin (hitting >= 11 nines)
     /// - 20% Availability margin (hitting >= 4 nines)

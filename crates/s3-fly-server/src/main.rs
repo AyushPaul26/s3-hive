@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::Parser;
 use s3_fly_core::crypto::SigV4Credentials;
+use s3_fly_core::{DeviceClass, DeviceProfile, ErasureProfile};
 use s3_fly_server::build_router;
 use s3_fly_swarm::HiveOrganism;
 use std::path::PathBuf;
@@ -9,48 +10,84 @@ use tracing_subscriber::EnvFilter;
 #[derive(Parser, Debug)]
 #[command(
     name = "s3-fly-node",
-    about = "S3-Fly bio-distributed 11-nines object storage node & S3-compatible gateway"
+    about = "S3-Hive bio-distributed 11-nines object storage node & S3-compatible gateway"
 )]
 struct Args {
-    /// Unique host/bee node ID in the hive
-    #[arg(long, default_value = "bee-queen-01")]
-    node_id: String,
+    /// Unique host/bee node ID in the hive (env: S3_HIVE_NODE_ID)
+    #[arg(long)]
+    node_id: Option<String>,
 
-    /// Bind address for S3 REST API + Swarm RPC + /_fly/* Control API + Aero Hive 3D Web UI (/ui)
-    #[arg(long, default_value = "0.0.0.0:9000")]
-    bind: String,
+    /// Bind address for S3 REST API + Swarm RPC + /_fly/* Control API + Web UI (/ui) (env: S3_HIVE_BIND)
+    #[arg(long)]
+    bind: Option<String>,
 
-    /// Availability zone / failure domain label
-    #[arg(long, default_value = "az-alpha")]
-    zone: String,
+    /// Advertised peer URL reachable by other nodes/containers (env: S3_HIVE_ADVERTISE_ADDR)
+    #[arg(long)]
+    advertise_addr: Option<String>,
 
-    /// Local directory for crash-safe shards and S3 catalog
-    #[arg(long, default_value = "./.s3-fly-data")]
-    data_dir: PathBuf,
+    /// Availability zone / failure domain label (env: S3_HIVE_ZONE)
+    #[arg(long)]
+    zone: Option<String>,
 
-    /// Number of virtual local hosts to spawn (default 9 -> 10 total hosts for instant RS(6,4) 11-9s!)
-    #[arg(long, default_value_t = 9)]
-    virtual_peers: usize,
+    /// Local directory for crash-safe shards and S3 catalog (env: S3_HIVE_DATA_DIR)
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
 
-    /// Optional seed peer URL to join an existing hive (e.g. http://10.0.0.1:9000)
+    /// Number of virtual local hosts to spawn (0 for pure multi-container/multi-host clusters; env: S3_HIVE_VIRTUAL_PEERS)
+    #[arg(long)]
+    virtual_peers: Option<usize>,
+
+    /// Optional seed peer URL to join an existing hive (env: S3_HIVE_JOIN)
     #[arg(long)]
     join: Option<String>,
 
-    /// Optional BitTorrent-style Swarm Group magnet link (`s3fly://join?...`) to join on boot
+    /// Optional comma-separated peer list (`id=http://host:port=zone` or `http://host:port`; env: S3_HIVE_PEERS)
+    #[arg(long)]
+    peers: Option<String>,
+
+    /// Optional BitTorrent-style Swarm Group magnet link (`s3fly://join?...`) to join on boot (env: S3_HIVE_JOIN_GROUP)
     #[arg(long)]
     join_group: Option<String>,
 
-    /// Cluster master secret for SSE-S3 AES-256-GCM at-rest encryption
-    #[arg(long, default_value = "s3-fly-organism-secret")]
-    cluster_secret: String,
+    /// Device hardware class (`mac_desktop`, `mac_laptop`, `linux_server_nas`, `phone`, `windows_desktop`, `edge_virtual`)
+    #[arg(long)]
+    device_class: Option<String>,
 
-    /// AWS SigV4 Access Key ID
-    #[arg(long, default_value = "s3flyadmin")]
-    access_key: String,
+    /// Human-readable device model label (env: S3_HIVE_DEVICE_MODEL)
+    #[arg(long)]
+    device_model: Option<String>,
 
-    /// AWS SigV4 Secret Access Key
-    #[arg(long, default_value = "s3flysecretkey")]
-    secret_key: String,
+    /// Estimated hardware age in years (env: S3_HIVE_DEVICE_AGE)
+    #[arg(long)]
+    device_age: Option<f64>,
+
+    /// Override Reed-Solomon data shards k (env: S3_HIVE_ERASURE_DATA)
+    #[arg(long)]
+    erasure_data: Option<usize>,
+
+    /// Override Reed-Solomon parity shards m (env: S3_HIVE_ERASURE_PARITY)
+    #[arg(long)]
+    erasure_parity: Option<usize>,
+
+    /// Disable external iroh N0 relay startup (env: S3_HIVE_DISABLE_IROH=true)
+    #[arg(long, default_value_t = false)]
+    disable_iroh: bool,
+
+    /// Cluster master secret for SSE-S3 AES-256-GCM at-rest encryption (env: S3_HIVE_CLUSTER_SECRET)
+    #[arg(long)]
+    cluster_secret: Option<String>,
+
+    /// AWS SigV4 Access Key ID (env: S3_HIVE_ACCESS_KEY)
+    #[arg(long)]
+    access_key: Option<String>,
+
+    /// AWS SigV4 Secret Access Key (env: S3_HIVE_SECRET_KEY)
+    #[arg(long)]
+    secret_key: Option<String>,
+}
+
+fn env_str(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|s| !s.trim().is_empty())
 }
 
 #[tokio::main]
@@ -62,37 +99,148 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
-    let endpoint_url = format!("http://{}", args.bind);
+
+    let node_id = args
+        .node_id
+        .or_else(|| env_str("S3_HIVE_NODE_ID"))
+        .unwrap_or_else(|| "bee-queen-01".to_string());
+    let bind = args
+        .bind
+        .or_else(|| env_str("S3_HIVE_BIND"))
+        .unwrap_or_else(|| "0.0.0.0:9000".to_string());
+    let advertise_addr = args.advertise_addr.or_else(|| env_str("S3_HIVE_ADVERTISE_ADDR"));
+    let zone = args
+        .zone
+        .or_else(|| env_str("S3_HIVE_ZONE"))
+        .unwrap_or_else(|| "az-alpha".to_string());
+    let data_dir = args
+        .data_dir
+        .or_else(|| env_str("S3_HIVE_DATA_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("./.s3-fly-data"));
+    let virtual_peers = args
+        .virtual_peers
+        .or_else(|| env_str("S3_HIVE_VIRTUAL_PEERS").and_then(|s| s.parse().ok()))
+        .unwrap_or(9);
+    let join = args.join.or_else(|| env_str("S3_HIVE_JOIN"));
+    let peers = args.peers.or_else(|| env_str("S3_HIVE_PEERS"));
+    let join_group = args.join_group.or_else(|| env_str("S3_HIVE_JOIN_GROUP"));
+    let device_class = args.device_class.or_else(|| env_str("S3_HIVE_DEVICE_CLASS"));
+    let device_model = args.device_model.or_else(|| env_str("S3_HIVE_DEVICE_MODEL"));
+    let device_age = args
+        .device_age
+        .or_else(|| env_str("S3_HIVE_DEVICE_AGE").and_then(|s| s.parse().ok()));
+    let erasure_data = args
+        .erasure_data
+        .or_else(|| env_str("S3_HIVE_ERASURE_DATA").and_then(|s| s.parse().ok()));
+    let erasure_parity = args
+        .erasure_parity
+        .or_else(|| env_str("S3_HIVE_ERASURE_PARITY").and_then(|s| s.parse().ok()));
+    let disable_iroh = args.disable_iroh
+        || env_str("S3_HIVE_DISABLE_IROH")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+    let cluster_secret = args
+        .cluster_secret
+        .or_else(|| env_str("S3_HIVE_CLUSTER_SECRET"))
+        .unwrap_or_else(|| "s3-fly-organism-secret".to_string());
+    let access_key = args
+        .access_key
+        .or_else(|| env_str("S3_HIVE_ACCESS_KEY"))
+        .unwrap_or_else(|| "s3flyadmin".to_string());
+    let secret_key = args
+        .secret_key
+        .or_else(|| env_str("S3_HIVE_SECRET_KEY"))
+        .unwrap_or_else(|| "s3flysecretkey".to_string());
+
+    let endpoint_url = advertise_addr
+        .clone()
+        .unwrap_or_else(|| format!("http://{bind}"));
 
     let creds = SigV4Credentials {
-        access_key: args.access_key,
-        secret_key: args.secret_key,
+        access_key,
+        secret_key,
         region: "us-east-1".to_string(),
     };
 
     let hive = HiveOrganism::boot(
-        &args.data_dir,
-        &args.node_id,
-        &args.bind,
-        &args.zone,
-        args.virtual_peers,
-        &args.cluster_secret,
+        &data_dir,
+        &node_id,
+        &bind,
+        &zone,
+        virtual_peers,
+        &cluster_secret,
         creds,
     )?;
 
-    if let Err(e) = hive.start_iroh_p2p().await {
-        tracing::warn!("iroh P2P startup warning (LAN/HTTP remains active): {e}");
+    if let Some(adv) = &advertise_addr {
+        hive.set_advertise_addr(adv);
     }
 
-    if let Some(seed) = &args.join {
+    if device_class.is_some() || device_model.is_some() || device_age.is_some() {
+        let cls = device_class
+            .as_deref()
+            .and_then(DeviceClass::from_str_loose)
+            .unwrap_or(DeviceClass::LinuxServerNas);
+        let model = device_model
+            .clone()
+            .unwrap_or_else(|| format!("{} ({node_id})", cls.label()));
+        let age = device_age.unwrap_or(0.5);
+        hive.set_local_device_profile(DeviceProfile::preset(cls, model, age));
+    }
+
+    if let (Some(k), Some(m)) = (erasure_data, erasure_parity) {
+        if k >= 1 && m >= 1 {
+            hive.cortex.set_recommended_profile(ErasureProfile {
+                data_shards: k,
+                parity_shards: m,
+            });
+        }
+    }
+
+    if !disable_iroh {
+        if let Err(e) = hive.start_iroh_p2p().await {
+            tracing::warn!("iroh P2P startup warning (LAN/HTTP remains active): {e}");
+        }
+    }
+
+    if let Some(peers_raw) = &peers {
+        for item in peers_raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let parts: Vec<&str> = item.split('=').collect();
+            match parts.as_slice() {
+                [pid, url, pzone] if *pid != node_id => {
+                    hive.join_remote_peer(pid, url, pzone);
+                }
+                [pid, url] if *pid != node_id => {
+                    hive.join_remote_peer(pid, url, "az-peer");
+                }
+                [url] => {
+                    let clean_id = url
+                        .trim_start_matches("http://")
+                        .trim_start_matches("https://")
+                        .split(':')
+                        .next()
+                        .unwrap_or("peer");
+                    if clean_id != node_id {
+                        hive.join_remote_peer(clean_id, url, "az-peer");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(seed) = &join {
         hive.join_remote_peer("seed-peer", seed, "az-seed");
+    }
+
+    if peers.is_some() || join.is_some() {
         hive.gossip_tick().await;
     }
 
-    if let Some(magnet) = &args.join_group {
+    if let Some(magnet) = &join_group {
         match hive.join_group_by_magnet(magnet).await {
             Ok(ov) => tracing::info!(
-                "🧲 Joined Swarm Group '{}' (info_hash {}.., {} pieces synced)",
+                "Joined Swarm Group '{}' (info_hash {}.., {} pieces synced)",
                 ov.group.name,
                 &ov.group.metadata_torrent.metadata_info_hash[..10],
                 ov.total_pieces
@@ -106,17 +254,18 @@ async fn main() -> Result<()> {
     let p2p = hive.p2p_status();
 
     tracing::info!(
-        "🐝 S3-Fly Organism online at {} | Web UI: {} (LAN: {}) | iroh P2P: {} | hosts={} | durability={:.2} nines",
+        "S3-Hive node '{}' online at {} (bind {}) | Web UI: {} | hosts={} | profile={} | durability={:.2} nines",
+        node_id,
         endpoint_url,
+        bind,
         p2p.web_ui_url,
-        p2p.lan_web_ui_url,
-        p2p.iroh_node_id.as_deref().unwrap_or("offline"),
         status.alive_nodes,
+        status.durability.profile.label(),
         status.durability.durability_nines,
     );
 
     let app = build_router(hive, endpoint_url);
-    let listener = tokio::net::TcpListener::bind(&args.bind).await?;
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
 }

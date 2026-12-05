@@ -117,6 +117,7 @@ pub fn recommend_profile(
         ErasureProfile { data_shards: 6, parity_shards: 3 },
         ErasureProfile { data_shards: 4, parity_shards: 3 },
         ErasureProfile { data_shards: 4, parity_shards: 2 },
+        ErasureProfile { data_shards: 3, parity_shards: 2 },
         ErasureProfile { data_shards: 2, parity_shards: 2 },
         ErasureProfile { data_shards: 2, parity_shards: 1 },
         ErasureProfile { data_shards: 1, parity_shards: 1 },
