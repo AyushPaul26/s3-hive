@@ -6247,6 +6247,8 @@ dependencies = [
  "blake3",
  "bytes",
  "chrono",
+ "ed25519-dalek",
+ "flate2",
  "hex",
  "hmac",
  "md-5",
@@ -6286,6 +6288,7 @@ dependencies = [
  "s3-fly-cortex",
  "s3-fly-immune",
  "s3-fly-server",
+ "s3-fly-sim",
  "s3-fly-storage",
  "s3-fly-swarm",
  "tokio",
@@ -6321,6 +6324,7 @@ dependencies = [
  "s3-fly-core",
  "s3-fly-cortex",
  "s3-fly-immune",
+ "s3-fly-sim",
  "s3-fly-storage",
  "s3-fly-swarm",
  "serde",
@@ -6331,6 +6335,18 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "s3-fly-sim"
+version = "0.1.0"
+dependencies = [
+ "rand 0.8.8",
+ "rand_chacha 0.3.1",
+ "s3-fly-core",
+ "s3-fly-cortex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

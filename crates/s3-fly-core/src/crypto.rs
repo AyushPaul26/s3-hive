@@ -235,6 +235,10 @@ impl PeerAuthKey {
         Self { key_bytes }
     }
 
+    pub fn key_bytes(&self) -> &[u8; 32] {
+        &self.key_bytes
+    }
+
     /// Sign an RPC or HTTP peer request: returns `"<unix_ts>:<64hex_mac>"`.
     pub fn sign(&self, method: &str, path: &str, timestamp_secs: i64, body_hash_hex: &str) -> String {
         let mut h = blake3::Hasher::new_keyed(&self.key_bytes);

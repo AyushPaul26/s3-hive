@@ -100,6 +100,134 @@ fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
     -weight / u.ln()
 }
 
+/// Availability-aware placement driven directly by exact heterogeneous Poisson-Binomial read
+/// availability + zone anti-affinity + minimum-cost cloud witness usage.
+///
+/// Unlike uniform HRW (which treats a 45%-online mobile peer and a 99%-online NAS similarly aside
+/// from heuristic weights), this selector:
+/// 1. Starts with diverse local Anchor/EdgeCache/Mobile peers scored by HRW * online probability.
+/// 2. Evaluates exact Poisson-Binomial `P(online >= k)` over the selected peer set.
+/// 3. Pulls in Cloud Witness peers ONLY when local peers alone cannot meet `target_read_avail`
+///    (or when `require_offsite_witness` is true), minimizing monthly cloud expenditure!
+pub fn select_availability_aware_nodes(
+    object_key: &str,
+    nodes: &[NodeInfo],
+    k_required: usize,
+    total_shards: usize,
+    target_read_avail: f64,
+    require_offsite_witness: bool,
+) -> Vec<NodeInfo> {
+    let eligible: Vec<&NodeInfo> = nodes.iter().filter(|n| n.is_storage_eligible()).collect();
+    if eligible.is_empty() || total_shards == 0 {
+        return Vec::new();
+    }
+
+    let mut local_pool: Vec<&NodeInfo> = eligible
+        .iter()
+        .copied()
+        .filter(|n| !n.device_profile.storage_role.is_cloud())
+        .collect();
+    let mut cloud_pool: Vec<&NodeInfo> = eligible
+        .iter()
+        .copied()
+        .filter(|n| n.device_profile.storage_role.is_cloud())
+        .collect();
+
+    // Weight HRW score explicitly by heterogeneous online probability so high-availability Anchors
+    // anchor the stripe before intermittent laptops/mobile peers fill remaining slots.
+    let score_avail = |n: &NodeInfo| {
+        let p = n.device_profile.effective_online_probability().clamp(0.1, 0.9999);
+        hrw_score(object_key, n) * (0.35 + 0.65 * p.powi(2))
+    };
+    local_pool.sort_by(|a, b| score_avail(b).total_cmp(&score_avail(a)));
+    cloud_pool.sort_by(|a, b| {
+        a.device_profile
+            .cloud_cost_per_gb_month
+            .total_cmp(&b.device_profile.cloud_cost_per_gb_month)
+            .then_with(|| score_avail(b).total_cmp(&score_avail(a)))
+    });
+
+    let mut chosen: Vec<NodeInfo> = Vec::with_capacity(total_shards.min(eligible.len()));
+    let mut used_ids: HashSet<String> = HashSet::new();
+    let mut used_zones: HashSet<String> = HashSet::new();
+
+    // Reserve 1 cheapest offsite Cloud Witness up front if policy requires offsite protection
+    if require_offsite_witness {
+        if let Some(w) = cloud_pool.first() {
+            used_ids.insert(w.id.clone());
+            used_zones.insert(w.zone.clone());
+            chosen.push((*w).clone());
+        }
+    }
+
+    // Pass 1: maximize zone diversity across local peers first
+    for n in &local_pool {
+        if chosen.len() >= total_shards {
+            break;
+        }
+        if used_zones.insert(n.zone.clone()) && used_ids.insert(n.id.clone()) {
+            chosen.push((*n).clone());
+        }
+    }
+
+    // Pass 2: fill remaining slots from local peers first (minimizing cloud spend)
+    for n in &local_pool {
+        if chosen.len() >= total_shards {
+            break;
+        }
+        if used_ids.insert(n.id.clone()) {
+            chosen.push((*n).clone());
+        }
+    }
+
+    // Pass 3: if still short of `total_shards`, fill from cloud witnesses
+    for w in &cloud_pool {
+        if chosen.len() >= total_shards {
+            break;
+        }
+        if used_ids.insert(w.id.clone()) {
+            chosen.push((*w).clone());
+        }
+    }
+
+    // Pass 4 (Minimum-Cost Cloud Substitution): check exact Poisson-Binomial read availability.
+    // If local-heavy set falls below `target_read_avail`, swap lowest-availability local peers
+    // one by one for the cheapest unused Cloud Witness until `target_read_avail` is met!
+    for w in &cloud_pool {
+        if used_ids.contains(&w.id) {
+            continue;
+        }
+        let probs: Vec<f64> = chosen
+            .iter()
+            .map(|n| n.device_profile.effective_online_probability())
+            .collect();
+        let current_avail =
+            crate::durability::evaluate_poisson_binomial_read_availability(&probs, k_required);
+        if current_avail >= target_read_avail {
+            break;
+        }
+        // Replace the lowest-online-probability non-cloud peer
+        if let Some((worst_idx, _)) = chosen
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| !n.device_profile.storage_role.is_cloud())
+            .min_by(|(_, a), (_, b)| {
+                a.device_profile
+                    .effective_online_probability()
+                    .total_cmp(&b.device_profile.effective_online_probability())
+            })
+        {
+            used_ids.remove(&chosen[worst_idx].id);
+            used_ids.insert(w.id.clone());
+            chosen[worst_idx] = (*w).clone();
+        } else {
+            break;
+        }
+    }
+
+    chosen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

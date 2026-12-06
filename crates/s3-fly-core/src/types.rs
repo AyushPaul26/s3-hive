@@ -470,6 +470,30 @@ pub struct ObjectMetadata {
     /// Base64 nonce for `encrypted_key_b64`.
     #[serde(default)]
     pub encrypted_key_nonce: Option<String>,
+    /// Per-object adaptive redundancy strategy (`Replication`, `StripedRS`, or `LocalReconstruction`).
+    #[serde(default)]
+    pub redundancy_strategy: Option<crate::redundancy::RedundancyStrategy>,
+    /// Classified workload tier (`SmallHot`, `LargeVideo`, `ArchivedMedia`, `CriticalDocument`, etc.).
+    #[serde(default)]
+    pub object_class: Option<crate::redundancy::ObjectClass>,
+    /// Pre-encryption compression codec applied before AES-256-GCM sealing.
+    #[serde(default)]
+    pub compression: crate::dedup::CompressionCodec,
+    /// Original uncompressed byte length before pre-encryption compression (0 if uncompressed).
+    #[serde(default)]
+    pub original_uncompressed_size: u64,
+    /// Optional vault-scoped FastCDC deduplication chunk manifest.
+    #[serde(default)]
+    pub dedup_chunks: Vec<crate::dedup::CdcChunkRef>,
+    /// Ed25519 signature hex over canonical object manifest (`SignedManifest`).
+    #[serde(default)]
+    pub manifest_signature_hex: Option<String>,
+    /// Signer Ed25519 public key hex for verifying `manifest_signature_hex`.
+    #[serde(default)]
+    pub manifest_signer_pubkey_hex: Option<String>,
+    /// Recent overwrite counter (drives `MutableActive` -> `LRC` lifecycle compaction).
+    #[serde(default)]
+    pub write_count: u32,
 }
 
 impl ObjectMetadata {
@@ -652,6 +676,15 @@ pub enum OrganismEventKind {
     RansomwareShield,
     LifecycleReaped,
     YouthMigration,
+    LazyRepairDeferred,
+    LrcLocalHeal,
+    PorAuditPassed,
+    PorAuditFailed,
+    SnapshotCreated,
+    SnapshotRestored,
+    LifecycleReencoded,
+    QuorumOpCommitted,
+    RoleChanged,
 }
 
 /// Validate bucket names per AWS S3 naming rules.

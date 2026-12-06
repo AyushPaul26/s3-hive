@@ -6,6 +6,7 @@ pub mod lpd;
 pub mod organism;
 pub mod p2p;
 pub mod peer;
+pub mod v3_ops;
 
 pub use browser::{
     Breadcrumb, BrowseFileEntry, BrowseResponse, FolderEntry, ObjectPreview, SearchBucketHit,
@@ -23,3 +24,4 @@ pub use organism::{
 };
 pub use p2p::{detect_lan_ip, IrohP2pNode, P2pRequest, P2pResponse, S3_FLY_P2P_ALPN};
 pub use peer::{PeerBackend, PeerHandle, S3WitnessConfig, S3WitnessView, PEER_AUTH_HEADER};
+pub use v3_ops::{PorAuditReport, RoleBreakdown, V3EngineStatus};

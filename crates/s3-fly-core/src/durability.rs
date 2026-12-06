@@ -310,9 +310,462 @@ fn binomial(n: usize, k: usize) -> f64 {
     res
 }
 
+// =============================================================================
+// AVAILABILITY-AWARE ERASURE CODING & HETEROGENEOUS SIMULATOR (S3-HIVE V3)
+// =============================================================================
+
+/// Exact Poisson-Binomial dynamic programming: computes the probability that AT LEAST `k`
+/// peers are simultaneously online given each peer's heterogeneous online probability `p_i`.
+///
+/// Crucially, this models **instantaneous read availability** (temporary sleep/churn), which
+/// is completely distinct from **permanent data loss** (annual hardware destruction)!
+pub fn evaluate_poisson_binomial_read_availability(online_probs: &[f64], k: usize) -> f64 {
+    let n = online_probs.len();
+    if k == 0 {
+        return 1.0;
+    }
+    if n < k {
+        return 0.0;
+    }
+    // dp[online] = probability that exactly `online` peers are reachable right now
+    let mut dp = vec![0.0_f64; n + 1];
+    dp[0] = 1.0;
+    for &raw_p in online_probs {
+        let p = raw_p.clamp(0.0, 1.0);
+        let q = 1.0 - p;
+        for c in (1..=n).rev() {
+            dp[c] = dp[c] * q + dp[c - 1] * p;
+        }
+        dp[0] *= q;
+    }
+    dp.iter().skip(k).sum::<f64>().clamp(0.0, 1.0)
+}
+
+/// Optional heterogeneous peer descriptor passed into the interactive availability simulator.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimulatedPeerInput {
+    pub name: String,
+    pub free_gb: f64,
+    pub online_probability: f64,
+    #[serde(default)]
+    pub is_cloud: bool,
+    #[serde(default)]
+    pub annual_failure_rate: Option<f64>,
+}
+
+/// Input to the interactive erasure-coding & availability simulator (used by both Web UI & GPUI).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ErasureSimulationRequest {
+    pub total_peers: usize,
+    pub data_shards_k: usize,
+    /// Homogeneous individual peer availability in `[0.05, 0.9999]` (used when `heterogeneous_peers` is empty).
+    pub peer_availability: f64,
+    /// Optional heterogeneous peer list (e.g. Gaming PC 95%, MacBook 65%, iPhone 40%, NAS 99%, Cloud 99.9%).
+    #[serde(default)]
+    pub heterogeneous_peers: Vec<SimulatedPeerInput>,
+    #[serde(default)]
+    pub local_groups: usize,
+    #[serde(default)]
+    pub mttr_hours: Option<f64>,
+}
+
+/// Full output returned by `simulate_erasure_availability`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ErasureSimulationResponse {
+    pub total_shards: usize,
+    pub data_shards_k: usize,
+    pub parity_shards_m: usize,
+    pub local_parity_shards: usize,
+    pub global_parity_shards: usize,
+    pub profile_label: String,
+    pub lrc_profile_label: Option<String>,
+    /// Exact probability of rebuilding an object right now (`P(online >= k)`).
+    pub read_availability_percent: f64,
+    pub read_availability_nines: f64,
+    /// Distinct permanent annual data-loss probability (hardware destruction during repair window).
+    pub permanent_annual_loss_prob: f64,
+    pub permanent_durability_nines: f64,
+    /// Physical storage required per 100 GB of logical user data.
+    pub physical_storage_per_100gb: f64,
+    pub storage_overhead_ratio: f64,
+    pub failures_tolerated: usize,
+    /// Single-shard repair traffic (GB read to reconstruct one 1 GB missing data shard).
+    pub rs_repair_gb_per_1gb: f64,
+    pub lrc_repair_gb_per_1gb: f64,
+    pub repair_bandwidth_savings_percent: f64,
+    pub is_heterogeneous: bool,
+}
+
+/// Run exact availability + permanent durability + repair-bandwidth simulation for UI/optimizer.
+pub fn simulate_erasure_availability(req: &ErasureSimulationRequest) -> ErasureSimulationResponse {
+    let is_het = !req.heterogeneous_peers.is_empty();
+    let probs: Vec<f64> = if is_het {
+        let mut p: Vec<f64> = req
+            .heterogeneous_peers
+            .iter()
+            .map(|h| h.online_probability.clamp(0.05, 0.9999))
+            .collect();
+        p.sort_by(|a, b| b.total_cmp(a));
+        if req.total_peers > 0 && req.total_peers < p.len() {
+            p.truncate(req.total_peers);
+        }
+        p
+    } else {
+        let n = req.total_peers.clamp(2, 32);
+        vec![req.peer_availability.clamp(0.05, 0.9999); n]
+    };
+
+    let n = probs.len().max(2);
+    let k = req.data_shards_k.clamp(1, n - 1);
+    let m = n - k;
+
+    let read_avail = evaluate_poisson_binomial_read_availability(&probs, k);
+    let unavail = (1.0 - read_avail).clamp(1e-30, 1.0);
+    let avail_nines = -unavail.log10();
+
+    let avg_afr = if is_het {
+        let sum: f64 = req
+            .heterogeneous_peers
+            .iter()
+            .map(|h| h.annual_failure_rate.unwrap_or(if h.is_cloud { 0.005 } else { 0.02 }))
+            .sum();
+        sum / req.heterogeneous_peers.len().max(1) as f64
+    } else {
+        0.02
+    };
+    let mttr = req.mttr_hours.unwrap_or(2.0).clamp(0.1, 720.0);
+    let avg_online = probs.iter().sum::<f64>() / n as f64;
+    let markov = compute_durability_report(
+        ErasureProfile {
+            data_shards: k,
+            parity_shards: m,
+        },
+        avg_afr,
+        mttr / avg_online.max(0.35),
+        avg_online.max(0.5),
+    );
+
+    let overhead = n as f64 / k as f64;
+    let phys_100 = overhead * 100.0;
+
+    let local_groups = if req.local_groups >= 2 && req.local_groups <= k && m > req.local_groups {
+        req.local_groups
+    } else if k >= 4 && m >= 3 {
+        2
+    } else {
+        0
+    };
+    let global_parity = m.saturating_sub(local_groups);
+    let lrc_label = if local_groups >= 2 && global_parity >= 1 {
+        Some(format!("LRC({k},{local_groups},{global_parity})"))
+    } else {
+        None
+    };
+
+    let rs_repair_gb = k as f64;
+    let lrc_repair_gb = if local_groups >= 2 {
+        k as f64 / local_groups as f64
+    } else {
+        rs_repair_gb
+    };
+    let savings = if rs_repair_gb > 0.0 {
+        ((rs_repair_gb - lrc_repair_gb) / rs_repair_gb) * 100.0
+    } else {
+        0.0
+    };
+
+    ErasureSimulationResponse {
+        total_shards: n,
+        data_shards_k: k,
+        parity_shards_m: m,
+        local_parity_shards: local_groups,
+        global_parity_shards: global_parity,
+        profile_label: format!("RS({k},{m})"),
+        lrc_profile_label: lrc_label,
+        read_availability_percent: read_avail * 100.0,
+        read_availability_nines: avail_nines,
+        permanent_annual_loss_prob: markov.annual_loss_probability,
+        permanent_durability_nines: markov.durability_nines,
+        physical_storage_per_100gb: phys_100,
+        storage_overhead_ratio: overhead,
+        failures_tolerated: m,
+        rs_repair_gb_per_1gb: rs_repair_gb,
+        lrc_repair_gb_per_1gb: lrc_repair_gb,
+        repair_bandwidth_savings_percent: savings,
+        is_heterogeneous: is_het,
+    }
+}
+
+/// Output of availability-aware erasure selection + minimum-cost cloud witness sizing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AvailabilityPlacementPlan {
+    pub strategy: crate::redundancy::RedundancyStrategy,
+    pub chosen_peer_ids: Vec<String>,
+    pub cloud_witness_shards: usize,
+    pub local_peer_shards: usize,
+    pub estimated_read_availability: f64,
+    pub estimated_permanent_loss_prob: f64,
+    pub storage_overhead_ratio: f64,
+    pub estimated_cloud_cost_per_tb_month: f64,
+    pub meets_targets: bool,
+    pub rationale: String,
+}
+
+/// Directly drives erasure-coding configuration, shard count, and minimum-cost cloud witness
+/// allocation from the fleet's actual heterogeneous online probabilities!
+pub fn plan_availability_aware_storage(
+    nodes: &[NodeInfo],
+    target_read_availability: f64,
+    max_annual_loss_eps: f64,
+    prefer_lrc: bool,
+    mttr_hours: f64,
+) -> AvailabilityPlacementPlan {
+    use crate::redundancy::RedundancyStrategy;
+
+    let mut local_peers: Vec<&NodeInfo> = nodes
+        .iter()
+        .filter(|n| n.is_storage_eligible() && !n.device_profile.storage_role.is_cloud())
+        .collect();
+    let mut cloud_peers: Vec<&NodeInfo> = nodes
+        .iter()
+        .filter(|n| n.is_storage_eligible() && n.device_profile.storage_role.is_cloud())
+        .collect();
+
+    local_peers.sort_by(|a, b| {
+        b.device_profile
+            .effective_online_probability()
+            .total_cmp(&a.device_profile.effective_online_probability())
+    });
+    cloud_peers.sort_by(|a, b| {
+        a.device_profile
+            .cloud_cost_per_gb_month
+            .total_cmp(&b.device_profile.cloud_cost_per_gb_month)
+    });
+
+    let total_avail = local_peers.len() + cloud_peers.len();
+    if total_avail == 0 {
+        return AvailabilityPlacementPlan {
+            strategy: RedundancyStrategy::Replication { factor: 1 },
+            chosen_peer_ids: Vec::new(),
+            cloud_witness_shards: 0,
+            local_peer_shards: 0,
+            estimated_read_availability: 0.0,
+            estimated_permanent_loss_prob: 1.0,
+            storage_overhead_ratio: 1.0,
+            estimated_cloud_cost_per_tb_month: 0.0,
+            meets_targets: false,
+            rationale: "No storage-eligible peers available".into(),
+        };
+    }
+
+    // Candidate strategies ordered to evaluate both low-cost local options and high-durability shapes
+    let mut candidates: Vec<RedundancyStrategy> = vec![
+        RedundancyStrategy::LocalReconstruction { k: 6, l: 2, g: 2 },
+        RedundancyStrategy::StripedRS { k: 6, m: 4 },
+        RedundancyStrategy::LocalReconstruction { k: 4, l: 2, g: 2 },
+        RedundancyStrategy::StripedRS { k: 4, m: 3 },
+        RedundancyStrategy::StripedRS { k: 4, m: 2 },
+        RedundancyStrategy::StripedRS { k: 3, m: 3 },
+        RedundancyStrategy::StripedRS { k: 3, m: 2 },
+        RedundancyStrategy::StripedRS { k: 2, m: 2 },
+        RedundancyStrategy::Replication { factor: 3 },
+        RedundancyStrategy::Replication { factor: 2 },
+    ];
+    if !prefer_lrc {
+        candidates.retain(|c| !matches!(c, RedundancyStrategy::LocalReconstruction { .. }));
+    }
+
+    let mut best_feasible: Option<(f64, AvailabilityPlacementPlan)> = None;
+    let mut best_fallback: Option<(f64, AvailabilityPlacementPlan)> = None;
+
+    for strat in candidates {
+        let total_n = strat.total_shards();
+        if total_n > total_avail {
+            continue;
+        }
+        let k = strat.required_for_read();
+        let m = total_n.saturating_sub(k);
+
+        // Sweep cloud witness shard count from 0 up to available cloud peers to find the
+        // *minimum-cost* cloud allocation that satisfies both read availability & loss targets!
+        let max_cloud = cloud_peers.len().min(total_n);
+        for c_cnt in 0..=max_cloud {
+            let l_cnt = total_n.saturating_sub(c_cnt);
+            if l_cnt > local_peers.len() {
+                continue;
+            }
+
+            let mut chosen: Vec<&NodeInfo> = Vec::with_capacity(total_n);
+            chosen.extend_from_slice(&local_peers[..l_cnt]);
+            chosen.extend_from_slice(&cloud_peers[..c_cnt]);
+
+            let probs: Vec<f64> = chosen
+                .iter()
+                .map(|n| n.device_profile.effective_online_probability())
+                .collect();
+            let read_avail = evaluate_poisson_binomial_read_availability(&probs, k);
+
+            let avg_afr = chosen
+                .iter()
+                .map(|n| n.device_profile.effective_afr())
+                .sum::<f64>()
+                / chosen.len().max(1) as f64;
+            let avg_up = probs.iter().sum::<f64>() / probs.len().max(1) as f64;
+            let markov = compute_durability_report(
+                ErasureProfile {
+                    data_shards: k,
+                    parity_shards: m.max(1),
+                },
+                avg_afr,
+                mttr_hours / avg_up.max(0.35),
+                avg_up.max(0.5),
+            );
+            let loss_prob = markov.annual_loss_probability;
+
+            // Cloud cost for 1 TB of logical data: (c_cnt / k) * 1000 GB * avg_cloud_price
+            let cloud_price_gb = if c_cnt == 0 {
+                0.0
+            } else {
+                cloud_peers[..c_cnt]
+                    .iter()
+                    .map(|n| n.device_profile.cloud_cost_per_gb_month.max(0.005))
+                    .sum::<f64>()
+                    / c_cnt as f64
+            };
+            let cloud_cost_tb = (c_cnt as f64 / k.max(1) as f64) * 1000.0 * cloud_price_gb;
+            let overhead = strat.storage_amplification();
+            let repair_penalty = strat.single_shard_repair_reads() * 0.15;
+            // Composite cost favors zero/minimal cloud spend, low amplification, and LRC local repair
+            let objective_cost = cloud_cost_tb * 2.5 + overhead * 3.0 + repair_penalty;
+
+            let meets = read_avail >= target_read_availability && loss_prob <= max_annual_loss_eps;
+            let plan = AvailabilityPlacementPlan {
+                strategy: strat,
+                chosen_peer_ids: chosen.iter().map(|n| n.id.clone()).collect(),
+                cloud_witness_shards: c_cnt,
+                local_peer_shards: l_cnt,
+                estimated_read_availability: read_avail,
+                estimated_permanent_loss_prob: loss_prob,
+                storage_overhead_ratio: overhead,
+                estimated_cloud_cost_per_tb_month: cloud_cost_tb,
+                meets_targets: meets,
+                rationale: format!(
+                    "{} across {} local + {} cloud witness peers -> {:.4}% read avail, {:.2e} annual loss, ${:.2}/TB-mo cloud",
+                    strat.label(),
+                    l_cnt,
+                    c_cnt,
+                    read_avail * 100.0,
+                    loss_prob,
+                    cloud_cost_tb
+                ),
+            };
+
+            if meets {
+                if best_feasible.as_ref().map(|(c, _)| objective_cost < *c).unwrap_or(true) {
+                    best_feasible = Some((objective_cost, plan));
+                }
+                break; // First cloud count that hits targets is minimum cloud cost for this strategy
+            } else {
+                // Fallback ranks by highest availability achieved
+                if best_fallback
+                    .as_ref()
+                    .map(|(a, _)| read_avail > *a)
+                    .unwrap_or(true)
+                {
+                    best_fallback = Some((read_avail, plan));
+                }
+            }
+        }
+    }
+
+    best_feasible
+        .or(best_fallback)
+        .map(|(_, p)| p)
+        .unwrap_or_else(|| {
+            let chosen: Vec<String> = local_peers
+                .iter()
+                .chain(cloud_peers.iter())
+                .map(|n| n.id.clone())
+                .collect();
+            AvailabilityPlacementPlan {
+                strategy: RedundancyStrategy::Replication {
+                    factor: chosen.len().max(1),
+                },
+                local_peer_shards: local_peers.len(),
+                cloud_witness_shards: cloud_peers.len(),
+                chosen_peer_ids: chosen,
+                estimated_read_availability: 0.99,
+                estimated_permanent_loss_prob: 1e-4,
+                storage_overhead_ratio: total_avail as f64,
+                estimated_cloud_cost_per_tb_month: 0.0,
+                meets_targets: false,
+                rationale: "Compact fleet fallback".into(),
+            }
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simulator_matches_exact_rs_3_3_80pct_and_heterogeneous_fleet() {
+        // Exact verification of 6 peers, k=3, 80% availability -> RS(3,3):
+        // P(>=3 online of 6 at 0.8) = 1 - (0.2^6 + 6*0.8*0.2^5 + 15*0.8^2*0.2^4) = 0.98304 = 98.3040%!
+        let sim = simulate_erasure_availability(&ErasureSimulationRequest {
+            total_peers: 6,
+            data_shards_k: 3,
+            peer_availability: 0.80,
+            heterogeneous_peers: Vec::new(),
+            local_groups: 0,
+            mttr_hours: Some(2.0),
+        });
+        assert_eq!(sim.profile_label, "RS(3,3)");
+        assert!((sim.read_availability_percent - 98.3040).abs() < 1e-3);
+        assert!((sim.physical_storage_per_100gb - 200.0).abs() < 1e-6);
+        assert_eq!(sim.failures_tolerated, 3);
+
+        // Heterogeneous fleet from review: Gaming PC 95%, MacBook 65%, iPhone 40%, Android 50%, NAS 99%, Cloud 99.9%
+        let het = simulate_erasure_availability(&ErasureSimulationRequest {
+            total_peers: 6,
+            data_shards_k: 3,
+            peer_availability: 0.80,
+            heterogeneous_peers: vec![
+                SimulatedPeerInput { name: "Gaming PC".into(), free_gb: 2000.0, online_probability: 0.95, is_cloud: false, annual_failure_rate: None },
+                SimulatedPeerInput { name: "MacBook".into(), free_gb: 500.0, online_probability: 0.65, is_cloud: false, annual_failure_rate: None },
+                SimulatedPeerInput { name: "iPhone".into(), free_gb: 100.0, online_probability: 0.40, is_cloud: false, annual_failure_rate: None },
+                SimulatedPeerInput { name: "Android".into(), free_gb: 100.0, online_probability: 0.50, is_cloud: false, annual_failure_rate: None },
+                SimulatedPeerInput { name: "NAS".into(), free_gb: 4000.0, online_probability: 0.99, is_cloud: false, annual_failure_rate: None },
+                SimulatedPeerInput { name: "Cloud Witness".into(), free_gb: 200.0, online_probability: 0.999, is_cloud: true, annual_failure_rate: Some(0.005) },
+            ],
+            local_groups: 0,
+            mttr_hours: Some(2.0),
+        });
+        assert!(het.is_heterogeneous);
+        assert!(het.read_availability_percent > 99.2, "high-uptime NAS + Cloud + PC anchor quorum");
+    }
+
+    #[test]
+    fn availability_planner_picks_minimum_cloud_witness_shards() {
+        use crate::device::{DeviceClass, DeviceProfile, StorageRole};
+        let mut nodes = Vec::new();
+        for i in 0..8 {
+            let mut n = NodeInfo::new(format!("laptop-{i}"), format!("10.0.0.{i}:9000"), format!("z-{}", i % 4));
+            n.device_profile = DeviceProfile::preset(DeviceClass::MacLaptop, "MacBook", 1.0);
+            n.device_profile.uptime_score = 0.68;
+            nodes.push(n);
+        }
+        for i in 0..3 {
+            let mut c = NodeInfo::new(format!("cloud-{i}"), format!("https://s3-{i}.example"), format!("cloud-{i}"));
+            c.device_profile = DeviceProfile::preset(DeviceClass::CloudWitness, "R2 Witness", 0.1);
+            c.device_profile.set_storage_role(StorageRole::CloudWitness);
+            nodes.push(c);
+        }
+        let plan = plan_availability_aware_storage(&nodes, 0.995, 1e-4, true, 2.0);
+        assert!(plan.meets_targets);
+        assert!(plan.estimated_read_availability >= 0.995);
+        assert!(plan.cloud_witness_shards <= 3);
+    }
 
     #[test]
     fn rs_6_4_exceeds_eleven_nines_and_four_nines_availability() {

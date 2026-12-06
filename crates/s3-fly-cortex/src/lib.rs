@@ -1,7 +1,12 @@
+pub mod optimizer;
+pub use optimizer::{
+    solve_constrained_optimization, ConstrainedDecision, OptimizationTargets,
+};
+
 use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
 use s3_fly_core::durability::{compute_durability_report, recommend_profile};
-use s3_fly_core::ErasureProfile;
+use s3_fly_core::{ErasureProfile, NodeInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -113,6 +118,8 @@ pub struct CortexStatus {
     pub bandit_arms: Vec<ArmStats>,
     pub history: Vec<CortexDecision>,
     pub llm_advisor_configured: bool,
+    pub optimization_targets: OptimizationTargets,
+    pub last_constrained_decision: Option<ConstrainedDecision>,
 }
 
 struct CortexInner {
@@ -126,6 +133,8 @@ struct CortexInner {
     arms: [ArmStats; 6],
     history: VecDeque<CortexDecision>,
     llm_advisor_configured: bool,
+    targets: OptimizationTargets,
+    last_constrained_decision: Option<ConstrainedDecision>,
 }
 
 /// Autonomous Evolutionary + UCB1 Multi-Armed Bandit Optimizer ("Neuro-Endocrine Cortex").
@@ -164,8 +173,40 @@ impl AiCortex {
                 arms,
                 history: VecDeque::with_capacity(48),
                 llm_advisor_configured,
+                targets: OptimizationTargets::default(),
+                last_constrained_decision: None,
             }),
         }
+    }
+
+    pub fn targets(&self) -> OptimizationTargets {
+        self.inner.read().targets.clone()
+    }
+
+    pub fn set_targets(&self, targets: OptimizationTargets) {
+        self.inner.write().targets = targets;
+    }
+
+    /// Run the deterministic-constraint multi-objective solver over the live fleet and apply its
+    /// verified safe outputs (hedged fanout & recommended erasure profile) to the active genome.
+    pub fn optimize_for_fleet(
+        &self,
+        nodes: &[NodeInfo],
+        observed_p99_ms: f64,
+    ) -> ConstrainedDecision {
+        let targets = self.inner.read().targets.clone();
+        let decision = solve_constrained_optimization(nodes, &targets, observed_p99_ms);
+        let mut guard = self.inner.write();
+        if decision.all_constraints_satisfied {
+            guard.active_genome.recommended_profile = decision.strategy.to_erasure_profile();
+            guard.active_genome.hedged_read_fanout = decision.hedged_read_fanout.min(4);
+        }
+        guard.last_constrained_decision = Some(decision.clone());
+        decision
+    }
+
+    pub fn last_constrained_decision(&self) -> Option<ConstrainedDecision> {
+        self.inner.read().last_constrained_decision.clone()
     }
 
     pub fn genome(&self) -> OrganismGenome {
@@ -407,6 +448,8 @@ impl AiCortex {
             bandit_arms: guard.arms.to_vec(),
             history: guard.history.iter().cloned().collect(),
             llm_advisor_configured: guard.llm_advisor_configured,
+            optimization_targets: guard.targets.clone(),
+            last_constrained_decision: guard.last_constrained_decision.clone(),
         }
     }
 }

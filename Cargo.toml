@@ -6,6 +6,7 @@ members = [
     "crates/s3-fly-immune",
     "crates/s3-fly-cortex",
     "crates/s3-fly-swarm",
+    "crates/s3-fly-sim",
     "crates/s3-fly-server",
     "crates/s3-fly-desktop",
 ]
@@ -21,6 +22,7 @@ authors = ["Samarth Mahendra"]
 s3-fly-core = { path = "crates/s3-fly-core" }
 s3-fly-storage = { path = "crates/s3-fly-storage" }
 s3-fly-swarm = { path = "crates/s3-fly-swarm" }
+s3-fly-sim = { path = "crates/s3-fly-sim" }
 s3-fly-immune = { path = "crates/s3-fly-immune" }
 s3-fly-cortex = { path = "crates/s3-fly-cortex" }
 s3-fly-server = { path = "crates/s3-fly-server" }
@@ -60,3 +62,6 @@ redb = "2.4"
 postcard = { version = "1", features = ["alloc"] }
 subtle = "2.6"
 zeroize = { version = "1", features = ["derive"] }
+ed25519-dalek = "3.0.0"
+flate2 = "1.1.11"
+rand_chacha = "0.3.1"

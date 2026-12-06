@@ -1,0 +1,13 @@
+[package]
+name = "s3-fly-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+s3-fly-core.workspace = true
+s3-fly-cortex.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+serde.workspace = true
+serde_json.workspace = true

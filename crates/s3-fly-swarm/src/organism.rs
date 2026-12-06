@@ -17,21 +17,30 @@ use s3_fly_core::crypto::{
     blake3_hex, md5_etag, merkle_root, seal_secret_file, unseal_secret_file, PeerAuthKey,
     PersonalVaultKey, SigV4Credentials, SseKey,
 };
+use s3_fly_core::dedup::{
+    compress_before_encrypt, decompress_after_decrypt, derive_vault_dedup_key, plan_vault_dedup,
+    CompressionCodec, FastCdcConfig,
+};
 use s3_fly_core::durability::{compute_realistic_durability_report, DurabilityReport};
 use s3_fly_core::erasure;
-use s3_fly_core::placement::{rank_peers_for_read, select_placement_nodes};
+use s3_fly_core::placement::{
+    rank_peers_for_read, select_availability_aware_nodes, select_placement_nodes,
+};
+use s3_fly_core::redundancy::select_hybrid_strategy;
 use s3_fly_core::{
-    rarest_first_pieces, BucketConfig, CorsRule, DeviceClass, DeviceProfile, EncryptionConfig,
-    ErasureProfile, GroupDevice, GroupMagnet, HiveRole, LifecycleRule, MultipartPart,
-    MultipartUpload, NodeId, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, OrganismEventKind,
-    PollinatorPass, Result, S3FlyError, ShardDescriptor, StorageVisibility, StripeDescriptor,
-    SwarmGroup, VersioningState, ViewerContext, DEFAULT_STRIPE_SIZE,
+    rarest_first_pieces, BucketConfig, CorsRule, DeviceCapability, DeviceClass, DeviceProfile,
+    EncryptionConfig, ErasureProfile, GroupDevice, GroupMagnet, HiveRole, LifecycleRule,
+    MultipartPart, MultipartUpload, NodeId, NodeInfo, NodeSigningKey, NodeState, ObjectMetadata,
+    OrganismEvent, OrganismEventKind, PollinatorPass, QuorumConsensusLog, RedundancyStrategy,
+    ReplayGuard, Result, S3FlyError, ShardDescriptor, SignedManifest, StorageRole,
+    StorageVisibility, StripeDescriptor, SwarmGroup, VersioningState, ViewerContext,
+    DEFAULT_STRIPE_SIZE,
 };
 use s3_fly_cortex::{AiCortex, CortexDecision, CortexStatus, OrganismMetrics};
 use s3_fly_immune::{ImmuneStatus, ImmuneSystem};
 use s3_fly_storage::{
-    CacheStats, CatalogDigest, CatalogSnapshot, DiskShardStore, HotCache, ListObjectsResult,
-    MetadataStore,
+    CacheStats, CatalogDigest, CatalogSnapshot, CausalGcTracker, DiskShardStore, HotCache,
+    ListObjectsResult, MetadataStore, SnapshotStore, VaultDedupIndex,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -152,6 +161,9 @@ pub struct HiveOrganism {
     pub bind_addr: String,
     pub data_dir: PathBuf,
     pub metadata: Arc<MetadataStore>,
+    pub snapshots: Arc<SnapshotStore>,
+    pub causal_gc: Arc<CausalGcTracker>,
+    pub dedup_index: Arc<VaultDedupIndex>,
     pub groups: Arc<GroupRegistry>,
     pub folder_sync: Arc<FolderSyncManager>,
     pub cache: Arc<HotCache>,
@@ -159,25 +171,34 @@ pub struct HiveOrganism {
     pub cortex: Arc<AiCortex>,
     pub sse_key: SseKey,
     pub peer_auth: PeerAuthKey,
+    pub signing_key: NodeSigningKey,
     pub creds: SigV4Credentials,
     pub http_client: Client,
 
-    personal_vault: RwLock<PersonalVaultKey>,
+    pub(crate) personal_vault: RwLock<PersonalVaultKey>,
     bee_display_name: RwLock<String>,
     pollinator_passes: RwLock<BTreeMap<String, PollinatorPass>>,
     s3_witnesses: RwLock<BTreeMap<String, S3WitnessConfig>>,
     iroh_p2p: RwLock<Option<Arc<IrohP2pNode>>>,
     lan_endpoint: RwLock<String>,
-    peers: DashMap<NodeId, PeerHandle>,
+    pub(crate) peers: DashMap<NodeId, PeerHandle>,
     peer_digests: DashMap<NodeId, BTreeMap<String, String>>,
+    pub(crate) replay_guard: RwLock<ReplayGuard>,
+    pub(crate) device_capabilities: RwLock<BTreeMap<String, DeviceCapability>>,
+    pub(crate) quorum_log: RwLock<QuorumConsensusLog>,
     events: RwLock<VecDeque<OrganismEvent>>,
-    latency: LatencyTracker,
+    pub(crate) latency: LatencyTracker,
     stripe_size: AtomicUsize,
     repair_budget_bytes_per_sec: AtomicU64,
     total_heals: AtomicU64,
     viral_mitosis_clones: AtomicU64,
     total_youth_migrations: AtomicU64,
     total_gc_reclaimed_bytes: AtomicU64,
+    pub(crate) lazy_repairs_deferred: AtomicU64,
+    pub(crate) lrc_local_heals: AtomicU64,
+    pub(crate) por_audits_passed: AtomicU64,
+    pub(crate) por_audits_failed: AtomicU64,
+    pub(crate) total_compression_saved_bytes: AtomicU64,
 }
 
 impl HiveOrganism {
@@ -199,6 +220,9 @@ impl HiveOrganism {
 
         std::fs::create_dir_all(&data_dir)?;
         let metadata = Arc::new(MetadataStore::open(data_dir.join("catalog"))?);
+        let snapshots = Arc::new(SnapshotStore::open(&data_dir)?);
+        let causal_gc = Arc::new(CausalGcTracker::default());
+        let dedup_index = Arc::new(VaultDedupIndex::new());
         let groups = Arc::new(GroupRegistry::open(data_dir.join("groups"))?);
         let folder_sync = Arc::new(FolderSyncManager::open(data_dir.join("sync"))?);
         let local_store = DiskShardStore::open(data_dir.join("nodes").join(&node_id))?;
@@ -215,6 +239,12 @@ impl HiveOrganism {
         let cortex = Arc::new(AiCortex::default());
         let sse_key = SseKey::from_secret(cluster_secret);
         let peer_auth = PeerAuthKey::from_cluster_secret(cluster_secret);
+        let signing_key = NodeSigningKey::derive_deterministic(cluster_secret.as_bytes(), &node_id);
+        let mut init_anchors = BTreeMap::new();
+        init_anchors.insert(node_id.clone(), signing_key.public_key_hex());
+        let quorum_log = QuorumConsensusLog::new(init_anchors);
+        let mut device_caps = BTreeMap::new();
+        device_caps.insert(node_id.clone(), DeviceCapability::full_anchor(&node_id));
         let http_client = Client::builder()
             .pool_max_idle_per_host(16)
             .connect_timeout(Duration::from_millis(1200))
@@ -246,6 +276,9 @@ impl HiveOrganism {
             bind_addr,
             data_dir: data_dir.clone(),
             metadata,
+            snapshots,
+            causal_gc,
+            dedup_index,
             groups,
             folder_sync,
             cache,
@@ -253,6 +286,7 @@ impl HiveOrganism {
             cortex,
             sse_key,
             peer_auth,
+            signing_key,
             creds,
             http_client,
             personal_vault: RwLock::new(personal_vault),
@@ -263,6 +297,9 @@ impl HiveOrganism {
             lan_endpoint: RwLock::new(lan_endpoint),
             peers,
             peer_digests: DashMap::new(),
+            replay_guard: RwLock::new(ReplayGuard::new(60)),
+            device_capabilities: RwLock::new(device_caps),
+            quorum_log: RwLock::new(quorum_log),
             events: RwLock::new(VecDeque::with_capacity(128)),
             latency: LatencyTracker::default(),
             stripe_size: AtomicUsize::new(DEFAULT_STRIPE_SIZE),
@@ -271,6 +308,11 @@ impl HiveOrganism {
             viral_mitosis_clones: AtomicU64::new(0),
             total_youth_migrations: AtomicU64::new(0),
             total_gc_reclaimed_bytes: AtomicU64::new(0),
+            lazy_repairs_deferred: AtomicU64::new(0),
+            lrc_local_heals: AtomicU64::new(0),
+            por_audits_passed: AtomicU64::new(0),
+            por_audits_failed: AtomicU64::new(0),
+            total_compression_saved_bytes: AtomicU64::new(0),
         });
 
         org.emit_event(
@@ -1169,12 +1211,70 @@ impl HiveOrganism {
         };
 
         let all_nodes = self.list_nodes();
+        let eligible_count = all_nodes.iter().filter(|n| n.is_storage_eligible()).count();
+        let prev_writes = self
+            .metadata
+            .get_object_meta(bucket, key, None)
+            .map(|m| m.write_count)
+            .unwrap_or(0)
+            .saturating_add(1);
+        let hybrid = select_hybrid_strategy(
+            key,
+            &content_type,
+            original_size,
+            effective_scope,
+            eligible_count,
+            0,
+            prev_writes,
+            0.0,
+        );
+
+        // Vault-scoped FastCDC deduplication analysis (strictly isolated per vault/lane!)
+        let dedup_scope = if is_vault {
+            vault_owner_id.clone().unwrap_or_else(|| "vault".into())
+        } else {
+            format!("lane:{}", effective_scope.label())
+        };
+        let dedup_chunks = if hybrid.enable_dedup && data.len() >= 16 * 1024 {
+            let dedup_secret = if is_vault {
+                self.personal_vault.read().recovery_phrase().as_bytes().to_vec()
+            } else {
+                self.peer_auth.key_bytes().to_vec()
+            };
+            let dedup_key = derive_vault_dedup_key(&dedup_secret, &dedup_scope);
+            let known = self.dedup_index.known_chunks(&dedup_scope);
+            let plan = plan_vault_dedup(&data, &dedup_key, &known, FastCdcConfig::fine());
+            plan.chunks
+        } else {
+            Vec::new()
+        };
+
         let stripe_len = self.stripe_size();
+        // Compression-before-encryption for single-stripe payloads (multi-stripe video stays raw
+        // so O(1) HTTP 206 byte-range seeks align strictly with plaintext offsets).
+        let (stored_bytes, compression_codec, comp_saved) =
+            if hybrid.enable_compression && data.len() <= stripe_len {
+                let comp = compress_before_encrypt(&data, &content_type, key);
+                let saved = comp.saved_bytes() as u64;
+                if saved > 0 {
+                    self.total_compression_saved_bytes
+                        .fetch_add(saved, Ordering::Relaxed);
+                }
+                (Bytes::from(comp.data), comp.codec, saved)
+            } else {
+                (data.clone(), CompressionCodec::None, 0u64)
+            };
+
+        if !dedup_chunks.is_empty() || comp_saved > 0 {
+            self.dedup_index
+                .record_object_dedup(&dedup_scope, &dedup_chunks, original_size, comp_saved);
+        }
+
         let mut stripes = Vec::new();
         let mut stripe_roots = Vec::new();
         let mut total_encoded_len = 0usize;
 
-        if data.is_empty() {
+        if stored_bytes.is_empty() {
             let st = self
                 .encode_and_scatter_stripe(
                     bucket,
@@ -1195,9 +1295,9 @@ impl HiveOrganism {
         } else {
             let mut offset = 0usize;
             let mut stripe_idx = 0usize;
-            while offset < data.len() {
-                let end = (offset + stripe_len).min(data.len());
-                let slice = data.slice(offset..end).to_vec();
+            while offset < stored_bytes.len() {
+                let end = (offset + stripe_len).min(stored_bytes.len());
+                let slice = stored_bytes.slice(offset..end).to_vec();
                 let st = self
                     .encode_and_scatter_stripe(
                         bucket,
@@ -1232,6 +1332,17 @@ impl HiveOrganism {
         };
         let now = Utc::now();
         let hlc = self.metadata.tick_hlc(&self.local_node_id);
+        let signed = SignedManifest::sign(
+            &self.signing_key,
+            &self.local_node_id,
+            bucket,
+            key,
+            &version_id,
+            &obj_root,
+            key_epoch,
+            hlc.physical_ms,
+            hybrid.strategy.label(),
+        );
 
         let meta = ObjectMetadata {
             bucket: bucket.to_string(),
@@ -1263,6 +1374,14 @@ impl HiveOrganism {
             vault_owner_id,
             encrypted_key_b64,
             encrypted_key_nonce,
+            redundancy_strategy: Some(hybrid.strategy),
+            object_class: Some(hybrid.object_class),
+            compression: compression_codec,
+            original_uncompressed_size: original_size,
+            dedup_chunks,
+            manifest_signature_hex: Some(signed.signature_hex),
+            manifest_signer_pubkey_hex: Some(signed.signer_pubkey_hex),
+            write_count: prev_writes,
         };
 
         let saved = self.metadata.put_object_meta(meta)?;
@@ -1319,7 +1438,20 @@ impl HiveOrganism {
         .map_err(|e| S3FlyError::Internal(format!("stripe encoding task failed: {e}")))??;
 
         let placement_key = format!("{bucket}/{key}#{version_id}#s={stripe_index}");
-        let selected = select_placement_nodes(&placement_key, all_nodes, profile.total_shards());
+        let target_avail = self.cortex.targets().min_read_availability;
+        let selected = select_availability_aware_nodes(
+            &placement_key,
+            all_nodes,
+            profile.data_shards,
+            profile.total_shards(),
+            target_avail,
+            false,
+        );
+        let selected = if selected.is_empty() {
+            select_placement_nodes(&placement_key, all_nodes, profile.total_shards())
+        } else {
+            selected
+        };
         if selected.is_empty() {
             return Err(S3FlyError::QuorumUnavailable(
                 "no storage-eligible alive hosts available in hive".into(),
@@ -1443,7 +1575,7 @@ impl HiveOrganism {
             return Ok((meta, slice, 0));
         }
 
-        if !meta.is_striped() {
+        if !meta.is_striped() || meta.compression != CompressionCodec::None {
             let (m, full) = self
                 .get_object_for_viewer(bucket, key, version_id, viewer)
                 .await?;
@@ -1680,7 +1812,12 @@ impl HiveOrganism {
                 }
                 combined.extend_from_slice(&plain);
             }
-            let bytes = Bytes::from(combined);
+            let restored = if meta.compression != CompressionCodec::None {
+                decompress_after_decrypt(&combined, meta.compression)?
+            } else {
+                combined
+            };
+            let bytes = Bytes::from(restored);
             if bytes.len() <= 16 * 1024 * 1024 {
                 self.cache.insert(cache_key, bytes.clone());
             }
@@ -2044,6 +2181,18 @@ impl HiveOrganism {
         };
         let now = Utc::now();
         let hlc = self.metadata.tick_hlc(&self.local_node_id);
+        let mp_sig = SignedManifest::sign(
+            &self.signing_key,
+            &self.local_node_id,
+            &upload.bucket,
+            &upload.key,
+            &version_id,
+            &obj_root,
+            key_epoch,
+            hlc.physical_ms,
+            profile.label(),
+        )
+        .signature_hex;
 
         let meta = ObjectMetadata {
             bucket: upload.bucket.clone(),
@@ -2075,6 +2224,17 @@ impl HiveOrganism {
             vault_owner_id,
             encrypted_key_b64,
             encrypted_key_nonce,
+            redundancy_strategy: Some(RedundancyStrategy::StripedRS {
+                k: profile.data_shards,
+                m: profile.parity_shards,
+            }),
+            object_class: Some(s3_fly_core::ObjectClass::LargeVideo),
+            compression: CompressionCodec::None,
+            original_uncompressed_size: total_size,
+            dedup_chunks: Vec::new(),
+            manifest_signature_hex: Some(mp_sig),
+            manifest_signer_pubkey_hex: Some(self.signing_key.public_key_hex()),
+            write_count: 1,
         };
 
         let saved = self.metadata.put_object_meta(meta)?;
@@ -2250,7 +2410,45 @@ impl HiveOrganism {
                     }
 
                     if !found_valid {
-                        needs_heal.push((shard.index, bit_rot_host));
+                        // Risk-based lazy repair (TotalRecall): if the assigned peer is temporarily
+                        // Dormant within the optimizer's grace window AND no bit-rot was observed
+                        // AND enough healthy shards survive, defer rebuild to save residential upload!
+                        let grace_secs = self
+                            .cortex
+                            .last_constrained_decision()
+                            .map(|d| d.lazy_repair_grace_secs)
+                            .unwrap_or(1800) as i64;
+                        let dormant_within_grace = bit_rot_host.is_none()
+                            && shard.assigned_nodes.iter().any(|nid| {
+                                self.peers
+                                    .get(nid)
+                                    .map(|p| {
+                                        p.info.device_profile.storage_role == StorageRole::Dormant
+                                            && p.info
+                                                .device_profile
+                                                .dormant_since
+                                                .map(|t| (Utc::now() - t).num_seconds() < grace_secs)
+                                                .unwrap_or(true)
+                                    })
+                                    .unwrap_or(false)
+                            });
+                        let surviving_so_far = slots.iter().filter(|s| s.is_some()).count();
+                        if dormant_within_grace && surviving_so_far > obj.erasure_profile.data_shards {
+                            self.lazy_repairs_deferred.fetch_add(1, Ordering::Relaxed);
+                            self.emit_event(
+                                OrganismEventKind::LazyRepairDeferred,
+                                &self.local_node_id,
+                                format!(
+                                    "Lazy repair deferred shard #{} of {}/{} (peer dormant within {}m grace window)",
+                                    shard.index,
+                                    obj.bucket,
+                                    obj.key,
+                                    grace_secs / 60
+                                ),
+                            );
+                        } else {
+                            needs_heal.push((shard.index, bit_rot_host));
+                        }
                     } else if let Some(host_id) = valid_host {
                         if !claimed_hosts.insert(host_id) && alive_nodes.len() > claimed_hosts.len()
                         {
@@ -2358,11 +2556,17 @@ impl HiveOrganism {
     /// group metadata torrent pieces + in-flight writes younger than `min_age_secs`).
     pub fn gc_orphan_shards(&self, min_age_secs: u64) -> Result<GcReport> {
         let mut live = self.metadata.all_referenced_shard_hashes();
+        // Pin every shard referenced by active WORM-locked immutable recovery snapshots!
+        for h in self.snapshots.all_pinned_shard_hashes() {
+            live.insert(h);
+        }
         for g in self.groups.list() {
             for h in &g.metadata_torrent.piece_hashes {
                 live.insert(h.clone());
             }
         }
+        let current_hlc = self.metadata.tick_hlc(&self.local_node_id);
+        let now = Utc::now();
         let mut report = GcReport {
             shards_scanned: 0,
             shards_deleted: 0,
@@ -2370,7 +2574,16 @@ impl HiveOrganism {
         };
         for entry in self.peers.iter() {
             if let PeerBackend::Local(store) = &entry.value().backend {
-                if let Ok((scanned, deleted, reclaimed)) = store.gc_orphans(&live, min_age_secs) {
+                let disk_hashes = store.list_shard_hashes().unwrap_or_default();
+                let (causally_protected, _deferred) = self.causal_gc.filter_causally_safe_orphans(
+                    &disk_hashes,
+                    &live,
+                    &current_hlc,
+                    now,
+                );
+                if let Ok((scanned, deleted, reclaimed)) =
+                    store.gc_orphans(&causally_protected, min_age_secs)
+                {
                     report.shards_scanned += scanned;
                     report.shards_deleted += deleted;
                     report.bytes_reclaimed += reclaimed;
@@ -3085,7 +3298,7 @@ impl HiveOrganism {
         }
     }
 
-    fn update_peer_trust(&self, node_id: &str, new_trust: f64, quarantined: bool) {
+    pub(crate) fn update_peer_trust(&self, node_id: &str, new_trust: f64, quarantined: bool) {
         if let Some(mut entry) = self.peers.get_mut(node_id) {
             entry.info.trust_score = new_trust;
             if quarantined {

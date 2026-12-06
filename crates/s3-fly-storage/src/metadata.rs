@@ -719,6 +719,14 @@ impl MetadataStore {
                     vault_owner_id: None,
                     encrypted_key_b64: None,
                     encrypted_key_nonce: None,
+                    redundancy_strategy: None,
+                    object_class: None,
+                    compression: s3_fly_core::CompressionCodec::None,
+                    original_uncompressed_size: 0,
+                    dedup_chunks: Vec::new(),
+                    manifest_signature_hex: None,
+                    manifest_signer_pubkey_hex: None,
+                    write_count: 0,
                 });
                 let cloned = versions.clone();
                 self.persist_object_versions(bucket, key, &cloned)?;
@@ -1295,6 +1303,58 @@ impl MetadataStore {
         }
         (bucket_count, object_count, total_bytes)
     }
+
+    /// Capture live latest non-deleted objects for an immutable recovery snapshot.
+    pub fn capture_live_objects(
+        &self,
+        bucket_filter: Option<&str>,
+    ) -> BTreeMap<String, BTreeMap<String, ObjectMetadata>> {
+        let guard = self.state.read();
+        let mut out: BTreeMap<String, BTreeMap<String, ObjectMetadata>> = BTreeMap::new();
+        for (bname, objs) in &guard.objects {
+            if let Some(bf) = bucket_filter {
+                if bname != bf {
+                    continue;
+                }
+            }
+            let mut bmap = BTreeMap::new();
+            for (key, versions) in objs {
+                if let Some(latest) = versions.iter().rev().find(|v| v.is_latest) {
+                    if !latest.is_delete_marker {
+                        bmap.insert(key.clone(), latest.clone());
+                    }
+                }
+            }
+            out.insert(bname.clone(), bmap);
+        }
+        out
+    }
+
+    /// Restore objects from an `ImmutableSnapshot`, issuing fresh bumped HLC timestamps and new
+    /// latest versions so recovery propagates cleanly over gossip and overrides ransomware deletes!
+    pub fn restore_from_snapshot(
+        &self,
+        snap: &crate::v3_store::ImmutableSnapshot,
+        node_id: &str,
+    ) -> Result<usize> {
+        let mut restored = 0usize;
+        for (bname, objs) in &snap.objects {
+            if self.get_bucket(bname).is_err() {
+                let _ = self.create_bucket(bname, ErasureProfile::eleven_nines());
+            }
+            for (_key, orig) in objs {
+                let mut cloned = orig.clone();
+                cloned.version_id = format!("restore-{}", &Uuid::new_v4().simple().to_string()[..12]);
+                cloned.is_delete_marker = false;
+                cloned.is_latest = true;
+                cloned.created_at = Utc::now();
+                cloned.hlc = self.tick_hlc(node_id);
+                self.put_object_meta(cloned)?;
+                restored += 1;
+            }
+        }
+        Ok(restored)
+    }
 }
 
 #[cfg(test)]
@@ -1348,6 +1408,14 @@ mod tests {
             vault_owner_id: None,
             encrypted_key_b64: None,
             encrypted_key_nonce: None,
+            redundancy_strategy: None,
+            object_class: None,
+            compression: s3_fly_core::CompressionCodec::None,
+            original_uncompressed_size: 42,
+            dedup_chunks: Vec::new(),
+            manifest_signature_hex: None,
+            manifest_signer_pubkey_hex: None,
+            write_count: 1,
         };
 
         meta.put_object_meta(make_obj("v1", now - Duration::days(40)))

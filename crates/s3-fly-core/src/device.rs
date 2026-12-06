@@ -105,7 +105,77 @@ fn default_true() -> bool {
     true
 }
 
-/// Hardware class, age, storage eligibility, and live disk/uptime profile for a single device.
+/// Dynamic storage participation role for heterogeneous personal, mobile, and cloud peers.
+///
+/// Unlike static client/server tiers, nodes can transition cleanly at runtime (for example,
+/// a phone moves between `Mobile` while charging/active and `Dormant` while pocketed, retaining
+/// its encrypted shards safely during TotalRecall lazy-repair grace windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageRole {
+    /// Always-on desktop, Mac Studio, NAS, or server anchoring quorum availability.
+    #[default]
+    Anchor,
+    /// Phone or battery laptop contributing encrypted shard capacity opportunistically
+    /// while charging or while the app is foreground-active.
+    Mobile,
+    /// Temporarily unreachable peer that still retains its shards safely on disk
+    /// (prevents unnecessary rebuild storms during brief laptop sleep or phone lock).
+    Dormant,
+    /// Offsite encrypted S3/VPS witness providing 99.9% availability and site independence.
+    CloudWitness,
+    /// Fast peer caching frequently accessed hot objects and Viral Mitosis edge clones.
+    EdgeCache,
+    /// Browses and uploads without contributing storage shards.
+    ClientOnly,
+}
+
+impl StorageRole {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Anchor => "Anchor",
+            Self::Mobile => "Mobile Peer",
+            Self::Dormant => "Dormant",
+            Self::CloudWitness => "Cloud Witness",
+            Self::EdgeCache => "Edge Cache",
+            Self::ClientOnly => "Client Only",
+        }
+    }
+
+    /// True if this role is allowed to hold encrypted storage shards (even if temporarily dormant).
+    pub fn holds_shards(&self) -> bool {
+        !matches!(self, Self::ClientOnly)
+    }
+
+    pub fn is_cloud(&self) -> bool {
+        matches!(self, Self::CloudWitness)
+    }
+
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "anchor" | "always_on" | "server" | "nas" => Some(Self::Anchor),
+            "mobile" | "mobile_node" | "opportunistic" | "phone_peer" => Some(Self::Mobile),
+            "dormant" | "sleeping" | "standby" => Some(Self::Dormant),
+            "cloud_witness" | "cloud-witness" | "witness" | "cloud" => Some(Self::CloudWitness),
+            "edge_cache" | "edge-cache" | "cache" | "edge" => Some(Self::EdgeCache),
+            "client_only" | "client-only" | "client" => Some(Self::ClientOnly),
+            _ => None,
+        }
+    }
+
+    pub fn default_for_class(class: DeviceClass) -> Self {
+        match class {
+            DeviceClass::MacDesktop | DeviceClass::LinuxServerNas | DeviceClass::WindowsDesktop => {
+                Self::Anchor
+            }
+            DeviceClass::MacLaptop | DeviceClass::EdgeVirtual => Self::Anchor,
+            DeviceClass::CloudWitness => Self::CloudWitness,
+            DeviceClass::Phone => Self::ClientOnly,
+        }
+    }
+}
+
+/// Hardware class, age, dynamic storage role, and live disk/uptime profile for a single device.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeviceProfile {
@@ -117,9 +187,27 @@ pub struct DeviceProfile {
     pub battery_powered: bool,
     /// Rolling online availability factor [0.2, 1.0].
     pub uptime_score: f64,
+    /// Dynamic participation role (`Anchor`, `Mobile`, `Dormant`, `CloudWitness`, `EdgeCache`, `ClientOnly`).
+    #[serde(default)]
+    pub storage_role: StorageRole,
     /// Whether this device accepts durability-critical Reed-Solomon shards (`false` for ClientOnly phones).
     #[serde(default = "default_true")]
     pub storage_eligible: bool,
+    /// For `Mobile` peers: only accept new shard writes while charging or foreground-active.
+    #[serde(default = "default_true")]
+    pub mobile_charging_only: bool,
+    /// Whether the mobile/desktop app is currently foreground-active.
+    #[serde(default)]
+    pub app_active: bool,
+    /// Timestamp when this peer entered `Dormant` mode (drives TotalRecall lazy-repair grace window).
+    #[serde(default)]
+    pub dormant_since: Option<chrono::DateTime<Utc>>,
+    /// Estimated monthly cloud storage cost in USD per GB (`0.0` for owned personal hardware).
+    #[serde(default)]
+    pub cloud_cost_per_gb_month: f64,
+    /// Estimated active power draw in Watts (used by Constrained Cortex energy cost term).
+    #[serde(default)]
+    pub energy_watts: f64,
     /// Detected total physical disk bytes (0 if unknown / virtual).
     #[serde(default)]
     pub disk_total_bytes: u64,
@@ -156,7 +244,13 @@ impl Default for DeviceProfile {
             age_years: 0.8,
             battery_powered: true,
             uptime_score: 0.96,
+            storage_role: StorageRole::Anchor,
             storage_eligible: true,
+            mobile_charging_only: true,
+            app_active: true,
+            dormant_since: None,
+            cloud_cost_per_gb_month: 0.0,
+            energy_watts: 15.0,
             disk_total_bytes: 0,
             disk_free_bytes: 0,
             on_ac_power: true,
@@ -184,8 +278,22 @@ impl DeviceProfile {
             DeviceClass::MacDesktop | DeviceClass::LinuxServerNas => 0.99,
             DeviceClass::MacLaptop => 0.72, // Realistic laptop sleep duty-cycle!
             DeviceClass::WindowsDesktop => 0.88,
-            DeviceClass::Phone => 0.35, // iOS/Android background suspension reality
+            DeviceClass::Phone => 0.45, // iOS/Android background suspension reality
             DeviceClass::EdgeVirtual => 0.90,
+        };
+        let storage_role = StorageRole::default_for_class(device_class);
+        let cloud_cost_per_gb_month = if device_class == DeviceClass::CloudWitness {
+            0.006 // ~$6/TB-month (Backblaze B2 / Cloudflare R2 / Hetzner)
+        } else {
+            0.0
+        };
+        let energy_watts = match device_class {
+            DeviceClass::Phone => 2.5,
+            DeviceClass::MacLaptop => 14.0,
+            DeviceClass::MacDesktop => 22.0,
+            DeviceClass::LinuxServerNas => 38.0,
+            DeviceClass::WindowsDesktop => 85.0,
+            DeviceClass::CloudWitness | DeviceClass::EdgeVirtual => 10.0,
         };
         Self {
             device_class,
@@ -194,7 +302,13 @@ impl DeviceProfile {
             age_years: age_clamped,
             battery_powered,
             uptime_score,
+            storage_role,
             storage_eligible: device_class.default_storage_eligible(),
+            mobile_charging_only: true,
+            app_active: !matches!(device_class, DeviceClass::Phone),
+            dormant_since: None,
+            cloud_cost_per_gb_month,
+            energy_watts,
             disk_total_bytes: 0,
             disk_free_bytes: 0,
             on_ac_power: !matches!(device_class, DeviceClass::Phone),
@@ -203,6 +317,94 @@ impl DeviceProfile {
             smart_wear_percent: None,
             heartbeat_ok: 0,
             heartbeat_total: 0,
+        }
+    }
+
+    /// Update this peer's dynamic storage role (e.g., upgrading an iPhone/Android from `ClientOnly`
+    /// to an opportunistic `Mobile` storage peer, or marking a sleeping laptop `Dormant`).
+    pub fn set_storage_role(&mut self, role: StorageRole) {
+        self.storage_role = role;
+        match role {
+            StorageRole::ClientOnly => {
+                self.storage_eligible = false;
+                self.dormant_since = None;
+            }
+            StorageRole::Dormant => {
+                // Dormant peers stop receiving *new* primary writes, while keeping existing shards safe!
+                self.storage_eligible = false;
+                if self.dormant_since.is_none() {
+                    self.dormant_since = Some(Utc::now());
+                }
+            }
+            StorageRole::Mobile => {
+                self.dormant_since = None;
+                self.storage_eligible = self.can_accept_opportunistic_writes();
+            }
+            StorageRole::Anchor | StorageRole::CloudWitness | StorageRole::EdgeCache => {
+                self.dormant_since = None;
+                self.storage_eligible = true;
+            }
+        }
+    }
+
+    /// True when a `Mobile` peer is permitted to accept opportunistic shard writes (charging,
+    /// foreground-active, or unconstrained by `mobile_charging_only` with healthy battery >= 30%).
+    pub fn can_accept_opportunistic_writes(&self) -> bool {
+        if self.storage_role != StorageRole::Mobile {
+            return self.storage_eligible;
+        }
+        let battery_ok = self.battery_percent.map(|b| b >= 30).unwrap_or(true);
+        if self.mobile_charging_only {
+            self.on_ac_power || (self.app_active && battery_ok)
+        } else {
+            battery_ok
+        }
+    }
+
+    /// Update mobile power/foreground telemetry and automatically transition between `Mobile`
+    /// (accepting opportunistic encrypted shards while charging/active) and `Dormant`.
+    pub fn update_mobile_state(
+        &mut self,
+        is_charging: bool,
+        app_active: bool,
+        battery_percent: Option<u8>,
+    ) {
+        self.on_ac_power = is_charging;
+        self.app_active = app_active;
+        if let Some(pct) = battery_percent {
+            self.battery_percent = Some(pct.min(100));
+        }
+        if matches!(self.storage_role, StorageRole::Mobile | StorageRole::Dormant) {
+            if is_charging || app_active {
+                self.storage_role = StorageRole::Mobile;
+                self.dormant_since = None;
+                self.storage_eligible = self.can_accept_opportunistic_writes();
+            } else {
+                self.storage_role = StorageRole::Dormant;
+                if self.dormant_since.is_none() {
+                    self.dormant_since = Some(Utc::now());
+                }
+                self.storage_eligible = false;
+            }
+        }
+    }
+
+    /// Effective instantaneous online probability in `[0.05, 0.9999]` used by availability-aware placement.
+    pub fn effective_online_probability(&self) -> f64 {
+        let base = self.uptime_score.clamp(0.10, 0.9999);
+        match self.storage_role {
+            StorageRole::CloudWitness => base.max(0.995),
+            StorageRole::Anchor => base,
+            StorageRole::EdgeCache => base,
+            StorageRole::Mobile => {
+                if self.on_ac_power {
+                    (base + 0.15).clamp(0.35, 0.85)
+                } else {
+                    base.clamp(0.25, 0.65)
+                }
+            }
+            StorageRole::Dormant => (base * 0.5).clamp(0.05, 0.45),
+            StorageRole::ClientOnly => 0.0,
         }
     }
 
