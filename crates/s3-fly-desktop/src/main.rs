@@ -131,7 +131,7 @@ impl S3FlyDesktopApp {
         let selected_bucket = buckets
             .first()
             .map(|b| b.name.clone())
-            .unwrap_or_else(|| "hive-media".to_string());
+            .unwrap_or_else(|| "my-hive".to_string());
         let objects = core.list_objects(&selected_bucket);
         let viewer = core.local_viewer();
         let browse = core.browse_bucket_scoped(

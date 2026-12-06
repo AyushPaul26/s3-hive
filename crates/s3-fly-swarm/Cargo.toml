@@ -6,9 +6,11 @@ license.workspace = true
 
 [dependencies]
 base64.workspace = true
+blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 dashmap.workspace = true
+ed25519-dalek.workspace = true
 futures.workspace = true
 hex.workspace = true
 iroh.workspace = true

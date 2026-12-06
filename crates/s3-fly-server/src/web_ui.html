@@ -1810,7 +1810,7 @@ function renderEverydaySafetyView() {
       <div class="row">
         <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilyPhotos" />
         <select class="select" id="sf-bucket" style="width:auto">
-          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="hive-media">Hive Media</option>'}
+          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="my-hive">My Hive</option>'}
         </select>
         <select class="select" id="sf-scope" style="width:auto">
           <option value="common">Shared Drive</option>
@@ -2751,7 +2751,7 @@ function renderSettingsView() {
       <div class="row">
         <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilySync" />
         <select class="select" id="sf-bucket" style="width:auto">
-          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="hive-media">Hive Media</option>'}
+          ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="my-hive">My Hive</option>'}
         </select>
         <select class="select" id="sf-scope" style="width:auto">
           <option value="common">Common</option>

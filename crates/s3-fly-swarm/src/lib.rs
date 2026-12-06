@@ -1,4 +1,5 @@
 pub mod browser;
+pub mod dht;
 pub mod folder_sync;
 pub mod groups;
 pub mod latency;

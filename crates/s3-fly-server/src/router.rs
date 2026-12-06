@@ -1598,7 +1598,14 @@ async fn fly_create_group(
         req.passphrase.as_deref(),
         req.bucket.as_deref(),
     ) {
-        Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
+        Ok(overview) => {
+            let hive_bg = state.hive.clone();
+            let gid_bg = overview.group.id.clone();
+            tokio::spawn(async move {
+                let _ = hive_bg.announce_and_discover_group_dht(&gid_bg).await;
+            });
+            (StatusCode::OK, Json(overview)).into_response()
+        }
         Err(e) => s3_err_response(e, "/_fly/groups"),
     }
 }
@@ -1654,7 +1661,7 @@ async fn fly_inspect_group_torrent(
 }
 
 async fn fly_sync_group(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.hive.sync_group(&id).await {
+    match state.hive.announce_and_discover_group_dht(&id).await {
         Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/groups/sync"),
     }

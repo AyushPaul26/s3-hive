@@ -82,114 +82,22 @@ impl DesktopCore {
             "bee-queen-01",
             &bind_addr,
             "az-alpha",
-            9, // 10 independent on-disk hosts -> RS(6, 4) > 15 nines durability!
-            "s3-fly-desktop-cluster-secret",
+            0, // 0 fake virtual peers — show only real physical devices (Mac, iPhone, NAS)!
+            "s3-hive-personal-swarm",
             creds,
         )
         .expect("failed to boot S3-Fly hive");
 
         let web_auth = Arc::new(WebUiAuth::open(&data_dir));
 
-        // Seed clean starter buckets (Common + Private Vault + Local Only) & sample folder hierarchy
+        // Clean single-Hive start: ONE space (`my-hive`) + ONE Hive (`My Hive`), zero dummy files
         if hive.list_buckets().is_empty() {
-            let _ = hive.create_bucket_with_visibility("hive-media", StorageVisibility::Common, None);
-            let _ = hive.set_bucket_versioning("hive-media", VersioningState::Enabled);
-            let _ = hive.create_bucket_with_visibility("dna-backups", StorageVisibility::Common, None);
-
-            let h = Arc::clone(&hive);
-            rt.block_on(async move {
-                let owner = h.local_viewer();
-                let mut m1 = BTreeMap::new();
-                m1.insert("organism".into(), "s3-hive".into());
-                let _ = h
-                    .put_object_scoped(
-                        "hive-media",
-                        "welcome-to-s3-hive.txt",
-                        Bytes::from(
-                            "Welcome to S3-Hive!\n\nEvery file you upload is:\n1. Strictly isolated into Common (shared), Private (only you can see/decrypt), or Local (this Mac only)\n2. End-to-end AES-256-GCM encrypted & Reed-Solomon RS(6,4) sharded (>11 nines durability)\n3. Placed with Device-Aware Weightage (newer Macs/phones carry higher weight, and S3-Hive automatically migrates shards off aging drives onto newer devices!)\n",
-                        ),
-                        "text/plain".into(),
-                        m1,
-                        None,
-                        Some(StorageVisibility::Common),
-                        Some(&owner),
-                    )
-                    .await;
-
-                let _ = h
-                    .put_object_scoped(
-                        "hive-media",
-                        "docs/colony-config.json",
-                        Bytes::from(
-                            "{\n  \"app\": \"S3-Hive\",\n  \"profile\": \"RS(6,4)\",\n  \"durability_nines\": 15.9,\n  \"device_aware_replication\": true,\n  \"youth_migration\": true,\n  \"p2p_transport\": \"iroh-quic-nat\"\n}\n",
-                        ),
-                        "application/json".into(),
-                        BTreeMap::new(),
-                        None,
-                        Some(StorageVisibility::Common),
-                        Some(&owner),
-                    )
-                    .await;
-
-                let _ = h
-                    .create_folder_scoped(
-                        "hive-media",
-                        "photos/2026",
-                        Some(StorageVisibility::Common),
-                        &owner,
-                    )
-                    .await;
-
-                let _ = h
-                    .put_object_scoped(
-                        "hive-media",
-                        "private-recovery-note.txt",
-                        Bytes::from(
-                            "This file lives in your Zero-Knowledge Private lane!\n\nIt ONLY shows under Private (never Common or Local), is invisible to Pollinator guests and other group members, yet its encrypted Reed-Solomon shards still replicate across your family/friend group for 11-nines durability.\n",
-                        ),
-                        "text/plain".into(),
-                        BTreeMap::new(),
-                        None,
-                        Some(StorageVisibility::PrivateVault),
-                        Some(&owner),
-                    )
-                    .await;
-
-                let _ = h
-                    .put_object_scoped(
-                        "hive-media",
-                        "local-mac-notes.txt",
-                        Bytes::from(
-                            "This file lives in your Local Only lane!\n\nIt stays strictly on this Mac and is never synced to remote peers or visible to visitors.\n",
-                        ),
-                        "text/plain".into(),
-                        BTreeMap::new(),
-                        None,
-                        Some(StorageVisibility::LocalOnly),
-                        Some(&owner),
-                    )
-                    .await;
-
-                let _ = h
-                    .put_object_scoped(
-                        "dna-backups",
-                        "snapshots/cluster-state-001.bin",
-                        Bytes::from("REED-SOLOMON-PROTECTED-SNAPSHOT-PAYLOAD-".repeat(64)),
-                        "application/octet-stream".into(),
-                        BTreeMap::new(),
-                        None,
-                        Some(StorageVisibility::Common),
-                        Some(&owner),
-                    )
-                    .await;
-            });
+            let _ = hive.create_bucket_with_visibility("my-hive", StorageVisibility::Common, None);
+            let _ = hive.set_bucket_versioning("my-hive", VersioningState::Enabled);
         }
 
-        // Seed a default Swarm Group bound to `hive-media` if none exist yet
         if hive.list_groups().is_empty() {
-            if let Ok(ov) = hive.create_group("Family Hive", Some("hive-media")) {
-                let _ = hive.attach_bucket_to_group(&ov.group.id, "dna-backups");
-            }
+            let _ = hive.create_group("My Hive", Some("my-hive"));
         }
 
         // Launch live S3 REST API + Swarm RPC + /_fly/* Control API + Aero Hive 3D Web UI (/ui)
@@ -263,9 +171,16 @@ impl DesktopCore {
             return Err("Group name cannot be empty".into());
         }
         self.next_group_seq += 1;
-        self.hive
+        let ov = self
+            .hive
             .create_group_with_passphrase(clean, passphrase, None)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        let hive_bg = Arc::clone(&self.hive);
+        let gid = ov.group.id.clone();
+        self.rt.spawn(async move {
+            let _ = hive_bg.announce_and_discover_group_dht(&gid).await;
+        });
+        Ok(ov)
     }
 
     pub fn spawn_join_group_passphrase(
@@ -563,7 +478,7 @@ impl DesktopCore {
         let hive = Arc::clone(&self.hive);
         self.rt.spawn(async move {
             let res = hive
-                .sync_group(&group_id)
+                .announce_and_discover_group_dht(&group_id)
                 .await
                 .map(|ov| {
                     format!(

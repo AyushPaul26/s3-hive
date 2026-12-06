@@ -31,6 +31,9 @@ final class HiveEngine: ObservableObject {
     // Engine Mode
     @Published var isEmbeddedRustActive: Bool = false
     @Published var isBooted: Bool = false
+    @Published var isP2POnline: Bool = false
+    @Published var irohNodeID: String?
+    @Published var isSyncing: Bool = false
     @Published var statusBanner: String = "Starting S3-Hive..."
     @Published var errorBanner: String?
 
@@ -42,7 +45,7 @@ final class HiveEngine: ObservableObject {
     // Drive State
     @Published var activeLane: StorageLane = .common
     @Published var buckets: [HiveBucket] = []
-    @Published var selectedBucket: String = "iphone-drive"
+    @Published var selectedBucket: String = "my-hive"
     @Published var currentPrefix: String = ""
     @Published var folders: [HiveFolderItem] = []
     @Published var files: [HiveFileItem] = []
@@ -334,13 +337,23 @@ final class HiveEngine: ObservableObject {
     }
 
     func pairWithMacPeer(peerName: String, endpointOrIroh: String) async {
-        self.remoteMacEndpoint = endpointOrIroh
+        let trimmed = endpointOrIroh.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if trimmed.hasPrefix("s3fly://join?") || trimmed.hasPrefix("magnet:?") {
+            await joinByInviteLink(trimmed)
+            return
+        }
+        self.remoteMacEndpoint = trimmed
+        self.errorBanner = nil
+        self.isSyncing = true
+        self.statusBanner = "Connecting to \(peerName)..."
+        defer { self.isSyncing = false }
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
             let zone = "home-lan"
             let raw = await Task.detached { () -> String in
                 peerName.withCString { cp in
-                    endpointOrIroh.withCString { ce in
+                    trimmed.withCString { ce in
                         zone.withCString { cz in
                             Self.consumeCString(s3hive_join_peer(h.raw, cp, ce, cz))
                         }
@@ -348,10 +361,10 @@ final class HiveEngine: ObservableObject {
                 }
             }.value
             if raw.contains("\"ok\":true") {
-                statusBanner = "Paired with \(peerName) (\(endpointOrIroh))"
+                statusBanner = "Connected to \(peerName)"
                 await refreshAll()
             } else {
-                errorBanner = "Pair failed: \(raw)"
+                errorBanner = extractEnvelopeError(raw) ?? "Connection failed: \(raw)"
             }
             return
         }
@@ -359,28 +372,97 @@ final class HiveEngine: ObservableObject {
         await refreshAll()
     }
 
-    func joinSwarmGroup(name: String, passphrase: String, peerHint: String) async {
+    func joinSwarmGroup(name: String, passphrase: String, peerHint: String = "") async {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPass = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanHint = peerHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, !cleanPass.isEmpty else {
+            errorBanner = "Enter both Hive Name and Passphrase"
+            return
+        }
+        self.errorBanner = nil
+        self.isSyncing = true
+        self.statusBanner = cleanHint.isEmpty
+            ? "Finding '\(cleanName)' via BitTorrent DHT & Wi-Fi..."
+            : "Joining '\(cleanName)'..."
+        defer { self.isSyncing = false }
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
             let raw = await Task.detached { () -> String in
-                name.withCString { cn in
-                    passphrase.withCString { cp in
-                        peerHint.withCString { ch in
+                cleanName.withCString { cn in
+                    cleanPass.withCString { cp in
+                        cleanHint.withCString { ch in
                             Self.consumeCString(s3hive_join_group_passphrase(h.raw, cn, cp, ch))
                         }
                     }
                 }
             }.value
             if raw.contains("\"ok\":true") {
-                statusBanner = "Joined family Swarm Group '\(name)'"
                 await refreshAll()
+                if let matched = groups.first(where: { $0.name.lowercased() == cleanName.lowercased() }),
+                   let firstBucket = matched.buckets?.first {
+                    selectedBucket = firstBucket
+                    await refreshBrowse()
+                }
+                let devCnt = groups.first(where: { $0.name.lowercased() == cleanName.lowercased() })?.total_devices ?? 1
+                statusBanner = devCnt > 1
+                    ? "Synced Hive '\(cleanName)' (\(devCnt) devices connected)"
+                    : "Hive '\(cleanName)' active and announced to BitTorrent DHT + Wi-Fi"
             } else {
-                errorBanner = "Join group error: \(raw)"
+                errorBanner = extractEnvelopeError(raw) ?? "Could not join Hive: \(raw)"
             }
             return
         }
         #endif
         statusBanner = "Group sync requires embedded Rust XCFramework or live Mac endpoint"
+    }
+
+    func joinByInviteLink(_ inviteURI: String) async {
+        let trimmed = inviteURI.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        self.errorBanner = nil
+        self.isSyncing = true
+        self.statusBanner = "Dialing Hive via iroh QUIC (5G+ / Wi-Fi)..."
+        defer { self.isSyncing = false }
+        #if canImport(S3HiveFFI)
+        if let h = rustHandle {
+            let raw = await Task.detached { () -> String in
+                trimmed.withCString { cu in
+                    Self.consumeCString(s3hive_join_invite_link(h.raw, cu))
+                }
+            }.value
+            if raw.contains("\"ok\":true") {
+                await refreshAll()
+                if let latestGroup = groups.last, let b = latestGroup.buckets?.first {
+                    selectedBucket = b
+                    await refreshBrowse()
+                    statusBanner = "Joined '\(latestGroup.name)' (\(latestGroup.total_devices ?? 1) devices)"
+                } else {
+                    statusBanner = "Joined Hive from invite link!"
+                }
+            } else {
+                errorBanner = extractEnvelopeError(raw) ?? "Invite join failed: \(raw)"
+            }
+            return
+        }
+        #endif
+        errorBanner = "Embedded Rust core not loaded"
+    }
+
+    func syncAllGroupsNow() async {
+        self.errorBanner = nil
+        self.isSyncing = true
+        self.statusBanner = "Syncing Hives via BitTorrent DHT, iroh QUIC & Wi-Fi..."
+        defer { self.isSyncing = false }
+        #if canImport(S3HiveFFI)
+        if let h = rustHandle {
+            _ = await Task.detached { Self.consumeCString(s3hive_sync_groups(h.raw)) }.value
+            await refreshAll()
+            statusBanner = "Synced \(groups.count) Hive(s) · \(nodes.count) device(s) online"
+            return
+        }
+        #endif
+        await refreshAll()
     }
 
     func revealVaultPhraseWithFaceID() async {
@@ -586,11 +668,20 @@ final class HiveEngine: ObservableObject {
         return try? JSONSerialization.data(withJSONObject: inner)
     }
 
+    private func extractEnvelopeError(_ json: String) -> String? {
+        guard let raw = json.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              let err = dict["error"] as? String else { return nil }
+        return err
+    }
+
     private func parseEmbeddedStatus(_ raw: String) {
         guard let data = extractEnvelopeData(raw),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
 
         if let vid = obj["vault_owner_id"] as? String { self.vaultOwnerID = vid }
+        self.irohNodeID = obj["iroh_node_id"] as? String
+        self.isP2POnline = (obj["p2p_online"] as? Bool) ?? (self.irohNodeID != nil)
         if let local = obj["local_node"] as? [String: Any] {
             self.localShardsHosted = local["shard_count"] as? Int ?? 0
             self.localBytesHosted = (local["bytes_stored"] as? NSNumber)?.uint64Value ?? 0

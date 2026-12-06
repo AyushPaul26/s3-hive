@@ -143,7 +143,7 @@ struct DriveView: View {
             }
             .navigationTitle("S3-Hive")
             .refreshable {
-                await engine.refreshAll()
+                await engine.syncAllGroupsNow()
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {

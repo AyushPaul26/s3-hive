@@ -145,7 +145,7 @@ async fn main() -> Result<()> {
     let virtual_peers = args
         .virtual_peers
         .or_else(|| env_str("S3_HIVE_VIRTUAL_PEERS").and_then(|s| s.parse().ok()))
-        .unwrap_or(9);
+        .unwrap_or(0);
     let join = args.join.or_else(|| env_str("S3_HIVE_JOIN"));
     let peers = args.peers.or_else(|| env_str("S3_HIVE_PEERS"));
     let join_group = args.join_group.or_else(|| env_str("S3_HIVE_JOIN_GROUP"));
@@ -176,7 +176,7 @@ async fn main() -> Result<()> {
     let cluster_secret = args
         .cluster_secret
         .or_else(|| env_str("S3_HIVE_CLUSTER_SECRET"))
-        .unwrap_or_else(|| "s3-fly-organism-secret".to_string());
+        .unwrap_or_else(|| "s3-hive-personal-swarm".to_string());
     let access_key = args
         .access_key
         .or_else(|| env_str("S3_HIVE_ACCESS_KEY"))

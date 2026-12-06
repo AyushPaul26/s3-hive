@@ -113,32 +113,31 @@ pub unsafe extern "C" fn s3hive_boot(
         let _ = hive.set_node_storage_role(&id, StorageRole::Mobile, Some(false), Some(true), Some(80));
         hive.set_local_quota_bytes(storage_quota_mb.saturating_mul(1024 * 1024));
 
-        // Seed default personal drive bucket if fresh install
+        // Start global NAT-traversing iroh QUIC P2P (works on 5G+ cellular & Wi-Fi!)
+        // Bound startup to 5s so offline/airplane-mode boot never blocks UI launch.
+        let hive_p2p = Arc::clone(&hive);
+        let _ = rt.block_on(async move {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                hive_p2p.start_iroh_p2p(),
+            )
+            .await;
+        });
+
+        // Start background BEP-14 LAN multicast, Mainline DHT rendezvous, & BitTorrent PEX sync!
+        let hive_bg = Arc::clone(&hive);
+        rt.block_on(async move {
+            let _ = hive_bg.spawn_background_loops();
+        });
+
+        // Seed ONE clean empty space `my-hive` (0 fake peers, 0 dummy files)
         if hive.list_buckets().is_empty() {
             let _ = hive.create_bucket_with_visibility(
-                "iphone-drive",
+                "my-hive",
                 StorageVisibility::Common,
                 None,
             );
-            let _ = hive.set_bucket_versioning("iphone-drive", VersioningState::Enabled);
-            let h_clone = Arc::clone(&hive);
-            let _ = rt.block_on(async move {
-                let viewer = h_clone.local_viewer();
-                let _ = h_clone
-                    .put_object_scoped(
-                        "iphone-drive",
-                        "Welcome-iPhone.txt",
-                        Bytes::from(
-                            "Welcome to S3-Hive Native iOS!\n\nThis file was encrypted with AES-256-GCM and stored by the embedded pure-Rust S3-Hive engine right on your iPhone.\nPlug your iPhone in overnight to automatically contribute encrypted Mobile Peer capacity to your Mac/NAS swarm.",
-                        ),
-                        "text/plain".into(),
-                        BTreeMap::new(),
-                        None,
-                        Some(StorageVisibility::Common),
-                        Some(&viewer),
-                    )
-                    .await;
-            });
+            let _ = hive.set_bucket_versioning("my-hive", VersioningState::Enabled);
         }
 
         Some(Box::into_raw(Box::new(S3HiveHandle { rt, hive })))
@@ -244,12 +243,30 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
     let v3 = h.hive.v3_status();
     let nodes = h.hive.list_nodes();
     let buckets = h.hive.list_buckets();
-    let groups = h.hive.list_groups();
+    let groups: Vec<serde_json::Value> = h
+        .hive
+        .list_groups()
+        .into_iter()
+        .map(|ov| {
+            let online_cnt = ov.group.devices.values().filter(|d| d.online).count();
+            let total_cnt = ov.group.devices.len();
+            serde_json::json!({
+                "id": ov.group.id,
+                "name": ov.group.name,
+                "online_devices": online_cnt,
+                "total_devices": total_cnt,
+                "buckets": ov.group.buckets,
+                "magnet_uri": ov.magnet_uri,
+            })
+        })
+        .collect();
     let vault = h.hive.vault_info();
     let local_node = nodes.iter().find(|n| n.id == h.hive.local_node_id).cloned();
 
     to_c_json(Ok(serde_json::json!({
         "local_node_id": h.hive.local_node_id,
+        "iroh_node_id": h.hive.iroh_node_id(),
+        "p2p_online": h.hive.iroh_node_id().is_some(),
         "local_node": local_node,
         "status": status,
         "v3": v3,
@@ -432,16 +449,67 @@ pub unsafe extern "C" fn s3hive_join_peer(
         return to_c_json::<()>(Err("peer endpoint or iroh node id required".into()));
     };
     let z = read_c_str(zone).unwrap_or_else(|| "home-lan".into());
+    if ep.starts_with("s3fly://join?") || ep.starts_with("magnet:?") {
+        let res = h
+            .rt
+            .block_on(async { h.hive.join_group_by_magnet(&ep).await })
+            .map_err(|e| e.to_string());
+        return to_c_json(res);
+    }
     if ep.starts_with("http://") || ep.starts_with("https://") || ep.contains(':') {
         let info = h.hive.join_remote_peer(&pid, &ep, &z);
+        h.rt.block_on(async {
+            h.hive.gossip_tick().await;
+        });
         to_c_json(Ok(info))
     } else {
         let res = h
             .hive
             .join_iroh_peer(&pid, &ep, &z)
             .map_err(|e| e.to_string());
+        if res.is_ok() {
+            h.rt.block_on(async {
+                h.hive.gossip_tick().await;
+            });
+        }
         to_c_json(res)
     }
+}
+
+/// Join any Swarm Group directly from a Mac/NAS `s3fly://join?...` invite link (works over 5G+ & Wi-Fi!).
+#[no_mangle]
+pub unsafe extern "C" fn s3hive_join_invite_link(
+    handle: *mut S3HiveHandle,
+    invite_uri: *const c_char,
+) -> *mut c_char {
+    let Some(h) = handle.as_ref() else {
+        return to_c_json::<()>(Err("null handle".into()));
+    };
+    let Some(uri) = read_c_str(invite_uri).filter(|s| !s.trim().is_empty()) else {
+        return to_c_json::<()>(Err("invite link is required".into()));
+    };
+    let res = h
+        .rt
+        .block_on(async { h.hive.join_group_by_passphrase("", "", Some(&uri)).await })
+        .map_err(|e| e.to_string());
+    to_c_json(res)
+}
+
+/// Immediately sync all joined Swarm Groups via BitTorrent Mainline DHT + iroh QUIC + BEP-14 multicast!
+#[no_mangle]
+pub unsafe extern "C" fn s3hive_sync_groups(handle: *mut S3HiveHandle) -> *mut c_char {
+    let Some(h) = handle.as_ref() else {
+        return to_c_json::<()>(Err("null handle".into()));
+    };
+    h.rt.block_on(async {
+        h.hive.dht_sync_all_groups().await;
+        h.hive.gossip_tick().await;
+    });
+    let groups = h.hive.list_groups();
+    to_c_json(Ok(serde_json::json!({
+        "synced_groups": groups.len(),
+        "iroh_node_id": h.hive.iroh_node_id(),
+    })))
 }
 
 /// Join a family Swarm Group using just Group Name + Passphrase (+ optional Mac/NAS LAN hint).
@@ -637,7 +705,7 @@ mod tests {
             assert_eq!(pwr_on["data"]["device_profile"]["storage_eligible"], true);
 
             // 2. Upload photo/note into PrivateVault lane & read back byte-for-byte
-            let b = CString::new("iphone-drive").unwrap();
+            let b = CString::new("my-hive").unwrap();
             let k = CString::new("notes/passport-pin.txt").unwrap();
             let ct = CString::new("text/plain").unwrap();
             let scope = CString::new("private_vault").unwrap();

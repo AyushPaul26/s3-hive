@@ -3191,6 +3191,18 @@ impl HiveOrganism {
             }
         }));
 
+        // 8. Zero-Config BitTorrent Mainline DHT (BEP-44 / Pkarr) Group Rendezvous loop
+        // Publishes encrypted iroh EndpointIds + auto-discovers newly joined 5G/internet peers.
+        let org8 = Arc::clone(self);
+        handles.push(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let mut interval = tokio::time::interval(Duration::from_secs(45));
+            loop {
+                interval.tick().await;
+                org8.dht_sync_all_groups().await;
+            }
+        }));
+
         handles
     }
 
@@ -3482,18 +3494,30 @@ impl HiveOrganism {
         ))
     }
 
-    /// Join a Swarm Group by entering the shared `(Group Name, Passphrase)` + optional remote
-    /// `iroh` Peer ID or LAN URL!
-    /// - If `peer_hint` is an `iroh` EndpointId -> dials directly over QUIC/N0 DERP relay through NATs!
-    /// - If `peer_hint` is an `http://...` URL -> joins over HTTP tracker handshake!
-    /// - If `peer_hint` is empty -> creates/joins the deterministic group locally and immediately
-    ///   broadcasts BEP-14 LAN multicast beacons to auto-discover & sync with Macs on the same Wi-Fi!
+    /// Join a Swarm Group using **only** `(Group Name, Passphrase)` (+ optional invite link / peer hint):
+    /// - If `peer_hint` is an `s3fly://join?...` link -> joins via `iroh` QUIC / HTTP directly.
+    /// - If `peer_hint` is empty (Zero-Config BitTorrent Mode) -> queries **BitTorrent Mainline DHT
+    ///   (BEP-44 / Pkarr)** using the deterministic keypair derived from `(Group Name, Passphrase)`!
+    ///   Any peer anywhere on 5G/internet is discovered and dialed over `iroh` QUIC automatically.
+    /// - If no peer has published yet, creates the deterministic group locally, publishes this
+    ///   device's encrypted `iroh` EndpointId to Mainline DHT, and broadcasts BEP-14 LAN multicast!
     pub async fn join_group_by_passphrase(
         &self,
         name: &str,
         passphrase: &str,
         peer_hint: Option<&str>,
     ) -> Result<GroupOverview> {
+        let hint_trimmed = peer_hint.map(str::trim).filter(|s| !s.is_empty());
+
+        // Direct invite link works even if name/passphrase fields were left blank!
+        if let Some(hint) = hint_trimmed {
+            if hint.starts_with("s3fly://join?") || hint.starts_with("magnet:?") {
+                let ov = self.join_group_by_magnet(hint).await?;
+                let _ = self.announce_group_dht_only(&ov.group.id).await;
+                return Ok(ov);
+            }
+        }
+
         let clean_name = name.trim();
         let clean_pass = passphrase.trim();
         if clean_name.is_empty() || clean_pass.is_empty() {
@@ -3504,10 +3528,8 @@ impl HiveOrganism {
 
         let mut iroh_peers = Vec::new();
         let mut trackers = Vec::new();
-        if let Some(hint) = peer_hint.map(str::trim).filter(|s| !s.is_empty()) {
-            if hint.starts_with("s3fly://join?") || hint.starts_with("magnet:?") {
-                return self.join_group_by_magnet(hint).await;
-            } else if hint.starts_with("http://") || hint.starts_with("https://") {
+        if let Some(hint) = hint_trimmed {
+            if hint.starts_with("http://") || hint.starts_with("https://") {
                 trackers.push(hint.to_string());
             } else {
                 iroh_peers.push(hint.to_string());
@@ -3521,14 +3543,43 @@ impl HiveOrganism {
             trackers.clone(),
         );
 
-        // If a remote peer hint was provided, dial immediately over iroh QUIC / HTTP!
+        // If an explicit peer hint was provided, dial immediately over iroh QUIC / HTTP!
         if !iroh_peers.is_empty() || !trackers.is_empty() {
-            return self.join_group_by_magnet(&magnet.to_uri()).await;
+            let ov = self.join_group_by_magnet(&magnet.to_uri()).await?;
+            let _ = self.announce_group_dht_only(&ov.group.id).await;
+            return Ok(ov);
         }
 
-        // Otherwise join deterministically & start LAN BEP-14 auto-discovery immediately!
+        // Zero-Config Global Discovery: look up existing peers in BitTorrent Mainline DHT (Pkarr BEP-44)!
+        let my_iroh = self.iroh_node_id();
+        let my_lan = self.lan_endpoint_url();
+        if let Some((_ts, dht_peers)) = crate::dht::lookup_group_in_dht(&self.http_client, &magnet).await {
+            let remote_ir: Vec<String> = dht_peers
+                .ir
+                .into_iter()
+                .filter(|id| Some(id.as_str()) != my_iroh.as_deref())
+                .collect();
+            let remote_tr: Vec<String> = dht_peers
+                .tr
+                .into_iter()
+                .filter(|u| u != &my_lan && !u.contains("127.0.0.1") && !u.contains(":0"))
+                .collect();
+
+            if !remote_ir.is_empty() || !remote_tr.is_empty() {
+                let mut discovered = magnet.clone();
+                discovered.iroh_peers = remote_ir;
+                discovered.trackers = remote_tr;
+                if let Ok(ov) = self.join_group_by_magnet(&discovered.to_uri()).await {
+                    let _ = self.announce_group_dht_only(&ov.group.id).await;
+                    return Ok(ov);
+                }
+            }
+        }
+
+        // No reachable peer found in DHT yet -> create/join deterministically, publish our encrypted
+        // iroh EndpointId to Mainline DHT, and broadcast BEP-14 LAN multicast!
         let ov = self.create_group_with_passphrase(clean_name, Some(clean_pass), None)?;
-        let _ = self.sync_group(&ov.group.id).await;
+        let _ = self.announce_and_discover_group_dht(&ov.group.id).await;
         let latest = self.groups.get(&ov.group.id)?;
         let catalog = self.metadata.export_snapshot();
         Ok(GroupRegistry::build_overview(
@@ -3538,6 +3589,80 @@ impl HiveOrganism {
             &self.lan_endpoint_url(),
             self.iroh_node_id().as_deref(),
         ))
+    }
+
+    /// Publish this device's encrypted `iroh` EndpointId + LAN URL to BitTorrent Mainline DHT
+    /// (BEP-44 / Pkarr) for `group_id`.
+    async fn announce_group_dht_only(&self, group_id: &str) -> usize {
+        let Ok(group) = self.groups.get(group_id) else {
+            return 0;
+        };
+        let iroh_id = self.iroh_node_id();
+        let lan = self.lan_endpoint_url();
+        let magnet = group.magnet_with_iroh(&lan, iroh_id.as_deref());
+        let lan_opt = if lan.contains("127.0.0.1") || lan.contains(":0") {
+            None
+        } else {
+            Some(lan.as_str())
+        };
+        crate::dht::announce_group_to_dht(&self.http_client, &magnet, iroh_id.as_deref(), lan_opt)
+            .await
+    }
+
+    /// Announce our device to BitTorrent Mainline DHT + discover & dial any newly published peers
+    /// for `group_id`, then run full piece/metadata sync.
+    pub async fn announce_and_discover_group_dht(&self, group_id: &str) -> Result<GroupOverview> {
+        let group = self.groups.get(group_id)?;
+        let my_iroh = self.iroh_node_id();
+        let my_lan = self.lan_endpoint_url();
+        let magnet = group.magnet_with_iroh(&my_lan, my_iroh.as_deref());
+
+        // 1. Discover any new remote peers published in Mainline DHT
+        if let Some((_ts, dht_peers)) = crate::dht::lookup_group_in_dht(&self.http_client, &magnet).await {
+            let mut new_ir = Vec::new();
+            let mut new_tr = Vec::new();
+            for ir in dht_peers.ir {
+                if Some(ir.as_str()) == my_iroh.as_deref() {
+                    continue;
+                }
+                let already = group
+                    .devices
+                    .values()
+                    .any(|d| d.iroh_node_id.as_deref() == Some(ir.as_str()));
+                if !already {
+                    new_ir.push(ir);
+                }
+            }
+            for tr in dht_peers.tr {
+                if tr == my_lan || tr.contains("127.0.0.1") || tr.contains(":0") {
+                    continue;
+                }
+                let already = group.devices.values().any(|d| d.addr == tr);
+                if !already {
+                    new_tr.push(tr);
+                }
+            }
+            if !new_ir.is_empty() || !new_tr.is_empty() {
+                let mut discovered = magnet.clone();
+                discovered.iroh_peers = new_ir;
+                discovered.trackers = new_tr;
+                let _ = self.join_group_by_magnet(&discovered.to_uri()).await;
+            }
+        }
+
+        // 2. Publish our own encrypted iroh EndpointId + LAN URL to Mainline DHT
+        let _ = self.announce_group_dht_only(group_id).await;
+
+        // 3. Push/pull metadata & broadcast BEP-14 LAN multicast
+        self.sync_group(group_id).await
+    }
+
+    /// Periodic background Mainline DHT rendezvous across all active groups.
+    pub async fn dht_sync_all_groups(&self) {
+        let ids: Vec<String> = self.groups.list().into_iter().map(|g| g.id).collect();
+        for id in ids {
+            let _ = self.announce_and_discover_group_dht(&id).await;
+        }
     }
 
     pub fn attach_bucket_to_group(&self, group_id: &str, bucket: &str) -> Result<GroupOverview> {
@@ -3748,10 +3873,15 @@ impl HiveOrganism {
             ));
         }
 
-        if req.device_id != self.local_node_id
-            && (req.addr.starts_with("http://") || req.addr.starts_with("https://"))
-        {
-            self.join_remote_peer(&req.device_id, &req.addr, "group-peer");
+        if req.device_id != self.local_node_id {
+            if let Some(ir) = req.iroh_node_id.as_deref().filter(|s| !s.is_empty()) {
+                let _ = self.join_iroh_peer(&req.device_id, ir, "iroh-peer");
+            } else if (req.addr.starts_with("http://") || req.addr.starts_with("https://"))
+                && !req.addr.contains("127.0.0.1")
+                && !req.addr.contains(":0")
+            {
+                self.join_remote_peer(&req.device_id, &req.addr, "group-peer");
+            }
         }
 
         let published = self.publish_group_metadata(&req.group_id)?;
@@ -3899,12 +4029,20 @@ impl HiveOrganism {
         for dev in group.devices.values() {
             if dev.device_id != self.local_node_id {
                 if let Some(ir) = &dev.iroh_node_id {
-                    if !ir.is_empty() && !iroh_seeders.contains(ir) {
-                        iroh_seeders.push(ir.clone());
+                    if !ir.is_empty() && Some(ir.as_str()) != self.iroh_node_id().as_deref() {
+                        let _ = self.join_iroh_peer(&dev.device_id, ir, "iroh-peer");
+                        if !iroh_seeders.contains(ir) {
+                            iroh_seeders.push(ir.clone());
+                        }
                     }
                 }
-                if dev.addr.starts_with("http://") || dev.addr.starts_with("https://") {
-                    self.join_remote_peer(&dev.device_id, &dev.addr, "group-peer");
+                if (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
+                    && !dev.addr.contains("127.0.0.1")
+                    && !dev.addr.contains(":0")
+                {
+                    if dev.iroh_node_id.is_none() {
+                        self.join_remote_peer(&dev.device_id, &dev.addr, "group-peer");
+                    }
                     if !http_seeders.contains(&dev.addr) {
                         http_seeders.push(dev.addr.clone());
                     }

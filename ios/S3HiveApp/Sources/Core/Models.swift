@@ -121,6 +121,7 @@ struct HiveGroupItem: Identifiable, Codable, Hashable {
     let online_devices: Int?
     let total_devices: Int?
     let buckets: [String]?
+    let magnet_uri: String?
 }
 
 struct HiveSnapshotItem: Identifiable, Codable, Hashable {
