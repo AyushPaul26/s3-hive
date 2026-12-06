@@ -1,0 +1,87 @@
+name: Build Native iOS App (IPA + Embedded Rust XCFramework)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'crates/s3-fly-ios/**'
+      - 'crates/s3-fly-core/**'
+      - 'crates/s3-fly-storage/**'
+      - 'crates/s3-fly-swarm/**'
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+
+jobs:
+  build-ios-ipa:
+    name: Build S3HiveApp.ipa (arm64 + Embedded Rust)
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run s3-fly-ios Rust FFI unit tests
+        run: cargo test -p s3-fly-ios
+
+      - name: Build S3HiveCore.xcframework (iPhone arm64 + Simulator arm64)
+        run: |
+          chmod +x ios/scripts/build_ios_xcframework.sh
+          ./ios/scripts/build_ios_xcframework.sh
+
+      - name: Install XcodeGen and link S3HiveCore.xcframework into Xcode project
+        run: |
+          brew install xcodegen
+          cd ios/S3HiveApp
+          xcodegen generate
+
+      - name: Build unsigned S3HiveApp.app for iPhone (arm64)
+        run: |
+          xcodebuild \
+            -project ios/S3HiveApp/S3HiveApp.xcodeproj \
+            -scheme S3HiveApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package S3HiveApp-unsigned.ipa (for Sideloadly / AltStore / SideStore)
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/ios-derived/Build/Products/Release-iphoneos/S3HiveApp.app build/ipa/Payload/
+          cd build/ipa
+          zip -r -y ../S3HiveApp-unsigned.ipa Payload
+          ls -lh ../S3HiveApp-unsigned.ipa
+
+      - name: Zip S3HiveCore.xcframework artifact
+        run: |
+          cd ios/Frameworks
+          zip -r -y ../../build/S3HiveCore.xcframework.zip S3HiveCore.xcframework
+
+      - name: Upload S3HiveApp-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: S3HiveApp-iOS-IPA
+          path: build/S3HiveApp-unsigned.ipa
+          retention-days: 30
+
+      - name: Upload S3HiveCore.xcframework artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: S3HiveCore-XCFramework
+          path: build/S3HiveCore.xcframework.zip
+          retention-days: 30

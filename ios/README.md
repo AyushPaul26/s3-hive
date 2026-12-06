@@ -14,7 +14,21 @@ A native Apple HIG iPhone and iPad app (`iOS 17+`) combining **SwiftUI** on the 
 
 ---
 
-## Step-by-Step: Install on Your iPhone with Xcode
+## Option 1: Install Without Xcode on Your Mac (GitHub Actions Cloud Build + Sideloadly / AltStore)
+
+Don't have 40 GB free for Xcode locally? GitHub's free macOS runners automatically compile the embedded pure-Rust `S3HiveCore.xcframework` and package **`S3HiveApp-unsigned.ipa`** for you:
+
+1. Open your repository on GitHub -> click the **Actions** tab -> select **Build Native iOS App (IPA + Embedded Rust)**.
+2. Click the latest completed run (or click **Run workflow** to trigger a fresh build).
+3. Under **Artifacts**, download **`S3HiveApp-iOS-IPA`** and unzip `S3HiveApp-unsigned.ipa`.
+4. Install onto your iPhone over USB with your free Apple ID:
+   - **Sideloadly** (Mac/Windows, ~100 MB, zero Xcode needed): Plug in your iPhone, open Sideloadly, drag `S3HiveApp-unsigned.ipa` in, enter your Apple ID, and click **Start**.
+   - **AltStore / SideStore**: AirDrop or send `S3HiveApp-unsigned.ipa` to your iPhone and open it in AltStore/SideStore to install & auto-refresh over Wi-Fi.
+5. On your iPhone, enable **Developer Mode** under **Settings -> Privacy & Security -> Developer Mode**, and trust your Apple ID certificate once under **Settings -> General -> VPN & Device Management**.
+
+---
+
+## Option 2: Build & Install Locally with Xcode
 
 ### 1. Make Sure Full Xcode Is Installed & Selected
 Install **Xcode** from the Mac App Store, then point your developer tools to it:

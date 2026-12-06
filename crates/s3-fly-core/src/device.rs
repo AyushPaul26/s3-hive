@@ -410,7 +410,7 @@ impl DeviceProfile {
 
     /// Probe actual OS filesystem capacity/free bytes for `path` (pure std, zero unsafe).
     pub fn probe_disk_telemetry(path: &std::path::Path) -> (u64, u64) {
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "ios")))]
         {
             if let Ok(out) = std::process::Command::new("df")
                 .args(["-k", &path.to_string_lossy()])
@@ -429,7 +429,7 @@ impl DeviceProfile {
                 }
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(any(not(unix), target_os = "ios"))]
         {
             let _ = path;
         }
