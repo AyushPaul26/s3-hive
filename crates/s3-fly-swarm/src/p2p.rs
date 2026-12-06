@@ -1,7 +1,8 @@
 use crate::groups::{TorrentHandshakeReq, TorrentHandshakeResp, TorrentSyncMsg};
 use crate::organism::{GossipMessage, HiveOrganism};
 use chrono::Utc;
-use iroh::endpoint::presets;
+use dashmap::DashMap;
+use iroh::endpoint::{presets, Connection};
 use iroh::{Endpoint, EndpointId, SecretKey};
 use s3_fly_core::crypto::{blake3_hex, seal_secret_file, unseal_secret_file};
 use s3_fly_core::{Result, S3FlyError};
@@ -103,10 +104,12 @@ pub fn decode_wire_v2<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T> {
 }
 
 /// Persistent NAT-traversing internet P2P transport powered by `iroh 1.6` (QUIC + N0 DERP relays +
-/// Pkarr/DNS global endpoint discovery + UDP hole-punching) with binary `postcard` framing.
+/// Pkarr/DNS global endpoint discovery + UDP hole-punching) with binary `postcard` framing and
+/// pooled multiplexed QUIC connections (0 ms reconnect overhead across burst shard streams!).
 pub struct IrohP2pNode {
     endpoint: Endpoint,
     node_id_str: String,
+    conn_pool: DashMap<String, Connection>,
 }
 
 impl IrohP2pNode {
@@ -131,6 +134,7 @@ impl IrohP2pNode {
         Ok(Arc::new(Self {
             endpoint,
             node_id_str,
+            conn_pool: DashMap::new(),
         }))
     }
 
@@ -143,27 +147,38 @@ impl IrohP2pNode {
         &self.endpoint
     }
 
-    /// Dial a remote host anywhere on the internet by its `iroh` EndpointId and execute a
-    /// binary `postcard`-framed RPC (0% JSON/base64 expansion!).
-    pub async fn request(&self, remote_id_str: &str, req: &P2pRequest) -> Result<P2pResponse> {
-        let remote_id = EndpointId::from_str(remote_id_str.trim())
+    /// Return a live pooled QUIC connection to `remote_id_str` (0 ms handshake!) or establish one.
+    async fn get_or_connect(&self, remote_id_str: &str) -> Result<Connection> {
+        let key = remote_id_str.trim();
+        if let Some(existing) = self.conn_pool.get(key) {
+            if existing.close_reason().is_none() {
+                return Ok(existing.clone());
+            }
+        }
+        self.conn_pool.remove(key);
+
+        let remote_id = EndpointId::from_str(key)
             .map_err(|e| S3FlyError::InvalidArgument(format!("invalid iroh peer id: {e}")))?;
 
         let conn = tokio::time::timeout(
-            Duration::from_secs(12),
+            Duration::from_secs(10),
             self.endpoint.connect(remote_id, S3_FLY_P2P_ALPN),
         )
         .await
-        .map_err(|_| S3FlyError::QuorumUnavailable(format!("iroh connect timeout to {remote_id_str}")))?
+        .map_err(|_| S3FlyError::QuorumUnavailable(format!("iroh connect timeout to {key}")))?
         .map_err(|e| S3FlyError::QuorumUnavailable(format!("iroh connect failed: {e}")))?;
 
+        self.conn_pool.insert(key.to_string(), conn.clone());
+        Ok(conn)
+    }
+
+    async fn execute_on_conn(conn: &Connection, framed: &[u8]) -> Result<P2pResponse> {
         let (mut send, mut recv) = conn
             .open_bi()
             .await
             .map_err(|e| S3FlyError::Internal(format!("iroh open_bi failed: {e}")))?;
 
-        let framed = encode_wire_v2(req)?;
-        send.write_all(&framed)
+        send.write_all(framed)
             .await
             .map_err(|e| S3FlyError::Internal(format!("iroh write frame failed: {e}")))?;
         let _ = send.finish();
@@ -173,11 +188,15 @@ impl IrohP2pNode {
             .await
             .map_err(|e| S3FlyError::Internal(format!("iroh read resp hdr failed: {e}")))?;
         if hdr[0..4] != WIRE_MAGIC_V2 {
-            return Err(S3FlyError::Serialization("invalid S3-Hive v2 wire magic".into()));
+            return Err(S3FlyError::Serialization(
+                "invalid S3-Hive v2 wire magic".into(),
+            ));
         }
         let resp_len = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
         if resp_len > MAX_FRAME_BYTES {
-            return Err(S3FlyError::InvalidArgument("iroh frame exceeds limit".into()));
+            return Err(S3FlyError::InvalidArgument(
+                "iroh frame exceeds limit".into(),
+            ));
         }
         let mut resp_buf = vec![0u8; resp_len];
         recv.read_exact(&mut resp_buf)
@@ -185,6 +204,24 @@ impl IrohP2pNode {
             .map_err(|e| S3FlyError::Internal(format!("iroh read resp body failed: {e}")))?;
 
         decode_wire_v2(&resp_buf)
+    }
+
+    /// Dial (or reuse a live pooled QUIC connection to) a remote host anywhere on the internet
+    /// and execute a multiplexed binary `postcard`-framed RPC (0% JSON/base64 expansion!).
+    pub async fn request(&self, remote_id_str: &str, req: &P2pRequest) -> Result<P2pResponse> {
+        let framed = encode_wire_v2(req)?;
+        let key = remote_id_str.trim();
+
+        let conn = self.get_or_connect(key).await?;
+        match Self::execute_on_conn(&conn, &framed).await {
+            Ok(resp) => Ok(resp),
+            Err(_) => {
+                // Evict stale connection (e.g. Wi-Fi -> 5G+ handoff) and retry once on a fresh link.
+                self.conn_pool.remove(key);
+                let fresh = self.get_or_connect(key).await?;
+                Self::execute_on_conn(&fresh, &framed).await
+            }
+        }
     }
 
     /// Spawn the background QUIC accept loop handling incoming unified binary v2 RPCs

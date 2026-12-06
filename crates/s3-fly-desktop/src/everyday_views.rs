@@ -507,9 +507,154 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // Active Share Link Sheet
+        // Live Background Burst-Sync Progress Strip (shows instant parallel shard push after upload!)
+        let active_syncs = self.core.active_syncs();
+        if !active_syncs.is_empty() {
+            let mut sync_card = light_sheet().p_4().gap_3();
+            for (sidx, sp) in active_syncs.iter().take(4).enumerate() {
+                let stage_lbl = match sp.stage.as_str() {
+                    "synced" => "Protected across Hive".to_string(),
+                    "rebalancing" => "Optimizing durability placement...".to_string(),
+                    _ => format!(
+                        "Burst-syncing to Hive ({}/{} shards)...",
+                        sp.shards_pushed, sp.shards_total
+                    ),
+                };
+                let bar_color = if sp.stage == "synced" {
+                    APPLE_GREEN
+                } else {
+                    APPLE_BLUE
+                };
+                sync_card = sync_card.child(
+                    div()
+                        .id(SharedString::from(format!("ev-sync-row-{sidx}")))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .child(format!("{} · {stage_lbl}", sp.key)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(bar_color))
+                                        .child(format!("{:.0}%", sp.fraction * 100.0)),
+                                ),
+                        )
+                        .child(light_progress_meter(
+                            f64::from(sp.fraction.clamp(0.0, 1.0)),
+                            bar_color,
+                        )),
+                );
+            }
+            page = page.child(sync_card);
+        }
+
+        // Active Share Link Sheet (Hive-native access over 5G+/Wi-Fi + direct LAN download, NEVER localhost!)
         if let Some(share) = &self.share_link {
             let dl_copy = share.download_url.clone();
+            let hive_inv = share.hive_invite_uri.clone();
+            let hive_note = match &share.hive_name {
+                Some(hn) => format!(
+                    "Anyone in '{hn}' opens this file automatically by joining with Hive Name + Passcode (works over 5G+ & Wi-Fi)."
+                ),
+                None => "Direct 5-minute Wi-Fi download link (works from phones and laptops on your network).".to_string(),
+            };
+            let mut share_actions = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .flex_shrink_0();
+            if let Some(inv_uri) = hive_inv {
+                share_actions = share_actions.child(
+                    div()
+                        .id("ev-copy-hive-invite")
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_full()
+                        .bg(rgb(APPLE_BLUE))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .text_color(rgb(0xffffff))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_copy_text(
+                                inv_uri.clone(),
+                                "Hive invite link copied (works over 5G+ & Wi-Fi)",
+                                cx,
+                            );
+                        }))
+                        .child("Copy Hive Invite"),
+                );
+            }
+            share_actions = share_actions
+                .child(
+                    div()
+                        .id("ev-copy-share")
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_full()
+                        .bg(if share.hive_invite_uri.is_some() {
+                            rgb(LIGHT_WELL)
+                        } else {
+                            rgb(APPLE_BLUE)
+                        })
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .text_color(rgb(if share.hive_invite_uri.is_some() {
+                            LIGHT_INK_PRIMARY
+                        } else {
+                            0xffffff
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_copy_text(
+                                dl_copy.clone(),
+                                "Direct Wi-Fi download link copied",
+                                cx,
+                            );
+                        }))
+                        .child("Copy Wi-Fi Link (5m)"),
+                )
+                .child(
+                    div()
+                        .id("ev-close-share")
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_full()
+                        .bg(rgb(LIGHT_WELL))
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .text_color(rgb(LIGHT_INK_SECONDARY))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.share_link = None;
+                            cx.notify();
+                        }))
+                        .child("Done"),
+                );
+
             page = page.child(
                 light_sheet()
                     .p_4()
@@ -531,7 +676,11 @@ impl S3FlyDesktopApp {
                                     .flex_1()
                                     .min_w_0()
                                     .child(light_pill(
-                                        "Share Link Ready (5 min)",
+                                        if share.hive_name.is_some() {
+                                            "Hive Share Ready"
+                                        } else {
+                                            "Wi-Fi Link Ready (5 min)"
+                                        },
                                         APPLE_BLUE_TINT,
                                         APPLE_BLUE,
                                     ))
@@ -546,52 +695,14 @@ impl S3FlyDesktopApp {
                                             .child(share.key.clone()),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .flex_shrink_0()
-                                    .child(
-                                        div()
-                                            .id("ev-copy-share")
-                                            .cursor_pointer()
-                                            .px_3()
-                                            .py(px(6.0))
-                                            .rounded_full()
-                                            .bg(rgb(APPLE_BLUE))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .whitespace_nowrap()
-                                            .text_color(rgb(0xffffff))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.action_copy_text(
-                                                    dl_copy.clone(),
-                                                    "Download link copied",
-                                                    cx,
-                                                );
-                                            }))
-                                            .child("Copy Link"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("ev-close-share")
-                                            .cursor_pointer()
-                                            .px_3()
-                                            .py(px(6.0))
-                                            .rounded_full()
-                                            .bg(rgb(LIGHT_WELL))
-                                            .text_xs()
-                                            .whitespace_nowrap()
-                                            .text_color(rgb(LIGHT_INK_SECONDARY))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.share_link = None;
-                                                cx.notify();
-                                            }))
-                                            .child("Done"),
-                                    ),
-                            ),
+                            .child(share_actions),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_xs()
+                            .text_color(rgb(LIGHT_INK_SECONDARY))
+                            .child(hive_note),
                     )
                     .child(
                         div()
@@ -603,7 +714,12 @@ impl S3FlyDesktopApp {
                             .text_xs()
                             .text_color(rgb(LIGHT_INK_SECONDARY))
                             .truncate()
-                            .child(share.download_url.clone()),
+                            .child(
+                                share
+                                    .hive_invite_uri
+                                    .clone()
+                                    .unwrap_or_else(|| share.download_url.clone()),
+                            ),
                     ),
             );
         }

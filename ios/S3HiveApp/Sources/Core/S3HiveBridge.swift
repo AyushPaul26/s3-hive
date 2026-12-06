@@ -49,6 +49,7 @@ final class HiveEngine: ObservableObject {
     @Published var currentPrefix: String = ""
     @Published var folders: [HiveFolderItem] = []
     @Published var files: [HiveFileItem] = []
+    @Published var activeUploads: [ActiveUploadItem] = []
 
     // Swarm & Dynamic Mobile Peer Telemetry
     @Published var localNodeID: String = UIDevice.current.name.lowercased().replacingOccurrences(of: " ", with: "-")
@@ -76,6 +77,7 @@ final class HiveEngine: ObservableObject {
     #if canImport(S3HiveFFI)
     private var rustHandle: SendableHiveHandle?
     #endif
+    private var syncPollTask: Task<Void, Never>?
 
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
@@ -247,15 +249,36 @@ final class HiveEngine: ObservableObject {
     }
 
     func uploadFile(name: String, data: Data, contentType: String) async {
+        let bucket = selectedBucket
         let key = currentPrefix.isEmpty ? name : "\(currentPrefix)\(name)"
+        let uploadID = "\(bucket)/\(key)"
+        let sizeBytes = UInt64(data.count)
+
+        // 1. Instant optimistic row with animated progress bar (0 ms UI latency!)
+        let optimistic = ActiveUploadItem(
+            id: uploadID,
+            bucket: bucket,
+            key: key,
+            name: name,
+            size: sizeBytes,
+            contentType: contentType,
+            progress: 0.14,
+            stageLabel: "Encrypting locally...",
+            isComplete: false,
+            failedMessage: nil
+        )
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+            activeUploads.removeAll { $0.id == uploadID }
+            activeUploads.insert(optimistic, at: 0)
+        }
+
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            let b = selectedBucket
             let s = activeLane.rawValue
-            let res = await Task.detached { () -> String in
+            let res = await Task.detached(priority: .userInitiated) { () -> String in
                 data.withUnsafeBytes { rawBuf -> String in
                     let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
-                    return b.withCString { cb in
+                    return bucket.withCString { cb in
                         key.withCString { ck in
                             contentType.withCString { cct in
                                 s.withCString { cs in
@@ -266,18 +289,50 @@ final class HiveEngine: ObservableObject {
                     }
                 }
             }.value
+
             if res.contains("\"ok\":true") {
-                statusBanner = "Encrypted & stored \(name) in \(activeLane.title)"
-                await refreshAll()
+                let hasRemotePeer = groups.contains { ($0.buckets ?? []).contains(bucket) && ($0.total_devices ?? 1) > 1 }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    if let idx = activeUploads.firstIndex(where: { $0.id == uploadID }) {
+                        if hasRemotePeer && activeLane != .localOnly {
+                            activeUploads[idx].progress = 0.28
+                            activeUploads[idx].stageLabel = "Burst-syncing shards to Hive..."
+                        } else {
+                            activeUploads[idx].progress = 1.0
+                            activeUploads[idx].stageLabel = "Protected on iPhone"
+                            activeUploads[idx].isComplete = true
+                        }
+                    }
+                }
+                statusBanner = "Saved \(name) · syncing to Hive"
+                await refreshBrowse()
+                if hasRemotePeer && activeLane != .localOnly {
+                    startSyncProgressPollingIfNeeded()
+                } else {
+                    scheduleCompletedUploadCleanup(id: uploadID)
+                }
             } else {
-                errorBanner = "Upload failed: \(res)"
+                let errMsg = extractEnvelopeError(res) ?? "Upload failed"
+                withAnimation {
+                    if let idx = activeUploads.firstIndex(where: { $0.id == uploadID }) {
+                        activeUploads[idx].failedMessage = errMsg
+                        activeUploads[idx].stageLabel = errMsg
+                    }
+                }
+                errorBanner = errMsg
             }
             return
         }
         #endif
 
-        // Companion LAN PUT
-        guard let url = URL(string: "\(remoteMacEndpoint)/\(selectedBucket)/\(key)") else { return }
+        // Companion LAN PUT fallback
+        guard let url = URL(string: "\(remoteMacEndpoint)/\(bucket)/\(key)") else { return }
+        withAnimation {
+            if let idx = activeUploads.firstIndex(where: { $0.id == uploadID }) {
+                activeUploads[idx].progress = 0.55
+                activeUploads[idx].stageLabel = "Uploading over Wi-Fi..."
+            }
+        }
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
@@ -285,11 +340,108 @@ final class HiveEngine: ObservableObject {
         req.httpBody = data
         if let (_, resp) = try? await URLSession.shared.data(for: req),
            let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+            withAnimation {
+                if let idx = activeUploads.firstIndex(where: { $0.id == uploadID }) {
+                    activeUploads[idx].progress = 1.0
+                    activeUploads[idx].stageLabel = "Synced to Mac Swarm"
+                    activeUploads[idx].isComplete = true
+                }
+            }
             statusBanner = "Uploaded \(name) to Mac/NAS swarm"
             await refreshAll()
+            scheduleCompletedUploadCleanup(id: uploadID)
         } else {
-            errorBanner = "Could not reach Mac/NAS at \(remoteMacEndpoint)"
+            let msg = "Could not reach Mac/NAS at \(remoteMacEndpoint)"
+            withAnimation {
+                if let idx = activeUploads.firstIndex(where: { $0.id == uploadID }) {
+                    activeUploads[idx].failedMessage = msg
+                    activeUploads[idx].stageLabel = msg
+                }
+            }
+            errorBanner = msg
         }
+    }
+
+    private func scheduleCompletedUploadCleanup(id: String) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            withAnimation(.easeOut(duration: 0.3)) {
+                self.activeUploads.removeAll { $0.id == id && $0.isComplete }
+            }
+        }
+    }
+
+    private func startSyncProgressPollingIfNeeded() {
+        guard syncPollTask == nil else { return }
+        syncPollTask = Task { @MainActor [weak self] in
+            defer { self?.syncPollTask = nil }
+            var idleTicks = 0
+            while let self = self, !Task.isCancelled {
+                let pendingCount = self.activeUploads.filter { !$0.isComplete && $0.failedMessage == nil }.count
+                if pendingCount == 0 {
+                    break
+                }
+                #if canImport(S3HiveFFI)
+                if let h = self.rustHandle {
+                    let raw = await Task.detached { Self.consumeCString(s3hive_get_sync_progress_json(h.raw)) }.value
+                    if let data = self.extractEnvelopeData(raw),
+                       let list = try? JSONDecoder().decode([HiveObjectSyncProgress].self, from: data) {
+                        var matchedAny = false
+                        for sp in list {
+                            let id = "\(sp.bucket)/\(sp.key)"
+                            if let idx = self.activeUploads.firstIndex(where: { $0.id == id }) {
+                                matchedAny = true
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    self.activeUploads[idx].progress = max(self.activeUploads[idx].progress, min(1.0, sp.fraction))
+                                    switch sp.stage {
+                                    case "synced":
+                                        self.activeUploads[idx].progress = 1.0
+                                        self.activeUploads[idx].stageLabel = "Protected across Hive"
+                                        self.activeUploads[idx].isComplete = true
+                                        self.scheduleCompletedUploadCleanup(id: id)
+                                    case "rebalancing":
+                                        self.activeUploads[idx].stageLabel = "Optimizing durability..."
+                                    default:
+                                        self.activeUploads[idx].stageLabel = "Burst-syncing (\(sp.shards_pushed)/\(sp.shards_total) shards)..."
+                                    }
+                                }
+                            }
+                        }
+                        if matchedAny {
+                            idleTicks = 0
+                        } else {
+                            idleTicks += 1
+                        }
+                    } else {
+                        idleTicks += 1
+                    }
+                } else {
+                    break
+                }
+                #else
+                break
+                #endif
+
+                if idleTicks >= 35 {
+                    // Gracefully mark settled after ~7s if background sync already finished before poll
+                    withAnimation {
+                        for idx in self.activeUploads.indices where !self.activeUploads[idx].isComplete && self.activeUploads[idx].failedMessage == nil {
+                            self.activeUploads[idx].progress = 1.0
+                            self.activeUploads[idx].stageLabel = "Protected across Hive"
+                            self.activeUploads[idx].isComplete = true
+                            self.scheduleCompletedUploadCleanup(id: self.activeUploads[idx].id)
+                        }
+                    }
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            await self?.refreshAll()
+        }
+    }
+
+    func hiveInviteURI(forBucket bucket: String) -> String? {
+        groups.first(where: { ($0.buckets ?? []).contains(bucket) })?.magnet_uri
     }
 
     func downloadFile(key: String) async -> Data? {

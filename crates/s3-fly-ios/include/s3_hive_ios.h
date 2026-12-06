@@ -97,6 +97,7 @@ char *s3hive_join_invite_link(
     const char *invite_uri
 );
 char *s3hive_sync_groups(S3HiveHandle *handle);
+char *s3hive_get_sync_progress_json(S3HiveHandle *handle);
 
 /* Private Vault, Shamir Threshold Shares & WORM Snapshots */
 char *s3hive_get_vault_json(S3HiveHandle *handle);

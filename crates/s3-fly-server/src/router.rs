@@ -140,6 +140,8 @@ pub fn build_router_with_options(
         .route("/_fly/immune", get(fly_immune))
         .route("/_fly/events", get(fly_events))
         .route("/_fly/presign", get(fly_presign))
+        .route("/_fly/sync-progress", get(fly_sync_progress))
+        .route("/_fly/groups/sync-all", post(fly_sync_all_groups))
         // BitTorrent-Style Swarm Group + iroh NAT-P2P APIs
         .route("/_fly/groups", get(fly_list_groups).post(fly_create_group))
         .route("/_fly/groups/join", post(fly_join_group))
@@ -185,7 +187,10 @@ pub fn build_router_with_options(
         .route("/_peer/gossip", post(peer_gossip))
         .route("/_peer/torrent/handshake", post(peer_torrent_handshake))
         .route("/_peer/torrent/sync", post(peer_torrent_sync))
-        .route("/_peer/torrent/piece/{hash}", get(peer_torrent_piece))
+        .route(
+            "/_peer/torrent/piece/{hash}",
+            get(peer_torrent_piece).put(peer_torrent_put_piece),
+        )
         // Full AWS S3 REST XML API
         .route("/", get(s3_list_buckets))
         .route("/{bucket}", any(s3_bucket_dispatch))
@@ -756,7 +761,7 @@ async fn s3_object_dispatch(
             };
             match state
                 .hive
-                .put_object_scoped(
+                .put_object_burst(
                     &bucket,
                     &key,
                     body,
@@ -1436,6 +1441,8 @@ struct PresignResp {
     url: String,
     download_url: String,
     expires_secs: u64,
+    hive_name: Option<String>,
+    hive_invite_uri: Option<String>,
 }
 
 async fn fly_presign(
@@ -1445,11 +1452,24 @@ async fn fly_presign(
 ) -> impl IntoResponse {
     let expires = q.expires.unwrap_or(300).clamp(10, 604800);
     let method = q.method.unwrap_or_else(|| "GET".to_string());
-    let base = headers
+    let lan_base = state.hive.lan_endpoint_url();
+    let host_base = headers
         .get("host")
         .and_then(|v| v.to_str().ok())
-        .map(|h| format!("http://{h}"))
-        .unwrap_or_else(|| state.endpoint_url.clone());
+        .map(|h| format!("http://{h}"));
+    // Never emit `http://127.0.0.1` or `http://localhost` when a real LAN IP is available!
+    let base = match host_base {
+        Some(ref hb)
+            if !hb.contains("127.0.0.1")
+                && !hb.contains("localhost")
+                && !hb.contains("[::1]") =>
+        {
+            hb.clone()
+        }
+        _ if !lan_base.contains("127.0.0.1") && !lan_base.contains(":0") => lan_base,
+        Some(hb) => hb,
+        None => state.endpoint_url.clone(),
+    };
     let now = Utc::now();
     let url = generate_presigned_url(
         &base,
@@ -1472,11 +1492,33 @@ async fn fly_presign(
         now,
         &[("response-content-disposition", &disp)],
     );
+    let (hive_name, hive_invite_uri) = state
+        .hive
+        .list_groups()
+        .into_iter()
+        .find(|ov| ov.group.buckets.iter().any(|b| b == &q.bucket))
+        .map(|ov| (Some(ov.group.name), Some(ov.magnet_uri)))
+        .unwrap_or((None, None));
     Json(PresignResp {
         url,
         download_url,
         expires_secs: expires,
+        hive_name,
+        hive_invite_uri,
     })
+}
+
+async fn fly_sync_progress(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.hive.active_sync_progress())
+}
+
+async fn fly_sync_all_groups(State(state): State<AppState>) -> impl IntoResponse {
+    state.hive.dht_sync_all_groups().await;
+    let groups = state.hive.list_groups();
+    Json(serde_json::json!({
+        "synced_groups": groups.len(),
+        "groups": groups,
+    }))
 }
 
 // =============================================================================
@@ -1784,6 +1826,41 @@ async fn peer_torrent_piece(
     match state.hive.get_piece_from_cluster(&hash).await {
         Ok(Some(bytes)) => (StatusCode::OK, Bytes::from(bytes)).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => s3_err_response(e, "/_peer/torrent/piece"),
+    }
+}
+
+/// High-speed LAN HTTP shard burst receive endpoint (`PUT /_peer/torrent/piece/{hash}`),
+/// authenticated via group `join_proof` + strict BLAKE3 integrity check.
+async fn peer_torrent_put_piece(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(hash): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Some(gid) = headers.get("x-group-id").and_then(|v| v.to_str().ok()) else {
+        return (StatusCode::UNAUTHORIZED, "missing x-group-id").into_response();
+    };
+    let Some(did) = headers.get("x-device-id").and_then(|v| v.to_str().ok()) else {
+        return (StatusCode::UNAUTHORIZED, "missing x-device-id").into_response();
+    };
+    let Some(proof) = headers.get("x-group-proof").and_then(|v| v.to_str().ok()) else {
+        return (StatusCode::UNAUTHORIZED, "missing x-group-proof").into_response();
+    };
+    let authorized = state
+        .hive
+        .groups
+        .get(gid)
+        .map(|g| g.verify_join_proof(did, proof))
+        .unwrap_or(false);
+    if !authorized {
+        return (StatusCode::UNAUTHORIZED, "invalid group join proof").into_response();
+    }
+    if blake3_hex(&body) != hash {
+        return (StatusCode::BAD_REQUEST, "BLAKE3 shard integrity mismatch").into_response();
+    }
+    match state.hive.store_incoming_group_piece(gid, &hash, &body) {
+        Ok(()) => StatusCode::OK.into_response(),
         Err(e) => s3_err_response(e, "/_peer/torrent/piece"),
     }
 }

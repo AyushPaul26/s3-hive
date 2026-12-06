@@ -651,7 +651,7 @@ impl DesktopCore {
                 user_meta.insert("uploaded-via".into(), "s3-fly-desktop".into());
 
                 match hive
-                    .put_object_scoped(
+                    .put_object_burst(
                         &bucket,
                         &key,
                         Bytes::from(raw),
@@ -926,11 +926,18 @@ impl DesktopCore {
         ))
     }
 
-    /// Generate BOTH a browser-inline preview link AND a force-download attachment presigned link.
+    /// Generate BOTH a LAN-reachable browser-inline preview link AND a force-download attachment
+    /// presigned link (NEVER `127.0.0.1` when a real LAN IP is available!).
     pub fn presign_object_links(&self, bucket: &str, key: &str) -> (String, String) {
         let now = Utc::now();
+        let lan = self.hive.lan_endpoint_url();
+        let base = if lan.contains("127.0.0.1") || lan.contains(":0") {
+            self.endpoint_url.as_str()
+        } else {
+            lan.as_str()
+        };
         let preview = generate_presigned_url(
-            &self.endpoint_url,
+            base,
             "GET",
             bucket,
             key,
@@ -941,7 +948,7 @@ impl DesktopCore {
         let fname = key.rsplit('/').next().unwrap_or(key);
         let disp = format!("attachment; filename=\"{fname}\"");
         let download = generate_presigned_url_with_params(
-            &self.endpoint_url,
+            base,
             "GET",
             bucket,
             key,
@@ -951,6 +958,16 @@ impl DesktopCore {
             &[("response-content-disposition", &disp)],
         );
         (download, preview)
+    }
+
+    /// Return `(hive_name, s3fly://join?...)` if `bucket` belongs to a Hive so sharing can offer
+    /// zero-localhost Hive-native access over 5G+ & Wi-Fi!
+    pub fn hive_share_context(&self, bucket: &str) -> Option<(String, String)> {
+        self.hive
+            .list_groups()
+            .into_iter()
+            .find(|ov| ov.group.buckets.iter().any(|b| b == bucket))
+            .map(|ov| (ov.group.name, ov.magnet_uri))
     }
 
     pub fn hot_add_host(&mut self) -> Result<String, String> {
@@ -1019,6 +1036,24 @@ impl DesktopCore {
             dec.fitness_before * 100.0,
             dec.fitness_after * 100.0
         )
+    }
+
+    pub fn active_syncs(&self) -> Vec<s3_fly_swarm::ObjectSyncProgress> {
+        self.hive.active_sync_progress()
+    }
+
+    pub fn spawn_sync_all_groups(&self) -> tokio::sync::oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        self.rt.spawn(async move {
+            hive.dht_sync_all_groups().await;
+            let count = hive.list_groups().len();
+            let _ = tx.send(Ok(format!(
+                "Synced {count} Hive{} across Wi-Fi & 5G+ P2P",
+                if count == 1 { "" } else { "s" }
+            )));
+        });
+        rx
     }
 
     pub fn simulate_ransomware_burst(&self, bucket: &str) -> String {

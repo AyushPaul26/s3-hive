@@ -263,6 +263,7 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
         .collect();
     let vault = h.hive.vault_info();
     let local_node = nodes.iter().find(|n| n.id == h.hive.local_node_id).cloned();
+    let active_syncs = h.hive.active_sync_progress();
 
     to_c_json(Ok(serde_json::json!({
         "local_node_id": h.hive.local_node_id,
@@ -275,6 +276,7 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
         "buckets": buckets,
         "groups": groups,
         "vault_owner_id": vault.owner_id,
+        "active_syncs": active_syncs,
     })))
 }
 
@@ -418,7 +420,7 @@ pub unsafe extern "C" fn s3hive_put_object(
         .rt
         .block_on(async {
             h.hive
-                .put_object_scoped(
+                .put_object_burst(
                     &bname,
                     &kname,
                     bytes,
@@ -432,6 +434,15 @@ pub unsafe extern "C" fn s3hive_put_object(
         })
         .map_err(|e| e.to_string());
     to_c_json(res)
+}
+
+/// Return live per-file background burst-sync progress (`shards_pushed`, `shards_total`, `fraction`, `stage`).
+#[no_mangle]
+pub unsafe extern "C" fn s3hive_get_sync_progress_json(handle: *mut S3HiveHandle) -> *mut c_char {
+    let Some(h) = handle.as_ref() else {
+        return to_c_json::<()>(Err("null handle".into()));
+    };
+    to_c_json(Ok(h.hive.active_sync_progress()))
 }
 
 /// Fetch, BLAKE3-verify, decrypt, and decompress an object into a newly allocated buffer.

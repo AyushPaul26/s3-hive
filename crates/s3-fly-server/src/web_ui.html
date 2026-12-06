@@ -546,7 +546,8 @@
         <span>Search</span>
         <span class="kbd">⌘K</span>
       </button>
-      <button class="chip chip-gold" id="viewer-pill" onclick="openIdentityModal()" title="Switch between Member &amp; Guest preview">Member</button>
+      <button class="btn btn-sm" id="top-sync-btn" onclick="syncAllHivesNow()" title="Sync all Hives over Wi-Fi &amp; 5G+ P2P">Sync</button>
+      <button class="chip chip-gold" id="viewer-pill" style="display:none" onclick="openIdentityModal()" title="Switch between Member &amp; Guest preview">Member</button>
       <div class="mode-seg" id="mode-seg" role="tablist" aria-label="Interface complexity">
         <button class="mode-seg-btn" id="mode-btn-everyday" onclick="setMode('everyday')">Everyday</button>
         <button class="mode-seg-btn" id="mode-btn-standard" onclick="setMode('standard')">Standard</button>
@@ -1156,9 +1157,7 @@ function renderChrome() {
       `Viewing as ${S.viewer.display_name} — only shared files are visible; private and local files are hidden.`;
     document.getElementById('exit-pollinator-btn').style.display = S.urlLockedPass ? 'none' : 'inline-flex';
   } else {
-    vp.style.display = ev ? 'none' : 'inline-flex';
-    vp.textContent = S.viewer?.display_name || 'Colony Bee';
-    vp.className = 'chip chip-gold';
+    vp.style.display = 'none';
     pb.classList.remove('active');
   }
 
@@ -1370,12 +1369,46 @@ async function uploadFileList(files) {
   await refreshAll(false);
 }
 
+async function syncAllHivesNow() {
+  const btn = document.getElementById('top-sync-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Syncing...'; }
+  try {
+    const res = await apiPost('/_fly/groups/sync-all', {});
+    toast(`Synced ${res.synced_groups || 0} Hive(s) across Wi-Fi & 5G+ P2P`);
+    await refreshAll(false);
+  } catch (e) {
+    toast('Sync failed: ' + e.message, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Sync'; }
+  }
+}
+
 async function copyShareLink(bucket, key) {
   const res = await apiGet(`/_fly/presign?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}&expires=300`);
-  S.shareLink = { key, download_url: res.download_url, url: res.url };
-  navigator.clipboard?.writeText(res.download_url).catch(()=>{});
-  toast(`Copied 5-min download link for '${key}'`);
+  S.shareLink = {
+    key,
+    download_url: res.download_url,
+    url: res.url,
+    hive_name: res.hive_name || null,
+    hive_invite_uri: res.hive_invite_uri || null,
+  };
+  const clipText = res.hive_invite_uri || res.download_url;
+  navigator.clipboard?.writeText(clipText).catch(()=>{});
+  toast(res.hive_name
+    ? `Copied Hive invite for '${res.hive_name}' (5G+ & Wi-Fi); Wi-Fi download link also ready`
+    : `Copied 5-min Wi-Fi download link for '${key}'`);
   renderStage(false);
+}
+
+function formatPeerTransport(d) {
+  if (d.is_local) return 'This Computer · LAN';
+  const addr = d.addr || '';
+  const hasRealLan = (addr.startsWith('http://') || addr.startsWith('https://'))
+    && !addr.includes('127.0.0.1') && !addr.includes('localhost') && !addr.includes(':0');
+  if (d.iroh_node_id && hasRealLan) return 'Wi-Fi LAN + iroh QUIC';
+  if (d.iroh_node_id || d.transport === 'iroh-quic') return 'iroh QUIC · 5G+ / Wi-Fi';
+  if (hasRealLan) return addr.replace(/^https?:\/\//, '');
+  return 'P2P Mesh';
 }
 
 async function deleteObject(bucket, key) {
@@ -1491,16 +1524,20 @@ function renderEverydayFilesView() {
     </div>` : '';
 
   const shareBanner = S.shareLink ? `
-    <div class="panel panel-pad" style="border-color:rgba(76,184,240,0.4)">
-      <div class="row-between" style="margin-bottom:8px">
-        <div class="row"><span class="chip chip-cyan">Download Link Ready (5 min)</span><strong>${esc(S.shareLink.key)}</strong></div>
+    <div class="panel panel-pad" style="border-color:rgba(0,113,227,0.35)">
+      <div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
+        <div class="row"><span class="chip chip-blue">${S.shareLink.hive_name ? 'Hive Share Ready' : 'Wi-Fi Link · 5 min'}</span><strong>${esc(S.shareLink.key)}</strong></div>
         <div class="row">
-          <button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Link copied to clipboard')">${ico('link')} Copy Link</button>
+          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.hive_invite_uri)}');toast('Copied Hive invite link (works over 5G+ &amp; Wi-Fi)')">${ico('link')} Copy Hive Invite</button>` : ''}
+          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
           <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
           <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">✕</button>
         </div>
       </div>
-      <div class="code-well">${esc(S.shareLink.download_url)}</div>
+      <div style="font-size:12px;color:var(--ink-2);margin-bottom:8px">${S.shareLink.hive_name
+        ? `Anyone in <strong>${esc(S.shareLink.hive_name)}</strong> opens this file automatically by joining with Hive Name + Passcode (5G+ &amp; Wi-Fi).`
+        : 'Direct 5-minute Wi-Fi download link (works from phones and laptops on your network).'}</div>
+      <div class="code-well">${esc(S.shareLink.hive_invite_uri || S.shareLink.download_url)}</div>
     </div>` : '';
 
   let rowsHtml = '';
@@ -2065,15 +2102,19 @@ function renderFilesView() {
     </div>` : '';
 
   const shareBanner = S.shareLink ? `
-    <div class="panel panel-pad" style="border-color:rgba(56,189,248,0.45)">
-      <div class="row-between" style="margin-bottom:8px">
-        <div class="row"><span class="chip chip-cyan">Direct Link · 5m</span><strong>${esc(S.shareLink.key)}</strong></div>
+    <div class="panel panel-pad" style="border-color:rgba(0,113,227,0.35)">
+      <div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
+        <div class="row"><span class="chip chip-blue">${S.shareLink.hive_name ? 'Hive Share' : 'Wi-Fi Link · 5m'}</span><strong>${esc(S.shareLink.key)}</strong></div>
         <div class="row">
-          <button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Copied download link')">Copy Download Link</button>
+          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.hive_invite_uri)}');toast('Copied Hive invite link')">Copy Hive Invite</button>` : ''}
+          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
           <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
           <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">×</button>
         </div>
       </div>
+      <div style="font-size:12px;color:var(--ink-2);margin-bottom:8px">${S.shareLink.hive_name
+        ? `Members in <strong>${esc(S.shareLink.hive_name)}</strong> open this file via Hive Name + Passcode (5G+ &amp; Wi-Fi).`
+        : 'Direct 5-minute Wi-Fi download link (non-localhost LAN URL).'}</div>
       <div class="code-well">${esc(S.shareLink.download_url)}</div>
     </div>` : '';
 
@@ -2131,7 +2172,7 @@ function renderFilesView() {
 
     <div class="hive-stage" style="cursor:pointer" onclick="setTab('hive')">
       <div class="hive-hdr">
-        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>Live 3D Honeycomb Colony</strong><span style="color:var(--ink-3);font-size:11.5px">${S.status?.alive_nodes||0}/${S.status?.total_nodes||0} devices · ${S.status?.durability?.durability_nines?.toFixed(1)||'15.0'} Nines</span></div>
+        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>Live 3D Honeycomb Colony</strong><span style="color:var(--ink-3);font-size:11.5px">${S.status?.alive_nodes||0}/${S.status?.total_nodes||0} devices · ${(S.status?.durability?.effective_durability_nines||S.status?.durability?.durability_nines||0).toFixed(1)} Nines</span></div>
         <span style="color:var(--honey);font-size:12px;font-weight:600">Enter 3D Hive →</span>
       </div>
       <div class="hive-canvas-slot" id="hive-canvas-slot" data-compact="1" data-h="175" style="height:175px"></div>
@@ -2296,7 +2337,7 @@ function renderGroupsView() {
                 <div class="row">
                   <span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>
                   <strong>${deviceIcon(d.device_profile?.device_class)} ${esc(d.device_name)}</strong>
-                  <span class="chip">${esc(d.transport || (d.is_local?'local':'peer'))}</span>
+                  <span class="chip">${esc(formatPeerTransport(d))}</span>
                 </div>
                 <div class="row">
                   <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% synced</span>

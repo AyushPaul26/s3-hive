@@ -277,11 +277,21 @@ impl GroupRegistry {
     }
 
     /// Compute exact per-Hive local disk accounting: your data vs. other people's data vs. parity.
+    ///
+    /// Ownership rules (zero-knowledge safe):
+    /// 1. Private Vault files whose `vault_owner_id` does NOT match this device's vault key CANNOT
+    ///    be decrypted or viewed here, so they ALWAYS count under `others_data_bytes`.
+    /// 2. Legacy objects stamped with the pre-fix `"bee-vault-"` prefix collision fall back to
+    ///    comparing `uploaded_by_name` against this device's `local_display_name`.
+    /// 3. Standard objects match `uploaded_by_id` against this device's unique `local_bee_id` or
+    ///    `local_device_id`.
     pub fn compute_storage_breakdown(
         group: &SwarmGroup,
         full_catalog: &CatalogSnapshot,
         local_device_id: &str,
         local_bee_id: Option<&str>,
+        local_vault_owner_id: Option<&str>,
+        local_display_name: Option<&str>,
     ) -> GroupStorageBreakdown {
         let mut out = GroupStorageBreakdown {
             quota_bytes: group.local_quota_bytes,
@@ -301,7 +311,23 @@ impl GroupRegistry {
                     if !v.is_latest || v.is_delete_marker || !v.storage_scope.replicates_to_group() {
                         continue;
                     }
-                    let is_mine = if v.uploaded_by_id.is_empty() {
+                    let foreign_vault = match (&v.vault_owner_id, local_vault_owner_id) {
+                        (Some(owner), Some(my_vid)) => owner != my_vid,
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    let is_mine = if foreign_vault {
+                        false
+                    } else if v.uploaded_by_id == "bee-vault-" {
+                        // Legacy objects written before stripping the "vault-" prefix in local_viewer():
+                        // disambiguate via display name so remote devices (e.g. "Mobile") count as Others.
+                        match local_display_name {
+                            Some(my_name) if !v.uploaded_by_name.is_empty() => {
+                                v.uploaded_by_name.eq_ignore_ascii_case(my_name)
+                            }
+                            _ => false,
+                        }
+                    } else if v.uploaded_by_id.is_empty() {
                         true
                     } else if let Some(bid) = local_bee_id {
                         v.uploaded_by_id == bid || v.uploaded_by_id == local_device_id
@@ -370,16 +396,21 @@ impl GroupRegistry {
             full_catalog,
             local_device_id,
             None,
+            None,
+            None,
             tracker_url,
             local_iroh_id,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn build_overview_with_owner(
         group: &SwarmGroup,
         full_catalog: &CatalogSnapshot,
         local_device_id: &str,
         local_bee_id: Option<&str>,
+        local_vault_owner_id: Option<&str>,
+        local_display_name: Option<&str>,
         tracker_url: &str,
         local_iroh_id: Option<&str>,
     ) -> GroupOverview {
@@ -396,8 +427,14 @@ impl GroupRegistry {
             .unwrap_or(0.0);
         let rarest = rarest_first_pieces(&all_pieces, &group.devices);
         let rarest_piece_replicas = rarest.first().map(|(_, c)| *c).unwrap_or(0);
-        let storage =
-            Self::compute_storage_breakdown(group, full_catalog, local_device_id, local_bee_id);
+        let storage = Self::compute_storage_breakdown(
+            group,
+            full_catalog,
+            local_device_id,
+            local_bee_id,
+            local_vault_owner_id,
+            local_display_name,
+        );
 
         GroupOverview {
             magnet_uri: group.magnet_with_iroh(tracker_url, local_iroh_id).to_uri(),
@@ -523,5 +560,142 @@ impl GroupRegistry {
 
     pub fn verify_magnet_proof(magnet: &GroupMagnet, device_id: &str) -> Result<String> {
         magnet.compute_join_proof(device_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use s3_fly_core::{
+        BucketConfig, ErasureProfile, HlcTimestamp, ObjectMetadata, ShardDescriptor,
+        StorageVisibility,
+    };
+
+    #[test]
+    fn foreign_private_vault_and_legacy_mobile_uploads_count_as_others() {
+        let group = SwarmGroup::create_with_passphrase(
+            "My Hive",
+            Some("test-pass"),
+            "bee-queen-01",
+            "http://10.0.0.130:9000",
+            None,
+            "my-hive",
+        );
+
+        let mut catalog = CatalogSnapshot::default();
+        catalog.buckets.insert(
+            "my-hive".into(),
+            BucketConfig::new("my-hive", ErasureProfile::default()),
+        );
+
+        let make_obj = |key: &str,
+                        scope: StorageVisibility,
+                        by_id: &str,
+                        by_name: &str,
+                        vault_owner: Option<&str>,
+                        shard_hash: &str| {
+            ObjectMetadata {
+                bucket: "my-hive".into(),
+                key: key.into(),
+                version_id: "v1".into(),
+                is_delete_marker: false,
+                is_latest: true,
+                size: 1000,
+                etag: "etag".into(),
+                content_type: "application/octet-stream".into(),
+                blake3_root: shard_hash.into(),
+                user_metadata: BTreeMap::new(),
+                tags: BTreeMap::new(),
+                storage_class: "STANDARD".into(),
+                encrypted: true,
+                sse_nonce: None,
+                created_at: Utc::now(),
+                erasure_profile: ErasureProfile::default(),
+                encoded_payload_len: 1000,
+                shards: vec![ShardDescriptor {
+                    index: 0,
+                    is_parity: false,
+                    blake3_hash: shard_hash.into(),
+                    size: 1000,
+                    assigned_nodes: vec!["bee-queen-01".into()],
+                }],
+                stripes: Vec::new(),
+                hlc: HlcTimestamp {
+                    physical_ms: 1,
+                    logical: 0,
+                    node_id: "iphone".into(),
+                },
+                key_epoch: 1,
+                access_count: 0,
+                last_accessed: Utc::now(),
+                storage_scope: scope,
+                uploaded_by_id: by_id.into(),
+                uploaded_by_name: by_name.into(),
+                vault_owner_id: vault_owner.map(str::to_string),
+                encrypted_key_b64: None,
+                encrypted_key_nonce: None,
+                redundancy_strategy: None,
+                object_class: None,
+                compression: Default::default(),
+                original_uncompressed_size: 1000,
+                dedup_chunks: Vec::new(),
+                manifest_signature_hex: None,
+                manifest_signer_pubkey_hex: None,
+                write_count: 1,
+            }
+        };
+
+        let mut objs = BTreeMap::new();
+        // 1. iPhone foreign private vault file (Mac CANNOT view!)
+        objs.insert(
+            "vault/abc.enc".into(),
+            vec![make_obj(
+                "vault/abc.enc",
+                StorageVisibility::PrivateVault,
+                "bee-vault-",
+                "Mobile",
+                Some("vault-iphone999"),
+                "h1",
+            )],
+        );
+        // 2. iPhone legacy shared file with pre-fix "bee-vault-" collision
+        objs.insert(
+            "photo.png".into(),
+            vec![make_obj(
+                "photo.png",
+                StorageVisibility::Common,
+                "bee-vault-",
+                "Mobile",
+                None,
+                "h2",
+            )],
+        );
+        // 3. Mac's own file with unique post-fix bee_id
+        objs.insert(
+            "notes.txt".into(),
+            vec![make_obj(
+                "notes.txt",
+                StorageVisibility::Common,
+                "bee-mac12345",
+                "Samarthmahendra",
+                None,
+                "h3",
+            )],
+        );
+        catalog.objects.insert("my-hive".into(), objs);
+
+        let br = GroupRegistry::compute_storage_breakdown(
+            &group,
+            &catalog,
+            "bee-queen-01",
+            Some("bee-mac12345"),
+            Some("vault-mac1234567890"),
+            Some("Samarthmahendra"),
+        );
+
+        assert_eq!(br.my_file_count, 1);
+        assert_eq!(br.my_data_bytes, 1000);
+        assert_eq!(br.others_file_count, 2);
+        assert_eq!(br.others_data_bytes, 2000);
     }
 }

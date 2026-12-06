@@ -1,11 +1,33 @@
 use crate::hive_canvas::render_hive_canvas;
-use crate::icons_3d::{render_3d_layered_badge, render_3d_upload_prism};
 use crate::theme::*;
 use crate::{ActiveInput, GroupFormMode, NavTab, S3FlyDesktopApp, UserMode};
 use gpui::{
     div, prelude::*, px, rgb, rgba, Context, ExternalPaths, FontWeight, IntoElement, SharedString,
 };
-use s3_fly_core::{NodeState, OrganismEventKind, StorageVisibility, VersioningState};
+use s3_fly_core::{GroupDevice, NodeState, OrganismEventKind, StorageVisibility, VersioningState};
+
+/// Human-friendly, truthful device transport label (never leaks `http://127.0.0.1:0`!).
+fn format_device_transport(dev: &GroupDevice) -> String {
+    if dev.is_local {
+        return "This Mac · LAN".to_string();
+    }
+    let has_real_lan = (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
+        && !dev.addr.contains("127.0.0.1")
+        && !dev.addr.contains("localhost")
+        && !dev.addr.contains(":0");
+    if dev.iroh_node_id.is_some() && has_real_lan {
+        "Wi-Fi LAN + iroh QUIC".to_string()
+    } else if dev.iroh_node_id.is_some() || dev.transport == "iroh-quic" {
+        "iroh QUIC · 5G+ / Wi-Fi".to_string()
+    } else if has_real_lan {
+        dev.addr
+            .trim_start_matches("http://")
+            .trim_start_matches("https://")
+            .to_string()
+    } else {
+        "P2P Mesh".to_string()
+    }
+}
 
 impl S3FlyDesktopApp {
     /// Clean Aero Hive 3D native keyboard input box with electric-blue focus ring & blinking cursor.
@@ -763,7 +785,7 @@ impl S3FlyDesktopApp {
                         .gap_4()
                         .flex_1()
                         .min_w_0()
-                        .child(render_3d_upload_prism(self.anim_time()))
+                        .child(light_icon_tile("UP", APPLE_BLUE_TINT, APPLE_BLUE))
                         .child(
                             div()
                                 .flex()
@@ -871,16 +893,182 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // Dismissible Share Link Panel
+        // Live Background Burst-Sync Progress Strip (shows parallel shard burst after upload)
+        let active_syncs = self.core.active_syncs();
+        if !active_syncs.is_empty() {
+            let mut sync_panel = glass_panel().px_5().py_4().gap_3();
+            for (sidx, sp) in active_syncs.iter().take(4).enumerate() {
+                let stage_lbl = match sp.stage.as_str() {
+                    "synced" => "Protected across Hive".to_string(),
+                    "rebalancing" => "Optimizing durability placement...".to_string(),
+                    _ => format!(
+                        "Burst-syncing ({}/{} shards)...",
+                        sp.shards_pushed, sp.shards_total
+                    ),
+                };
+                let color = if sp.stage == "synced" {
+                    ACCENT_EMERALD
+                } else {
+                    ACCENT_BLUE
+                };
+                sync_panel = sync_panel.child(
+                    div()
+                        .id(SharedString::from(format!("pro-sync-row-{sidx}")))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!("{} · {stage_lbl}", sp.key)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(color))
+                                        .flex_shrink_0()
+                                        .child(format!("{:.0}%", sp.fraction * 100.0)),
+                                ),
+                        )
+                        .child(progress_meter(
+                            f64::from(sp.fraction.clamp(0.0, 1.0)),
+                            color,
+                        )),
+                );
+            }
+            page = page.child(sync_panel);
+        }
+
+        // Dismissible Share Link Panel (Hive-native access + non-localhost LAN URL)
         if let Some(link) = self.share_link.clone() {
             let dl_u = link.download_url.clone();
             let pv_u = link.preview_url.clone();
+            let hive_inv = link.hive_invite_uri.clone();
+            let note = match &link.hive_name {
+                Some(hn) => format!(
+                    "Hive members in '{hn}' open this file automatically via Hive Name + Passcode (5G+ & Wi-Fi). Or share the 5-min Wi-Fi link:"
+                ),
+                None => "Direct 5-minute LAN download link (works for devices on the same Wi-Fi):".to_string(),
+            };
+            let mut btns = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .flex_shrink_0();
+            if let Some(inv) = hive_inv {
+                btns = btns.child(
+                    div()
+                        .id("share-copy-hive")
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(5.0))
+                        .rounded_full()
+                        .bg(rgb(ACCENT_BLUE))
+                        .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_ON_ACCENT))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_copy_text(
+                                inv.clone(),
+                                "Copied Hive invite link (works over 5G+ & Wi-Fi)",
+                                cx,
+                            );
+                        }))
+                        .child("Copy Hive Invite"),
+                );
+            }
+            btns = btns
+                .child(
+                    div()
+                        .id("share-copy-dl")
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(5.0))
+                        .rounded_full()
+                        .bg(if link.hive_invite_uri.is_some() {
+                            rgba(GLASS_BTN_BG)
+                        } else {
+                            rgb(ACCENT_BLUE).into()
+                        })
+                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(if link.hive_invite_uri.is_some() {
+                            INK_PRIMARY
+                        } else {
+                            INK_ON_ACCENT
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_copy_text(
+                                dl_u.clone(),
+                                "Copied 5-min Wi-Fi download link",
+                                cx,
+                            );
+                        }))
+                        .child("Copy Wi-Fi Link"),
+                )
+                .child(
+                    div()
+                        .id("share-copy-pv")
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(5.0))
+                        .rounded(px(7.0))
+                        .bg(rgba(GLASS_BTN_BG))
+                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                        .border_1()
+                        .border_color(rgba(RIM_SUBTLE))
+                        .text_xs()
+                        .text_color(rgb(INK_SECONDARY))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_copy_text(
+                                pv_u.clone(),
+                                "Copied inline browser preview link",
+                                cx,
+                            );
+                        }))
+                        .child("Preview Link"),
+                )
+                .child(
+                    div()
+                        .id("share-dismiss")
+                        .cursor_pointer()
+                        .px_2()
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                        .text_xs()
+                        .text_color(rgb(INK_MUTED))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.share_link = None;
+                            cx.notify();
+                        }))
+                        .child("×"),
+                );
+
             page = page.child(
                 glass_panel()
                     .px_5()
                     .py_4()
                     .gap_3()
-                    .border_color(rgba(TINT_CYAN_BD))
+                    .border_color(rgba(TINT_BLUE_BD))
                     .child(
                         div()
                             .flex()
@@ -896,7 +1084,16 @@ impl S3FlyDesktopApp {
                                     .gap_2()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(soft_chip("Link Ready · 5m", TINT_CYAN_BG, TINT_CYAN_BD, ACCENT_CYAN))
+                                    .child(soft_chip(
+                                        if link.hive_name.is_some() {
+                                            "Hive Share"
+                                        } else {
+                                            "Wi-Fi Link · 5m"
+                                        },
+                                        TINT_BLUE_BG,
+                                        TINT_BLUE_BD,
+                                        ACCENT_BLUE,
+                                    ))
                                     .child(
                                         div()
                                             .flex_1()
@@ -908,73 +1105,14 @@ impl S3FlyDesktopApp {
                                             .child(link.key.clone()),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .flex_shrink_0()
-                                    .child(
-                                        div()
-                                            .id("share-copy-dl")
-                                            .cursor_pointer()
-                                            .px_3()
-                                            .py(px(5.0))
-                                            .rounded_full()
-                                            .bg(rgb(ACCENT_BLUE))
-                                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(INK_ON_ACCENT))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.action_copy_text(
-                                                    dl_u.clone(),
-                                                    "Copied download link to clipboard",
-                                                    cx,
-                                                );
-                                            }))
-                                            .child("Copy Download Link"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("share-copy-pv")
-                                            .cursor_pointer()
-                                            .px_3()
-                                            .py(px(5.0))
-                                            .rounded(px(7.0))
-                                            .bg(rgba(GLASS_BTN_BG))
-                                            .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                            .border_1()
-                                            .border_color(rgba(RIM_SUBTLE))
-                                            .text_xs()
-                                            .text_color(rgb(INK_SECONDARY))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.action_copy_text(
-                                                    pv_u.clone(),
-                                                    "Copied inline browser preview link",
-                                                    cx,
-                                                );
-                                            }))
-                                            .child("Preview Link"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("share-dismiss")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(INK_MUTED))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.share_link = None;
-                                                cx.notify();
-                                            }))
-                                            .child("×"),
-                                    ),
-                            ),
+                            .child(btns),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_xs()
+                            .text_color(rgb(INK_SECONDARY))
+                            .child(note),
                     )
                     .child(
                         div()
@@ -1248,7 +1386,7 @@ impl S3FlyDesktopApp {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.action_open_folder(&parent, cx);
                             }))
-                            .child(render_3d_layered_badge("UP", 0x64748b, 0x334155))
+                            .child(light_icon_tile("UP", GLASS_BTN_BG, INK_SECONDARY))
                             .child(
                                 div()
                                     .text_sm()
@@ -1288,7 +1426,7 @@ impl S3FlyDesktopApp {
                                     .gap_3()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(render_3d_layered_badge("DIR", 0xfbbf24, 0xd97706))
+                                    .child(light_icon_tile("DIR", APPLE_BLUE_TINT, APPLE_BLUE))
                                     .child(
                                         div()
                                             .flex()
@@ -1491,7 +1629,11 @@ impl S3FlyDesktopApp {
                                     .gap_3()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(render_3d_layered_badge(kind, back_c, mid_c))
+                                    .child({
+                                        let (ft_lbl, ft_bg, ft_ink) = light_file_style(&obj.key);
+                                        let _ = (kind, back_c, mid_c);
+                                        light_icon_tile(ft_lbl, ft_bg, ft_ink)
+                                    })
                                     .child(
                                         div()
                                             .flex()
@@ -1887,11 +2029,7 @@ impl S3FlyDesktopApp {
                                 .text_xl()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(INK_PRIMARY))
-                                .child(if tech {
-                                    "BitTorrent Swarm Groups"
-                                } else {
-                                    "Private Groups & Devices"
-                                }),
+                                .child("Hives & Storage"),
                         )
                         .child(
                             div()
@@ -1899,131 +2037,158 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .text_color(rgb(INK_SECONDARY))
                                 .child(if tech {
-                                    "16 KiB content-addressed MetadataTorrents, per-group AES-256-GCM keys, PEX, bitfields & rarest-first seeding."
+                                    "Per-Hive disk allocation, zero-knowledge peer shard accounting, iroh QUIC mesh & storage caps."
                                 } else {
-                                    "Share an invite link with any Mac or device — once joined, all devices sync and protect group files automatically."
+                                    "See how much space holds your files vs. shards hosted for others, and cap each Hive independently."
                                 }),
                         ),
                 )
                 .child(
                     div()
-                        .id("grp-join-clip-btn")
-                        .cursor_pointer()
-                        .px_4()
-                        .py(px(7.0))
-                        .rounded(px(9.0))
-                        .bg(rgba(GLASS_BTN_BG))
-                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                        .border_1()
-                        .border_color(rgba(RIM_MEDIUM))
-                        .text_xs()
-                        .whitespace_nowrap()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK_PRIMARY))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
                         .flex_shrink_0()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.action_join_group_from_clipboard(cx);
-                        }))
-                        .child("Join from Clipboard"),
+                        .child(
+                            div()
+                                .id("grp-join-clip-btn")
+                                .cursor_pointer()
+                                .px_3()
+                                .py(px(7.0))
+                                .rounded_full()
+                                .bg(rgb(SURFACE_WELL))
+                                .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                                .border_1()
+                                .border_color(rgba(RIM_SUBTLE))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(INK_PRIMARY))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_join_group_from_clipboard(cx);
+                                }))
+                                .child("Join from Clipboard"),
+                        )
+                        .child(
+                            div()
+                                .id("grp-toggle-composer")
+                                .cursor_pointer()
+                                .px_4()
+                                .py(px(7.0))
+                                .rounded_full()
+                                .bg(rgb(ACCENT_BLUE))
+                                .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_ON_ACCENT))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show_group_composer = !this.show_group_composer;
+                                    if this.show_group_composer {
+                                        this.focus_input(ActiveInput::GroupName, window, cx);
+                                    } else {
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(if self.show_group_composer {
+                                    "Close"
+                                } else {
+                                    "+ New / Join Hive"
+                                }),
+                        ),
                 ),
         );
 
-        // Internet NAT-Traversing `iroh` P2P Identity + Create / Join by Name + Passphrase Panel
+        // Build collapsible P2P ID & Guest Passes cards (rendered cleanly BELOW active Hives!)
         let iroh_id_display = self
             .p2p_status
             .iroh_node_id
             .clone()
             .unwrap_or_else(|| "Booting iroh QUIC endpoint...".to_string());
         let iroh_copy = self.p2p_status.iroh_node_id.clone();
+        let p2p_card = glass_panel()
+            .p_5()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .min_w_0()
+                            .child(if self.p2p_status.iroh_online {
+                                soft_chip(
+                                    "iroh QUIC Online",
+                                    TINT_GREEN_BG,
+                                    TINT_GREEN_BD,
+                                    ACCENT_EMERALD,
+                                )
+                            } else {
+                                soft_chip("Wi-Fi LAN", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child("This Mac's P2P Peer ID (5G+ & Wi-Fi)"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("grp-copy-iroh")
+                            .cursor_pointer()
+                            .px_3()
+                            .py(px(5.0))
+                            .rounded_full()
+                            .bg(rgb(SURFACE_WELL))
+                            .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(ACCENT_BLUE))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(id) = &iroh_copy {
+                                    this.action_copy_text(
+                                        id.clone(),
+                                        "Copied this Mac's iroh Peer ID",
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("Copy Peer ID"),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.0))
+                    .bg(rgb(SURFACE_WELL))
+                    .truncate()
+                    .text_xs()
+                    .text_color(rgb(INK_MUTED))
+                    .child(iroh_id_display),
+            );
 
-        page = page.child(
-            glass_panel()
-                .p_5()
-                .gap_3()
-                .border_color(if self.p2p_status.iroh_online {
-                    rgba(TINT_CYAN_BD)
-                } else {
-                    rgba(RIM_SUBTLE)
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .flex_1()
-                                .min_w_0()
-                                .child(if self.p2p_status.iroh_online {
-                                    soft_chip("iroh NAT-P2P Online", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
-                                } else {
-                                    soft_chip("LAN Multicast", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
-                                })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(INK_PRIMARY))
-                                        .child("This Mac's Internet P2P Peer ID (QUIC + DERP Hole-Punching)"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("grp-copy-iroh")
-                                .cursor_pointer()
-                                .px_3()
-                                .py(px(5.0))
-                                .rounded(px(7.0))
-                                .bg(rgba(GLASS_BTN_BG))
-                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
-                                .text_xs()
-                                .whitespace_nowrap()
-                                .text_color(rgb(ACCENT_CYAN))
-                                .flex_shrink_0()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(id) = &iroh_copy {
-                                        this.action_copy_text(
-                                            id.clone(),
-                                            "Copied this Mac's iroh Internet Peer ID",
-                                            cx,
-                                        );
-                                    }
-                                }))
-                                .child("Copy Peer ID"),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(8.0))
-                        .bg(rgb(SURFACE_WELL))
-                        .border_1()
-                        .border_color(rgba(RIM_SUBTLE))
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(INK_MUTED))
-                        .child(iroh_id_display),
-                ),
-        );
-
-        // Pollinator Guest Passes Card (Invite friends/family to Common spaces ONLY)
+        // Pollinator Guest Passes Card (rendered below active Hives so Storage & Hives lead!)
         let mut pol_card = glass_panel()
             .p_5()
             .gap_3()
-            .border_color(rgba(TINT_CYAN_BD))
             .child(
                 div()
                     .flex()
@@ -2045,10 +2210,10 @@ impl S3FlyDesktopApp {
                                     .items_center()
                                     .gap_2()
                                     .child(soft_chip(
-                                        "Pollinator Passes",
-                                        TINT_CYAN_BG,
-                                        TINT_CYAN_BD,
-                                        ACCENT_CYAN,
+                                        "Guest Links",
+                                        TINT_BLUE_BG,
+                                        TINT_BLUE_BD,
+                                        ACCENT_BLUE,
                                     ))
                                     .child(
                                         div()
@@ -2216,143 +2381,145 @@ impl S3FlyDesktopApp {
             }
             pol_card = pol_card.child(prow);
         }
-        page = page.child(pol_card);
 
-        // Create Group OR Join by Group Name + Passphrase (+ optional Internet Peer ID)
-        let is_create = self.group_form_mode == GroupFormMode::Create;
-        let mut form_card = glass_panel()
-            .p_5()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("gmode-create")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.group_form_mode = GroupFormMode::Create;
-                                        this.focus_input(ActiveInput::GroupName, window, cx);
-                                    }))
-                                    .child(if is_create {
-                                        soft_chip("Create Group", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
-                                    } else {
-                                        neutral_chip("Create Group")
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("gmode-join")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.group_form_mode = GroupFormMode::JoinPassphrase;
-                                        this.focus_input(ActiveInput::GroupName, window, cx);
-                                    }))
-                                    .child(if !is_create {
-                                        soft_chip("Join by Name + Passphrase", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
-                                    } else {
-                                        neutral_chip("Join by Name + Passphrase")
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(INK_MUTED))
-                            .child(if is_create {
-                                "Person A & Person B entering the same Name + Passphrase join the same swarm!"
+        // Collapsible Create / Join Hive Composer (only shown when toggled or when user has 0 Hives!)
+        if self.show_group_composer || self.groups.is_empty() {
+            let is_create = self.group_form_mode == GroupFormMode::Create;
+            let mut form_card = glass_panel()
+                .p_5()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("gmode-create")
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.group_form_mode = GroupFormMode::Create;
+                                            this.focus_input(ActiveInput::GroupName, window, cx);
+                                        }))
+                                        .child(if is_create {
+                                            soft_chip("Create Hive", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
+                                        } else {
+                                            neutral_chip("Create Hive")
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id("gmode-join")
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.group_form_mode = GroupFormMode::JoinPassphrase;
+                                            this.focus_input(ActiveInput::GroupName, window, cx);
+                                        }))
+                                        .child(if !is_create {
+                                            soft_chip("Join by Name + Passcode", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                                        } else {
+                                            neutral_chip("Join by Name + Passcode")
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .child(if is_create {
+                                    "Any device entering the same Hive Name + Passcode joins automatically."
+                                } else {
+                                    "Finds your devices automatically over Wi-Fi and globally over 5G+."
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .child(self.render_input_field(
+                            "inp-grp-name",
+                            ActiveInput::GroupName,
+                            &self.input_group_name,
+                            "Hive Name (e.g. Family Cloud)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_input_field(
+                            "inp-grp-pass",
+                            ActiveInput::GroupPassphrase,
+                            &self.input_group_pass,
+                            if is_create {
+                                "Shared Passcode (e.g. honey-2026)"
                             } else {
-                                "Leave Peer ID blank on same Wi-Fi, or paste Person A's iroh Peer ID across the internet!"
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .w_full()
-                    .child(self.render_input_field(
-                        "inp-grp-name",
-                        ActiveInput::GroupName,
-                        &self.input_group_name,
-                        "Group Name (e.g. Family Cloud)",
-                        false,
-                        cx,
-                    ))
-                    .child(self.render_input_field(
-                        "inp-grp-pass",
-                        ActiveInput::GroupPassphrase,
-                        &self.input_group_pass,
-                        if is_create {
-                            "Passphrase (optional, e.g. honey-2026)"
-                        } else {
-                            "Shared Passphrase (required)"
-                        },
-                        false,
-                        cx,
-                    )),
-            );
+                                "Shared Passcode (required)"
+                            },
+                            false,
+                            cx,
+                        )),
+                );
 
-        if !is_create {
+            if !is_create {
+                form_card = form_card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .child(self.render_input_field(
+                            "inp-grp-peer",
+                            ActiveInput::GroupPeerHint,
+                            &self.input_group_peer,
+                            "Optional: paste remote Peer ID or leave blank for zero-config discovery",
+                            false,
+                            cx,
+                        )),
+                );
+            }
+
             form_card = form_card.child(
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .w_full()
-                    .child(self.render_input_field(
-                        "inp-grp-peer",
-                        ActiveInput::GroupPeerHint,
-                        &self.input_group_peer,
-                        "Optional: paste remote Mac's iroh Peer ID (or leave empty for Wi-Fi auto-discovery)",
-                        false,
-                        cx,
-                    )),
+                    .justify_end()
+                    .child(
+                        div()
+                            .id("btn-submit-grp-form")
+                            .cursor_pointer()
+                            .px_4()
+                            .py(px(7.0))
+                            .rounded_full()
+                            .bg(rgb(ACCENT_BLUE))
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_ON_ACCENT))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_submit_group_form(cx);
+                                this.show_group_composer = false;
+                            }))
+                            .child(if is_create {
+                                "Create Hive & Copy Invite"
+                            } else {
+                                "Join Hive"
+                            }),
+                    ),
             );
+            page = page.child(form_card);
         }
-
-        form_card = form_card.child(
-            div()
-                .flex()
-                .flex_row()
-                .justify_end()
-                .child(
-                    div()
-                        .id("btn-submit-grp-form")
-                        .cursor_pointer()
-                        .px_4()
-                        .py(px(7.0))
-                        .rounded_full()
-                        .bg(rgb(ACCENT_BLUE))
-                        .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
-                        .text_xs()
-                        .whitespace_nowrap()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK_ON_ACCENT))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.action_submit_group_form(cx);
-                        }))
-                        .child(if is_create {
-                            "Create & Copy Internet Invite Link"
-                        } else {
-                            "Join Swarm Group via iroh / LAN"
-                        }),
-                ),
-        );
-        page = page.child(form_card);
 
         // Visual Summary Card: This Mac's Storage Breakdown Across ALL Hives (Apple Storage style!)
         let sum_my: u64 = self.groups.iter().map(|o| o.storage.my_data_bytes).sum();
@@ -2611,7 +2778,7 @@ impl S3FlyDesktopApp {
                                 .gap_3()
                                 .flex_1()
                                 .min_w_0()
-                                .child(render_3d_layered_badge("HIVE", 0xfbbf24, 0x3b82f6))
+                                .child(light_icon_tile("HV", APPLE_AMBER_TINT, APPLE_AMBER))
                                 .child(
                                     div()
                                         .flex()
@@ -2868,11 +3035,7 @@ impl S3FlyDesktopApp {
                                                 .whitespace_nowrap()
                                                 .child(dev.device_name.clone()),
                                         )
-                                        .child(neutral_chip(if dev.is_local {
-                                            "This Mac / LAN".to_string()
-                                        } else {
-                                            dev.addr.clone()
-                                        })),
+                                        .child(neutral_chip(format_device_transport(dev))),
                                 )
                                 .child(
                                     div()
@@ -2906,6 +3069,12 @@ impl S3FlyDesktopApp {
 
             card = card.child(dev_list);
             page = page.child(card);
+        }
+
+        // Guest Links & P2P Peer ID tucked cleanly below active Hives
+        page = page.child(pol_card);
+        if tech {
+            page = page.child(p2p_card);
         }
 
         page
@@ -3046,7 +3215,23 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        // Device-Aware Weightage & Autonomous Youth Migration Control Strip (available in BOTH Simple & Pro!)
+        // Honest Durability & Live Device Health KPI Strip
+        let eff_nines = if self.status.durability.effective_durability_nines > 0.0 {
+            self.status.durability.effective_durability_nines
+        } else {
+            self.status.durability.durability_nines
+        };
+        let eff_sub = if self.status.durability.max_simultaneous_losses == 0 {
+            "Single device · add a 2nd device for redundancy".to_string()
+        } else if self.status.durability.max_simultaneous_losses == 1 {
+            "2x Mirror · survives 1 simultaneous host loss".to_string()
+        } else {
+            format!(
+                "{} · survives {} simultaneous host losses",
+                self.status.durability.profile.label(),
+                self.status.durability.max_simultaneous_losses
+            )
+        };
         page = page.child(
             div()
                 .flex()
@@ -3055,106 +3240,23 @@ impl S3FlyDesktopApp {
                 .gap_4()
                 .w_full()
                 .child(stat_tile(
-                    "DURABILITY",
-                    format!("{:.1} Nines", self.status.durability.durability_nines),
-                    format!(
-                        "Survives {} simultaneous device losses",
-                        self.status.durability.max_simultaneous_losses
-                    ),
+                    "EFFECTIVE DURABILITY",
+                    format!("{eff_nines:.1} Nines"),
+                    eff_sub,
                     ACCENT_EMERALD,
                 ))
                 .child(stat_tile(
                     "ACTIVE DEVICES",
                     format!("{} of {}", self.status.alive_nodes, self.status.total_nodes),
                     format!("{} aging device(s) flagged (>=4 yr)", self.status.aging_nodes),
-                    ACCENT_HONEY,
+                    ACCENT_BLUE,
                 ))
                 .child(stat_tile(
-                    "YOUTH MIGRATIONS",
-                    format!("{} Shards", self.status.total_youth_migrations),
-                    format!("{} automatic heals completed", self.status.total_heals),
-                    ACCENT_CYAN,
+                    "SELF-HEALING",
+                    format!("{} Heals", self.status.total_heals),
+                    format!("{} proactive youth migrations", self.status.total_youth_migrations),
+                    ACCENT_HONEY,
                 )),
-        );
-
-        page = page.child(
-            glass_panel()
-                .px_5()
-                .py_4()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .border_color(rgba(TINT_GOLD_BD))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
-                                .child("Device-Aware Weightage & Autonomous Youth Migration"),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .text_xs()
-                                .text_color(rgb(INK_SECONDARY))
-                                .child("Reliable Macs & newer phones receive higher replication weightage; S3-Hive automatically moves shards off aging drives (>=4 yr) onto newer hardware."),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_2()
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .id("btn-add-fresh-mac")
-                                .cursor_pointer()
-                                .px_3()
-                                .py(px(6.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(GLASS_BTN_BG))
-                                .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                .border_1()
-                                .border_color(rgba(RIM_SUBTLE))
-                                .text_xs()
-                                .whitespace_nowrap()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(INK_PRIMARY))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.action_hot_add_fresh_mac(cx);
-                                }))
-                                .child("+ Add Fresh Mac/iPhone"),
-                        )
-                        .child(
-                            div()
-                                .id("btn-youth-migrate")
-                                .cursor_pointer()
-                                .px_3()
-                                .py(px(6.0))
-                                .rounded(px(8.0))
-                                .bg(rgba(TINT_GOLD_BG))
-                                .hover(|s| s.bg(rgba(TINT_GOLD_BD)))
-                                .border_1()
-                                .border_color(rgba(TINT_GOLD_BD))
-                                .text_xs()
-                                .whitespace_nowrap()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(ACCENT_HONEY))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.action_youth_migration(cx);
-                                }))
-                                .child("Move Data to Newer Devices"),
-                        ),
-                ),
         );
 
         if tech {
@@ -3178,14 +3280,14 @@ impl S3FlyDesktopApp {
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(INK_PRIMARY))
-                                    .child("Chaos Engineering & Self-Repair Lab"),
+                                    .child("Hardware Placement & Resilience Drills"),
                             )
                             .child(
                                 div()
                                     .w_full()
                                     .text_xs()
                                     .text_color(rgb(INK_SECONDARY))
-                                    .child("Take hosts offline or corrupt shards on disk — watch sunken red prisms, cyan Macrophage bees, and zero-downtime RS(6,4) healing."),
+                                    .child("Rebalance shards onto newer hardware or toggle synthetic simulation & fault-injection drills."),
                             ),
                     )
                     .child(
@@ -3194,6 +3296,114 @@ impl S3FlyDesktopApp {
                             .flex_row()
                             .gap_2()
                             .flex_shrink_0()
+                            .child(
+                                div()
+                                    .id("btn-youth-migrate")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgb(SURFACE_WELL))
+                                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_youth_migration(cx);
+                                    }))
+                                    .child("Rebalance Shards"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-toggle-sim-drills")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .rounded_full()
+                                    .bg(if self.show_sim_controls {
+                                        rgba(TINT_BLUE_BG)
+                                    } else {
+                                        rgb(SURFACE_WELL).into()
+                                    })
+                                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(if self.show_sim_controls {
+                                        ACCENT_BLUE
+                                    } else {
+                                        INK_SECONDARY
+                                    }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_sim_controls = !this.show_sim_controls;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.show_sim_controls {
+                                        "Hide Drills"
+                                    } else {
+                                        "Fault Drills"
+                                    }),
+                            ),
+                    ),
+            );
+        }
+
+        if tech && self.show_sim_controls {
+            page = page.child(
+                glass_panel()
+                    .px_5()
+                    .py_4()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child("Synthetic Fault Injection & Virtual Host Drill"),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child("Optional test controls: add a simulated peer or inject bit-rot to verify automatic Reed-Solomon self-healing."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .id("btn-add-fresh-mac")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgb(SURFACE_WELL))
+                                    .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_hot_add_fresh_mac(cx);
+                                    }))
+                                    .child("+ Sim Peer"),
+                            )
                             .child(
                                 div()
                                     .id("btn-inject-rot")

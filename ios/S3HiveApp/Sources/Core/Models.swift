@@ -83,6 +83,31 @@ struct HiveFileItem: Identifiable, Codable, Hashable {
     var id: String { key }
 }
 
+struct ActiveUploadItem: Identifiable, Hashable {
+    let id: String
+    let bucket: String
+    let key: String
+    let name: String
+    let size: UInt64
+    let contentType: String
+    var progress: Double
+    var stageLabel: String
+    var isComplete: Bool
+    var failedMessage: String?
+}
+
+struct HiveObjectSyncProgress: Codable, Hashable {
+    let bucket: String
+    let key: String
+    let total_bytes: UInt64
+    let shards_pushed: Int
+    let shards_total: Int
+    let peers_reached: Int
+    let fraction: Double
+    let stage: String
+    let updated_at_ms: Int64
+}
+
 struct HiveFolderItem: Identifiable, Codable, Hashable {
     let name: String
     let prefix: String
