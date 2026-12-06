@@ -20,7 +20,7 @@ use s3_fly_core::{
 };
 use s3_fly_swarm::{
     BrowseResponse, GroupOverview, ObjectPreview, OrganismStatus, P2pStatus, SearchResponse,
-    VaultInfo,
+    V3EngineStatus, VaultInfo,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -104,6 +104,13 @@ pub struct S3FlyDesktopApp {
     pub vault_info: VaultInfo,
     pub web_passcode_enabled: bool,
     pub status: OrganismStatus,
+    pub v3_status: V3EngineStatus,
+    pub sim_peers: usize,
+    pub sim_k: usize,
+    pub sim_avail_pct: u32,
+    pub sim_heterogeneous: bool,
+    pub v3_lab_report: Option<s3_fly_sim::SimulationComparisonReport>,
+    pub v3_shamir_shares: Vec<s3_fly_core::ShamirShare>,
     pub nodes: Vec<NodeInfo>,
     pub buckets: Vec<BucketConfig>,
     pub objects: Vec<ObjectMetadata>,
@@ -139,6 +146,7 @@ impl S3FlyDesktopApp {
         let p2p_status = core.p2p_status();
         let vault_info = core.vault_info();
         let web_passcode_enabled = core.web_passcode_enabled();
+        let v3_status = core.hive.v3_status();
 
         let app = Self {
             core,
@@ -174,6 +182,13 @@ impl S3FlyDesktopApp {
             vault_info,
             web_passcode_enabled,
             status,
+            v3_status,
+            sim_peers: 6,
+            sim_k: 3,
+            sim_avail_pct: 80,
+            sim_heterogeneous: false,
+            v3_lab_report: None,
+            v3_shamir_shares: Vec::new(),
             nodes,
             buckets,
             objects,
@@ -223,7 +238,7 @@ impl S3FlyDesktopApp {
         {
             self.active_tab = NavTab::Buckets;
         } else if mode == UserMode::Simple
-            && matches!(self.active_tab, NavTab::Cortex | NavTab::Immune | NavTab::Api)
+            && matches!(self.active_tab, NavTab::Immune | NavTab::Api)
         {
             self.active_tab = NavTab::Buckets;
         }
@@ -292,7 +307,75 @@ impl S3FlyDesktopApp {
         self.p2p_status = self.core.p2p_status();
         self.vault_info = self.core.vault_info();
         self.web_passcode_enabled = self.core.web_passcode_enabled();
+        self.v3_status = self.core.hive.v3_status();
         self.events = events;
+    }
+
+    pub fn action_create_worm_snapshot(&mut self, cx: &mut Context<Self>) {
+        let label = format!("WORM Backup {}", chrono::Utc::now().format("%H:%M:%S"));
+        match self.core.hive.create_immutable_snapshot(label, None, 30) {
+            Ok(s) => self.set_toast(
+                format!(
+                    "Locked 30-day WORM snapshot {} ({} objects, {} pinned shards)",
+                    s.snapshot_id, s.object_count, s.pinned_shard_count
+                ),
+                false,
+            ),
+            Err(e) => self.set_toast(format!("Snapshot failed: {e}"), true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_restore_worm_snapshot(&mut self, id: String, cx: &mut Context<Self>) {
+        match self.core.hive.restore_immutable_snapshot(&id) {
+            Ok(cnt) => self.set_toast(format!("Restored {cnt} object(s) from WORM snapshot {id}"), false),
+            Err(e) => self.set_toast(format!("Restore failed: {e}"), true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_split_shamir_shares(&mut self, cx: &mut Context<Self>) {
+        let labels = vec![
+            "Mac Studio".into(),
+            "Partner Laptop".into(),
+            "Home NAS Safe".into(),
+        ];
+        match self.core.hive.split_vault_threshold_shares(2, 3, labels) {
+            Ok(shares) => {
+                self.v3_shamir_shares = shares;
+                self.set_toast("Generated 2-of-3 Shamir GF(2^8) threshold recovery shares", false);
+            }
+            Err(e) => self.set_toast(format!("Shamir split failed: {e}"), true),
+        }
+        cx.notify();
+    }
+
+    pub fn action_run_por_audit(&mut self, cx: &mut Context<Self>) {
+        let hive = std::sync::Arc::clone(&self.core.hive);
+        let rt = std::sync::Arc::clone(&self.core.rt);
+        let report = rt.block_on(async move { hive.run_por_audit(24).await });
+        self.set_toast(
+            format!(
+                "PoR audit: {}/{} shards verified ({} B wire proof, {} failed)",
+                report.proofs_verified,
+                report.shards_challenged,
+                report.bytes_transferred_for_proofs,
+                report.proofs_failed
+            ),
+            report.proofs_failed > 0,
+        );
+        self.refresh();
+        cx.notify();
+    }
+
+    pub fn action_run_v3_sim_lab(&mut self, cx: &mut Context<Self>) {
+        let cfg = s3_fly_sim::SimulationConfig::interactive_fast(42);
+        let report = s3_fly_sim::run_deterministic_comparison(&cfg);
+        self.v3_lab_report = Some(report);
+        self.set_toast("Seed #42 deterministic 224-node comparison finished", false);
+        cx.notify();
     }
 
     pub fn focus_input(&mut self, target: ActiveInput, window: &mut Window, cx: &mut Context<Self>) {
@@ -1756,7 +1839,7 @@ impl S3FlyDesktopApp {
                 (NavTab::Buckets, "Files"),
                 (NavTab::Groups, "Groups"),
                 (NavTab::Hive, "Hive 3D"),
-                (NavTab::Cortex, "Cortex"),
+                (NavTab::Cortex, "Lab & SLA"),
                 (NavTab::Immune, "Immune"),
                 (NavTab::Api, "API"),
                 (NavTab::Settings, "Settings"),
@@ -1766,6 +1849,7 @@ impl S3FlyDesktopApp {
                 (NavTab::Buckets, "Files"),
                 (NavTab::Groups, "Groups"),
                 (NavTab::Hive, "Hive 3D"),
+                (NavTab::Cortex, "Lab & SLA"),
                 (NavTab::Settings, "Settings"),
             ]
         };

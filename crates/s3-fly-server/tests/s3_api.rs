@@ -1046,3 +1046,204 @@ async fn sigv4_auth_s3_cloud_witness_and_folder_sync_api_e2e() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&witness_dir);
 }
+
+#[tokio::test]
+async fn v3_adaptive_optimizer_simulator_snapshots_shamir_por_and_lab_api_e2e() {
+    let (base, dir) = spawn_test_server(9, "bee-v3-lab").await;
+    let client = Client::new();
+
+    // 1. Upload compressible + duplicated data to exercise compression-before-encrypt + FastCDC + SignedManifest
+    assert_eq!(client.put(format!("{base}/v3-vault")).send().await.unwrap().status(), 200);
+    let compressible_doc = "{\"app\":\"s3-hive-v3\",\"status\":\"healthy\",\"region\":\"home\"}\n".repeat(400);
+    assert_eq!(
+        client
+            .put(format!("{base}/v3-vault/config-a.json"))
+            .header("Content-Type", "application/json")
+            .body(compressible_doc.clone())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .put(format!("{base}/v3-vault/config-b.json"))
+            .header("Content-Type", "application/json")
+            .body(compressible_doc.clone())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    // Verify transparent decompression returns byte-exact plaintext!
+    let read_back = client
+        .get(format!("{base}/v3-vault/config-a.json"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(read_back, compressible_doc);
+
+    // 2. Interactive Erasure Simulator (6 peers, k=3, 80% -> 98.3040% RS(3,3))
+    let sim: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/simulate/erasure"))
+        .json(&serde_json::json!({
+            "total_peers": 6,
+            "data_shards_k": 3,
+            "peer_availability": 0.80
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sim["profile_label"], "RS(3,3)");
+    assert!((sim["read_availability_percent"].as_f64().unwrap() - 98.3040).abs() < 0.01);
+
+    // 3. Constrained Cortex Optimizer Targets
+    let dec: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/optimizer/targets"))
+        .json(&serde_json::json!({
+            "max_annual_loss_prob": 1e-6,
+            "min_read_availability": 0.99,
+            "max_p99_latency_ms": 40.0,
+            "alpha_storage": 1.5,
+            "beta_energy": 0.4,
+            "gamma_network": 0.8,
+            "prefer_lrc": true,
+            "default_cloud_usd_per_tb": 6.0
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(dec["safety_invariants_enforced"], true);
+
+    // 4. Immutable WORM Recovery Snapshot -> delete object -> restore cleanly!
+    let snap: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/snapshots"))
+        .json(&serde_json::json!({ "label": "Pre-Ransomware Point", "bucket": "v3-vault", "retention_days": 30 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let snap_id = snap["snapshot_id"].as_str().unwrap().to_string();
+    assert_eq!(snap["is_locked"], true);
+    assert_eq!(snap["object_count"], 2);
+
+    assert_eq!(
+        client
+            .delete(format!("{base}/v3-vault/config-a.json"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        client
+            .get(format!("{base}/v3-vault/config-a.json"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let restore: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/snapshots/{snap_id}/restore"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(restore["restored_objects"], 2);
+    let recovered = client
+        .get(format!("{base}/v3-vault/config-a.json"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(recovered, compressible_doc);
+
+    // 5. Dynamic Mobile Role Promotion + Shamir 2-of-3 Threshold Recovery + PoR Audit + Deterministic Lab
+    let role_resp: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/nodes/bee-host-01/role"))
+        .json(&serde_json::json!({ "role": "mobile", "is_charging": true, "app_active": true, "battery_percent": 92 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(role_resp["device_profile"]["storage_role"], "mobile");
+    assert_eq!(role_resp["device_profile"]["storage_eligible"], true);
+
+    let shares: Vec<serde_json::Value> = client
+        .post(format!("{base}/_fly/v3/vault/threshold-split"))
+        .json(&serde_json::json!({ "threshold": 2, "total_shares": 3, "holder_labels": ["Mac", "NAS", "Safe"] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(shares.len(), 3);
+    let rec_vault: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/vault/threshold-recover"))
+        .json(&serde_json::json!({ "shares": [shares[0], shares[2]] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(rec_vault["owner_id"].as_str().unwrap().starts_with("vault-"));
+
+    let por: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/por/audit"))
+        .json(&serde_json::json!({ "max_shards": 16 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(por["proofs_verified"].as_u64().unwrap() >= 1);
+    assert_eq!(por["proofs_failed"], 0);
+
+    let lab: serde_json::Value = client
+        .post(format!("{base}/_fly/v3/lab/run"))
+        .json(&serde_json::json!({ "seed": 42, "full_scale": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(lab["results"].as_array().unwrap().len(), 3);
+
+    let v3_st: serde_json::Value = client
+        .get(format!("{base}/_fly/v3/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v3_st["protocol_version"], "s3-hive/3.0");
+    assert!(v3_st["dedup_stats"]["effective_savings_percent"].as_f64().unwrap() > 10.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

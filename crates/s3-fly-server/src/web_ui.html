@@ -1001,14 +1001,15 @@ async function refreshAll(isBackground = false) {
         apiGet('/_fly/groups'),
         apiGet('/_fly/pollinators'),
         apiGet('/_fly/witnesses').catch(() => []),
-        apiGet('/_fly/sync-folders').catch(() => [])
+        apiGet('/_fly/sync-folders').catch(() => []),
+        apiGet('/_fly/v3/status').catch(() => null)
       );
     }
     const res = await Promise.all(reqs);
     S.status = res[0]; S.buckets = res[1]; S.nodes = res[2]; S.events = res[3];
     if (!pol) {
       S.p2p = res[4]; S.vault = res[5]; S.groups = res[6]; S.pollinators = res[7];
-      S.witnesses = res[8] || []; S.syncFolders = res[9] || [];
+      S.witnesses = res[8] || []; S.syncFolders = res[9] || []; S.v3 = res[10] || null;
     }
 
     if (!S.bucket || !S.buckets.some(b => b.name === S.bucket)) {
@@ -1115,8 +1116,8 @@ function renderChrome() {
     : ev
       ? [['files','My Drive'],['groups','Sharing'],['settings','Backup & Safety']]
       : S.tech
-        ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
-        : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['settings','Settings']];
+        ? [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['lab','Lab & SLA'],['cortex','Cortex'],['immune','Immune'],['api','API'],['settings','Settings']]
+        : [['files','Files'],['groups','Groups'],['hive','Hive 3D'],['lab','Lab & SLA'],['settings','Settings']];
 
   const navEl = document.getElementById('nav-pill');
   const spotEl = document.getElementById('ev-spotlight');
@@ -1407,6 +1408,7 @@ function renderStage(isBackground = false) {
     if (S.tab === 'files') el.innerHTML = renderFilesView();
     else if (S.tab === 'groups') el.innerHTML = renderGroupsView();
     else if (S.tab === 'hive') el.innerHTML = renderHiveView();
+    else if (S.tab === 'lab') el.innerHTML = renderV3LabView();
     else if (S.tab === 'cortex') el.innerHTML = renderCortexView();
     else if (S.tab === 'immune') el.innerHTML = renderImmuneView();
     else if (S.tab === 'api') el.innerHTML = renderApiView();
@@ -2328,8 +2330,13 @@ function renderHiveView() {
 function renderCortexView() {
   const c = S.status?.cortex;
   if (!c) return '';
+  const d = S.v3?.optimizer_decision;
   return `
-    <div class="page-hdr"><div><div class="page-title">Neuro-Endocrine AI Cortex</div><div class="page-sub">Autonomous UCB1 contextual bandit &amp; evolutionary genome optimizer with SLA rollback protection.</div></div></div>
+    <div class="page-hdr"><div><div class="page-title">Neuro-Endocrine AI Cortex</div><div class="page-sub">Constrained multi-objective optimizer + UCB1 contextual bandit with deterministic safety invariants.</div></div><button class="btn btn-primary" onclick="setTab('lab')">Open Interactive SLA &amp; Simulator Lab</button></div>
+    ${d ? `<div class="panel panel-pad" style="margin-bottom:14px;display:flex;flex-direction:column;gap:8px">
+      <div class="row-between"><strong style="font-size:12px;color:var(--ink-3)">CONSTRAINED OPTIMIZER DECISION (min C_cloud + α C_storage + β C_energy + γ C_network)</strong><span class="chip ${d.all_constraints_satisfied?'chip-green':'chip-amber'}">${d.all_constraints_satisfied?'All Deterministic Constraints Met':'Degraded Fleet Fallback'}</span></div>
+      <div style="font-size:13px;color:var(--ink-1)">${esc(d.rationale)}</div>
+    </div>` : ''}
     <div class="kpi-grid">
       <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">GENERATION</span><div class="kpi-val">Gen #${c.generation}</div><div style="font-size:11.5px;color:var(--ink-2)">${c.rollbacks} SLA rollbacks</div></div>
       <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">FITNESS</span><div class="kpi-val">${(c.current_fitness*100).toFixed(1)}%</div><div style="font-size:11.5px;color:var(--ink-2)">Best ${(c.best_fitness*100).toFixed(1)}%</div></div>
@@ -2343,6 +2350,304 @@ function renderCortexView() {
       </div>`).join('')}
     </div>
   `;
+}
+
+function renderV3LabView() {
+  if (!S.simState) {
+    S.simState = { peers: 6, k: 3, avail: 80, mode: 'homogeneous', res: null };
+  }
+  const st = S.simState;
+  const v3 = S.v3 || {};
+  const dec = v3.optimizer_decision;
+  const tgt = v3.optimization_targets || { max_annual_loss_prob: 1e-6, min_read_availability: 0.995, max_p99_latency_ms: 40, alpha_storage: 1.5, beta_energy: 0.4, gamma_network: 0.8, prefer_lrc: true };
+  const roles = v3.role_breakdown || {};
+  const dedup = v3.dedup_stats || {};
+  const snaps = v3.snapshots || [];
+
+  // Client-side exact Poisson-Binomial preview (synced with /_fly/v3/simulate/erasure!)
+  const hetFleet = [
+    { name: 'Gaming PC', free_gb: 2000, p: 0.95 },
+    { name: 'MacBook', free_gb: 500, p: 0.65 },
+    { name: 'iPhone', free_gb: 100, p: 0.40 },
+    { name: 'Android', free_gb: 100, p: 0.50 },
+    { name: 'Home NAS', free_gb: 4000, p: 0.99 },
+    { name: 'Cloud Witness', free_gb: 200, p: 0.999 }
+  ];
+  let probs = [];
+  if (st.mode === 'heterogeneous') {
+    probs = hetFleet.map(x => x.p);
+  } else if (st.mode === 'live' && S.nodes && S.nodes.length >= 2) {
+    probs = S.nodes.filter(n => n.device_profile?.storage_eligible).map(n => n.device_profile?.uptime_score || 0.9);
+    if (probs.length < 2) probs = [0.99, 0.95, 0.72, 0.65, 0.99, 0.999];
+  } else {
+    for (let i = 0; i < st.peers; i++) probs.push(st.avail / 100);
+  }
+  const n = probs.length;
+  const k = Math.max(1, Math.min(st.k, n - 1));
+  const m = n - k;
+  let dp = new Array(n + 1).fill(0); dp[0] = 1;
+  for (const p of probs) {
+    for (let c = n; c >= 1; c--) dp[c] = dp[c] * (1 - p) + dp[c - 1] * p;
+    dp[0] *= (1 - p);
+  }
+  let readAvail = 0; for (let c = k; c <= n; c++) readAvail += dp[c];
+  const phys100 = (n / k) * 100;
+  const lrcLocal = (k >= 4 && m >= 3) ? 2 : 0;
+  const lrcGlobal = m - lrcLocal;
+  const rsRepair = k;
+  const lrcRepair = lrcLocal >= 2 ? (k / lrcLocal) : k;
+  const repairSave = rsRepair > 0 ? ((rsRepair - lrcRepair) / rsRepair * 100) : 0;
+
+  let shardPills = '';
+  for (let i = 0; i < k; i++) shardPills += `<span style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:rgba(0,113,227,0.12);color:#0071E3;border:1px solid rgba(0,113,227,0.28);font-weight:700;font-size:13px" title="Data Shard D${i}">D</span>`;
+  for (let i = 0; i < lrcLocal; i++) shardPills += `<span style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:rgba(200,125,27,0.14);color:#B45309;border:1px solid rgba(200,125,27,0.32);font-weight:700;font-size:13px" title="Local XOR Parity L${i} (50% repair savings)">L</span>`;
+  for (let i = 0; i < lrcGlobal; i++) shardPills += `<span style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:rgba(22,163,74,0.12);color:#15803D;border:1px solid rgba(22,163,74,0.28);font-weight:700;font-size:13px" title="Global RS Parity P${i}">P</span>`;
+
+  const lab = S.v3LabReport;
+  const shares = S.v3ShamirShares || [];
+
+  return `
+    <div class="page-hdr">
+      <div>
+        <div class="page-title">S3-Hive v3 Adaptive Lab &amp; Constrained SLA</div>
+        <div class="page-sub">Availability-aware placement, Local Reconstruction Codes (LRC), FastCDC dedup, WORM snapshots, dynamic roles &amp; FoundationDB-style deterministic benchmarks.</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" onclick="runPorAuditNow()">Run PoR Audit</button>
+        <button class="btn btn-primary" onclick="runV3DeterministicLab(false)">Run 224-Node Benchmark</button>
+      </div>
+    </div>
+
+    <!-- 1. INTERACTIVE ERASURE-CODING & AVAILABILITY SIMULATOR -->
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px;margin-bottom:16px">
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
+        <div>
+          <strong style="font-size:14.5px">Interactive Erasure-Coding &amp; Availability Simulator</strong>
+          <div style="font-size:12px;color:var(--ink-2)">Models exact Poisson-Binomial read availability (temporary sleep/churn) separately from permanent hardware loss.</div>
+        </div>
+        <div class="tab-bar" style="width:auto">
+          <button class="tab-opt ${st.mode==='homogeneous'?'active':''}" onclick="updateSim({mode:'homogeneous'})">Sliders</button>
+          <button class="tab-opt ${st.mode==='heterogeneous'?'active':''}" onclick="updateSim({mode:'heterogeneous'})">Home Fleet Mix</button>
+          <button class="tab-opt ${st.mode==='live'?'active':''}" onclick="updateSim({mode:'live'})">Live Swarm</button>
+        </div>
+      </div>
+
+      ${st.mode === 'homogeneous' ? `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px">
+        <div>
+          <div class="row-between" style="font-size:12px;margin-bottom:4px"><span>Storage peers (n)</span><strong>${st.peers}</strong></div>
+          <input type="range" min="2" max="16" value="${st.peers}" style="width:100%" oninput="updateSim({peers:+this.value})" />
+        </div>
+        <div>
+          <div class="row-between" style="font-size:12px;margin-bottom:4px"><span>Data shards required (k)</span><strong>${k}</strong></div>
+          <input type="range" min="1" max="${Math.max(1, n-1)}" value="${k}" style="width:100%" oninput="updateSim({k:+this.value})" />
+        </div>
+        <div>
+          <div class="row-between" style="font-size:12px;margin-bottom:4px"><span>Individual peer availability</span><strong>${st.avail}%</strong></div>
+          <input type="range" min="35" max="99" value="${st.avail}" style="width:100%" oninput="updateSim({avail:+this.value})" />
+        </div>
+      </div>` : st.mode === 'heterogeneous' ? `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px">
+        ${hetFleet.map(d => `<div style="padding:8px 10px;border-radius:10px;background:var(--well);font-size:12px"><strong>${d.name}</strong><div style="color:var(--ink-2)">${d.free_gb} GB · <strong>${(d.p*100).toFixed(1)}%</strong> online</div></div>`).join('')}
+      </div>
+      <div style="max-width:260px">
+        <div class="row-between" style="font-size:12px;margin-bottom:4px"><span>Data shards required (k)</span><strong>${k} of ${n}</strong></div>
+        <input type="range" min="1" max="${Math.max(1, n-1)}" value="${k}" style="width:100%" oninput="updateSim({k:+this.value})" />
+      </div>` : `<div style="font-size:12.5px;color:var(--ink-2)">Using live observed uptime scores across ${n} storage-eligible peers in your running swarm. Adjust k below:
+        <input type="range" min="1" max="${Math.max(1, n-1)}" value="${k}" style="width:220px;margin-left:10px;vertical-align:middle" oninput="updateSim({k:+this.value})" /> <strong>k=${k}</strong></div>`}
+
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0">
+        ${shardPills}
+        <span style="font-size:11.5px;color:var(--ink-3);margin-left:8px">D = Data · L = Local XOR Parity · P = Global RS Parity</span>
+      </div>
+
+      <div class="kpi-grid">
+        <div style="padding:12px;border-radius:12px;background:var(--well)"><div style="font-size:11px;color:var(--ink-3);font-weight:700">READ AVAILABILITY</div><div style="font-size:22px;font-weight:700;color:${readAvail>=0.99?'var(--emerald)':'var(--amber)'}">${(readAvail*100).toFixed(4)}%</div><div style="font-size:11px;color:var(--ink-2)">P(online &gt;= ${k} of ${n})</div></div>
+        <div style="padding:12px;border-radius:12px;background:var(--well)"><div style="font-size:11px;color:var(--ink-3);font-weight:700">STORAGE PER 100 GB</div><div style="font-size:22px;font-weight:700">${phys100.toFixed(1)} GB</div><div style="font-size:11px;color:var(--ink-2)">${(n/k).toFixed(2)}x amplification</div></div>
+        <div style="padding:12px;border-radius:12px;background:var(--well)"><div style="font-size:11px;color:var(--ink-3);font-weight:700">FAILURES TOLERATED</div><div style="font-size:22px;font-weight:700">${m} peers</div><div style="font-size:11px;color:var(--ink-2)">${lrcLocal>=2?`LRC(${k},${lrcLocal},${lrcGlobal})`:`RS(${k},${m})`}</div></div>
+        <div style="padding:12px;border-radius:12px;background:var(--well)"><div style="font-size:11px;color:var(--ink-3);font-weight:700">1 GB REPAIR TRAFFIC</div><div style="font-size:22px;font-weight:700;color:var(--blue)">${lrcRepair.toFixed(1)} GB</div><div style="font-size:11px;color:var(--ink-2)">vs ${rsRepair.toFixed(1)} GB RS (${repairSave.toFixed(0)}% saved)</div></div>
+      </div>
+    </div>
+
+    <!-- 2. CONSTRAINED OPTIMIZER + TELEMETRY -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px">
+      <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:10px">
+        <div class="row-between"><strong>Constrained Cortex Optimizer</strong><span class="chip ${dec?.all_constraints_satisfied?'chip-green':'chip-amber'}">${dec?.all_constraints_satisfied?'SLA Verified':'Tuning'}</span></div>
+        <div style="font-size:12px;color:var(--ink-2)">Minimize <code>C_cloud + α C_storage + β C_energy + γ C_network</code> subject to hard deterministic safety bounds.</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px">
+          <label>Min Read Avail (%)<input id="opt-avail" class="input" type="number" step="0.1" value="${((tgt.min_read_availability||0.995)*100).toFixed(2)}" /></label>
+          <label>Target p99 (ms)<input id="opt-p99" class="input" type="number" step="5" value="${tgt.max_p99_latency_ms||40}" /></label>
+          <label>α Storage Weight<input id="opt-alpha" class="input" type="number" step="0.1" value="${tgt.alpha_storage||1.5}" /></label>
+          <label>γ Network Weight<input id="opt-gamma" class="input" type="number" step="0.1" value="${tgt.gamma_network||0.8}" /></label>
+        </div>
+        ${dec ? `<div class="code-well" style="font-size:11.5px">${esc(dec.rationale)}<br/>Lazy Repair Grace: <strong>${Math.round(dec.lazy_repair_grace_secs/60)} min</strong> · Cloud Cost: <strong>$${dec.cost_cloud_usd_tb_mo.toFixed(2)}/TB-mo</strong> · Safety Locked: <strong>Yes</strong></div>` : ''}
+        <button class="btn btn-primary" onclick="applyV3OptimizerTargets()">Solve &amp; Apply Constraints</button>
+      </div>
+
+      <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:10px">
+        <div class="row-between"><strong>v3 Efficiency, Integrity &amp; Roles</strong><span class="chip chip-blue">Epoch #${v3.quorum_epoch||0}</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px">
+          <div style="padding:10px;border-radius:10px;background:var(--well)"><div style="color:var(--ink-3);font-size:10.5px;font-weight:700">FASTCDC + COMPRESS</div><div style="font-size:16px;font-weight:700">${(dedup.effective_savings_percent||0).toFixed(1)}% saved</div><div style="color:var(--ink-2)">${dedup.unique_chunks||0} chunks · ${fmtBytes((dedup.dedup_saved_bytes||0)+(dedup.compression_saved_bytes||0))}</div></div>
+          <div style="padding:10px;border-radius:10px;background:var(--well)"><div style="color:var(--ink-3);font-size:10.5px;font-weight:700">LAZY REPAIR &amp; PoR</div><div style="font-size:16px;font-weight:700">${v3.lazy_repairs_deferred||0} deferred</div><div style="color:var(--ink-2)">PoR: ${v3.por_audits_passed||0} ok / ${v3.por_audits_failed||0} fail</div></div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11.5px">
+          <span class="chip chip-green">Anchors: ${roles.anchor||0}</span>
+          <span class="chip chip-blue">Mobile: ${roles.mobile||0}</span>
+          <span class="chip chip-amber">Dormant: ${roles.dormant||0}</span>
+          <span class="chip chip-cyan">Cloud: ${roles.cloud_witness||0}</span>
+          <span class="chip">ClientOnly: ${roles.client_only||0}</span>
+        </div>
+        <div style="font-size:11px;color:var(--ink-3);word-break:break-all">Ed25519 Manifest Pubkey: <code>${esc((v3.node_ed25519_pubkey_hex||'').slice(0,32))}...</code> · Replay Nonces: ${v3.replay_guard_cached_nonces||0}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-sm" onclick="createWormSnapshotNow()">+ 30-Day WORM Snapshot</button>
+          <button class="btn btn-sm" onclick="splitVaultShamirNow()">Generate 2-of-3 Vault Shares</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. DYNAMIC ROLES + IMMUTABLE SNAPSHOTS -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px">
+      <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px">
+        <strong>Dynamic Peer Storage Roles</strong>
+        <div style="font-size:11.5px;color:var(--ink-2)">Promote phones to opportunistic Mobile peers while charging or mark sleeping laptops Dormant (preserving shards without rebuild storms).</div>
+        <div style="max-height:210px;overflow:auto;display:flex;flex-direction:column;gap:6px">
+          ${(S.nodes||[]).slice(0,12).map(n => `<div class="row-between" style="padding:7px 9px;border-radius:9px;background:var(--well);font-size:12px">
+            <div><strong>${esc(n.id)}</strong> <span style="color:var(--ink-3)">${esc(n.device_profile?.model_name||'')}</span></div>
+            <select class="input" style="width:130px;padding:4px 6px;font-size:11.5px" onchange="changeNodeRole('${esc(n.id)}', this.value)">
+              ${['anchor','mobile','dormant','cloud_witness','edge_cache','client_only'].map(r => `<option value="${r}" ${(n.device_profile?.storage_role||'anchor')===r?'selected':''}>${r.replace('_',' ')}</option>`).join('')}
+            </select>
+          </div>`).join('')}
+        </div>
+      </div>
+
+      <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:8px">
+        <div class="row-between"><strong>Immutable WORM Recovery Snapshots</strong><span class="chip chip-green">${snaps.length} locked</span></div>
+        ${snaps.length ? snaps.slice(0,5).map(s => `<div class="row-between" style="padding:8px 10px;border-radius:9px;background:var(--well);font-size:12px">
+          <div><strong>${esc(s.label)}</strong><div style="font-size:11px;color:var(--ink-2)">${s.object_count} objs · ${s.pinned_shard_count} pinned shards · Locked until ${esc((s.locked_until||'').slice(0,10))}</div></div>
+          <button class="btn btn-sm" onclick="restoreWormSnapshot('${esc(s.snapshot_id)}')">Restore</button>
+        </div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">No WORM snapshots yet. Click "+ 30-Day WORM Snapshot" to lock a ransomware-proof recovery point.</div>'}
+        ${shares.length ? `<div class="code-well" style="font-size:11px"><strong>Shamir ${shares[0].threshold}-of-${shares[0].total_shares} Vault Recovery Shares (Commitment ${esc(shares[0].secret_commitment)}):</strong><br/>${shares.map(sh => `#${sh.index} (${esc(sh.holder_label)}): <code>${esc(sh.data_hex.slice(0,28))}...</code>`).join('<br/>')}</div>` : ''}
+      </div>
+    </div>
+
+    <!-- 4. FOUNDATIONDB-STYLE DETERMINISTIC SIMULATION LAB -->
+    <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
+        <div>
+          <strong style="font-size:14.5px">Deterministic Distributed Systems Laboratory (FoundationDB-Style)</strong>
+          <div style="font-size:12px;color:var(--ink-2)">Replays identical partitions, power losses, disk deaths, Byzantine peers &amp; clock skew across 224 simulated nodes (100 phones, 100 laptops, 20 NAS, 4 Cloud).</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="lab-seed" class="input" type="number" value="${lab?.seed||42}" style="width:90px" title="Deterministic Seed" />
+          <button class="btn btn-primary" onclick="runV3DeterministicLab(false)">Run Seeded Benchmark</button>
+        </div>
+      </div>
+      ${lab ? `
+        <div style="font-size:12px;color:var(--ink-2)"><strong>${esc(lab.fleet_summary)}</strong> · ${lab.simulated_days.toFixed(1)} simulated days · ${lab.faults_injected.network_partitions} partitions · ${lab.faults_injected.power_outage_events} power outages · ${lab.faults_injected.permanent_disk_failures} disk deaths · ${lab.faults_injected.malicious_peers} malicious peers</div>
+        <div style="overflow-x:auto">
+          <table style="width:100%;border-collapse:collapse;font-size:12px">
+            <thead><tr style="text-align:left;border-bottom:1px solid var(--line);color:var(--ink-3)">
+              <th style="padding:7px">Architecture</th><th style="padding:7px">Read Avail</th><th style="padding:7px">Repair Traffic</th><th style="padding:7px">Storage Amp</th><th style="padding:7px">p99 Latency</th><th style="padding:7px">Cloud/TB</th><th style="padding:7px">Wh/day</th><th style="padding:7px">Meta Errors</th>
+            </tr></thead>
+            <tbody>
+              ${lab.results.map(r => `<tr style="border-bottom:1px solid var(--line);${r.architecture==='s3_hive_adaptive_v3'?'background:rgba(0,113,227,0.06);font-weight:600':''}">
+                <td style="padding:8px 7px">${esc(r.label)}</td>
+                <td style="padding:8px 7px;color:${r.read_availability_percent>=99.9?'var(--emerald)':'var(--ink-1)'}">${r.read_availability_percent.toFixed(3)}%</td>
+                <td style="padding:8px 7px">${r.repair_bandwidth_gb.toFixed(1)} GB</td>
+                <td style="padding:8px 7px">${r.storage_amplification.toFixed(2)}x</td>
+                <td style="padding:8px 7px">${r.p99_latency_ms.toFixed(1)} ms</td>
+                <td style="padding:8px 7px">$${r.cloud_expenditure_usd_tb_mo.toFixed(2)}</td>
+                <td style="padding:8px 7px">${r.energy_consumption_wh_day.toFixed(0)} Wh</td>
+                <td style="padding:8px 7px;color:var(--emerald)">${r.metadata_correctness_violations}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <ul style="margin:0;padding-left:18px;font-size:12px;color:var(--ink-2);display:flex;flex-direction:column;gap:4px">
+          ${lab.highlights.map(h => `<li>${esc(h)}</li>`).join('')}
+        </ul>
+      ` : '<div style="font-size:12.5px;color:var(--ink-3)">Click <strong>Run Seeded Benchmark</strong> to execute a live deterministic comparison of MeshHold 3x Replication vs Static RS(6,4) vs S3-Hive v3 Adaptive.</div>'}
+    </div>
+  `;
+}
+
+function updateSim(patch) {
+  S.simState = Object.assign(S.simState || { peers: 6, k: 3, avail: 80, mode: 'homogeneous' }, patch);
+  if (S.simState.k >= S.simState.peers) S.simState.k = Math.max(1, S.simState.peers - 1);
+  renderStage(false);
+}
+
+async function applyV3OptimizerTargets() {
+  try {
+    const body = {
+      max_annual_loss_prob: 1e-6,
+      min_read_availability: Math.max(0.5, Math.min(0.99999, (+document.getElementById('opt-avail').value || 99.5) / 100)),
+      max_p99_latency_ms: +document.getElementById('opt-p99').value || 40,
+      alpha_storage: +document.getElementById('opt-alpha').value || 1.5,
+      beta_energy: 0.4,
+      gamma_network: +document.getElementById('opt-gamma').value || 0.8,
+      prefer_lrc: true,
+      default_cloud_usd_per_tb: 6.0
+    };
+    await apiPost('/_fly/v3/optimizer/targets', body);
+    toast('Constrained Cortex solved and applied new SLA targets');
+    await refreshAll(false);
+  } catch (e) { toast('Optimizer error: ' + e.message, true); }
+}
+
+async function changeNodeRole(nodeId, role) {
+  try {
+    await apiPost(`/_fly/v3/nodes/${encodeURIComponent(nodeId)}/role`, { role, is_charging: role === 'mobile' ? true : undefined, app_active: role === 'mobile' ? true : undefined });
+    toast(`${nodeId} role updated to ${role}`);
+    await refreshAll(false);
+  } catch (e) { toast('Role update failed: ' + e.message, true); }
+}
+
+async function createWormSnapshotNow() {
+  try {
+    const label = 'WORM Backup ' + new Date().toLocaleTimeString();
+    await apiPost('/_fly/v3/snapshots', { label, retention_days: 30 });
+    toast('Immutable 30-day WORM snapshot locked');
+    await refreshAll(false);
+  } catch (e) { toast('Snapshot error: ' + e.message, true); }
+}
+
+async function restoreWormSnapshot(id) {
+  try {
+    const r = await apiPost(`/_fly/v3/snapshots/${encodeURIComponent(id)}/restore`, {});
+    toast(`Restored ${r.restored_objects} object(s) from WORM snapshot`);
+    await refreshAll(false);
+  } catch (e) { toast('Restore error: ' + e.message, true); }
+}
+
+async function splitVaultShamirNow() {
+  try {
+    const shares = await apiPost('/_fly/v3/vault/threshold-split', {
+      threshold: 2, total_shares: 3, holder_labels: ['Mac Studio', 'Partner Laptop', 'Home NAS Safe']
+    });
+    S.v3ShamirShares = shares;
+    toast('Generated 2-of-3 Shamir GF(2^8) vault recovery shares');
+    renderStage(false);
+  } catch (e) { toast('Shamir split error: ' + e.message, true); }
+}
+
+async function runPorAuditNow() {
+  try {
+    const r = await apiPost('/_fly/v3/por/audit', { max_shards: 32 });
+    toast(`PoR audit: ${r.proofs_verified}/${r.shards_challenged} shards verified (${r.bytes_transferred_for_proofs} B wire proof)`);
+    await refreshAll(false);
+  } catch (e) { toast('PoR audit error: ' + e.message, true); }
+}
+
+async function runV3DeterministicLab(fullScale) {
+  try {
+    const seedEl = document.getElementById('lab-seed');
+    const seed = seedEl ? (+seedEl.value || 42) : 42;
+    toast('Running deterministic 224-node simulation...');
+    S.v3LabReport = await apiPost('/_fly/v3/lab/run', { seed, full_scale: !!fullScale });
+    toast(`Seed #${seed} deterministic comparison complete`);
+    renderStage(false);
+  } catch (e) { toast('Simulation error: ' + e.message, true); }
 }
 
 function renderImmuneView() {

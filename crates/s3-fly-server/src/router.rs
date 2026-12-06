@@ -151,6 +151,30 @@ pub fn build_router_with_options(
         .route("/_fly/groups/{id}/sync", post(fly_sync_group))
         .route("/_fly/groups/{id}/devices", post(fly_add_group_device))
         .route("/_fly/groups/{id}/revoke", post(fly_revoke_group_device))
+        // S3-Hive v3: Constrained Optimizer, Interactive Availability Simulator, WORM Snapshots,
+        // Dynamic Storage Roles, Shamir Threshold Vault Recovery, PoR Audits & Deterministic Lab
+        .route("/_fly/v3/status", get(fly_v3_status))
+        .route("/_fly/v3/simulate/erasure", post(fly_v3_simulate_erasure))
+        .route("/_fly/v3/optimizer/targets", post(fly_v3_set_targets))
+        .route(
+            "/_fly/v3/snapshots",
+            get(fly_v3_list_snapshots).post(fly_v3_create_snapshot),
+        )
+        .route(
+            "/_fly/v3/snapshots/{id}/restore",
+            post(fly_v3_restore_snapshot),
+        )
+        .route("/_fly/v3/nodes/{id}/role", post(fly_v3_set_node_role))
+        .route(
+            "/_fly/v3/vault/threshold-split",
+            post(fly_v3_threshold_split),
+        )
+        .route(
+            "/_fly/v3/vault/threshold-recover",
+            post(fly_v3_threshold_recover),
+        )
+        .route("/_fly/v3/por/audit", post(fly_v3_por_audit))
+        .route("/_fly/v3/lab/run", post(fly_v3_lab_run))
         // Peer-to-Peer Swarm Mesh & BitTorrent Piece RPC
         .route("/_peer/ping", get(peer_ping))
         .route("/_peer/shard/{hash}", put(peer_put_shard).get(peer_get_shard))
@@ -2303,5 +2327,235 @@ async fn fly_vault_recover(
     match state.hive.recover_vault(&req.phrase) {
         Ok(info) => (StatusCode::OK, Json(info)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/vault/recover"),
+    }
+}
+
+// =============================================================================
+// S3-HIVE V3 CONTROL API HANDLERS
+// =============================================================================
+
+async fn fly_v3_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.v3_status()).into_response()
+}
+
+async fn fly_v3_simulate_erasure(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<s3_fly_core::durability::ErasureSimulationRequest>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.simulate_erasure_availability_req(&req)).into_response()
+}
+
+async fn fly_v3_set_targets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(targets): Json<s3_fly_cortex::OptimizationTargets>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.set_optimization_targets(targets)).into_response()
+}
+
+async fn fly_v3_list_snapshots(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.hive.list_immutable_snapshots()).into_response()
+}
+
+#[derive(Deserialize)]
+struct CreateSnapshotReq {
+    label: String,
+    #[serde(default)]
+    bucket: Option<String>,
+    #[serde(default = "default_retention_days")]
+    retention_days: u32,
+}
+
+fn default_retention_days() -> u32 {
+    30
+}
+
+async fn fly_v3_create_snapshot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateSnapshotReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state
+        .hive
+        .create_immutable_snapshot(req.label, req.bucket, req.retention_days)
+    {
+        Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/v3/snapshots"),
+    }
+}
+
+async fn fly_v3_restore_snapshot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.restore_immutable_snapshot(&id) {
+        Ok(restored_objects) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "snapshot_id": id,
+                "restored_objects": restored_objects,
+            })),
+        )
+            .into_response(),
+        Err(e) => s3_err_response(e, "/_fly/v3/snapshots/restore"),
+    }
+}
+
+#[derive(Deserialize)]
+struct SetNodeRoleReq {
+    role: String,
+    #[serde(default)]
+    is_charging: Option<bool>,
+    #[serde(default)]
+    app_active: Option<bool>,
+    #[serde(default)]
+    battery_percent: Option<u8>,
+}
+
+async fn fly_v3_set_node_role(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<SetNodeRoleReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(role) = s3_fly_core::StorageRole::from_str_loose(&req.role) else {
+        return s3_err_response(
+            S3FlyError::InvalidArgument(format!("unknown storage role '{}'", req.role)),
+            "/_fly/v3/nodes/role",
+        );
+    };
+    match state.hive.set_node_storage_role(
+        &id,
+        role,
+        req.is_charging,
+        req.app_active,
+        req.battery_percent,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/v3/nodes/role"),
+    }
+}
+
+#[derive(Deserialize)]
+struct ThresholdSplitReq {
+    threshold: u8,
+    total_shares: u8,
+    #[serde(default)]
+    holder_labels: Vec<String>,
+}
+
+async fn fly_v3_threshold_split(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ThresholdSplitReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state
+        .hive
+        .split_vault_threshold_shares(req.threshold, req.total_shares, req.holder_labels)
+    {
+        Ok(shares) => (StatusCode::OK, Json(shares)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/v3/vault/threshold-split"),
+    }
+}
+
+#[derive(Deserialize)]
+struct ThresholdRecoverReq {
+    shares: Vec<s3_fly_core::ShamirShare>,
+}
+
+async fn fly_v3_threshold_recover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ThresholdRecoverReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.recover_vault_from_threshold_shares(&req.shares) {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/v3/vault/threshold-recover"),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct PorAuditReq {
+    #[serde(default = "default_por_limit")]
+    max_shards: usize,
+}
+
+fn default_por_limit() -> usize {
+    32
+}
+
+async fn fly_v3_por_audit(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    req: Option<Json<PorAuditReq>>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let limit = req.map(|j| j.max_shards).unwrap_or(32);
+    Json(state.hive.run_por_audit(limit).await).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct LabRunReq {
+    #[serde(default = "default_lab_seed")]
+    seed: u64,
+    #[serde(default)]
+    full_scale: bool,
+}
+
+fn default_lab_seed() -> u64 {
+    42
+}
+
+async fn fly_v3_lab_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    req: Option<Json<LabRunReq>>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let params = req.map(|j| j.0).unwrap_or_default();
+    let cfg = if params.full_scale {
+        s3_fly_sim::SimulationConfig::full_scale(params.seed)
+    } else {
+        s3_fly_sim::SimulationConfig::interactive_fast(params.seed)
+    };
+    let report = tokio::task::spawn_blocking(move || s3_fly_sim::run_deterministic_comparison(&cfg))
+        .await
+        .map_err(|e| S3FlyError::Internal(format!("lab task failed: {e}")));
+    match report {
+        Ok(r) => (StatusCode::OK, Json(r)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/v3/lab/run"),
     }
 }

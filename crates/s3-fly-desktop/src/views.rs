@@ -3065,11 +3065,42 @@ impl S3FlyDesktopApp {
     }
 
     // =========================================================================
-    // VIEW 4: AI Cortex (Pro / Tech mode)
+    // VIEW 4: S3-Hive v3 Adaptive Lab, Availability Simulator & Constrained AI Cortex
     // =========================================================================
-    pub(crate) fn render_cortex_view(&self, _cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_cortex_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let cortex = &self.status.cortex;
         let g = &cortex.active_genome;
+        let v3 = &self.v3_status;
+        let dec = &v3.optimizer_decision;
+
+        // Run live exact Poisson-Binomial availability simulation for current interactive controls
+        let sim_req = if self.sim_heterogeneous {
+            s3_fly_core::durability::ErasureSimulationRequest {
+                total_peers: 6,
+                data_shards_k: self.sim_k.clamp(1, 5),
+                peer_availability: self.sim_avail_pct as f64 / 100.0,
+                heterogeneous_peers: vec![
+                    s3_fly_core::durability::SimulatedPeerInput { name: "Gaming PC".into(), free_gb: 2000.0, online_probability: 0.95, is_cloud: false, annual_failure_rate: None },
+                    s3_fly_core::durability::SimulatedPeerInput { name: "MacBook".into(), free_gb: 500.0, online_probability: 0.65, is_cloud: false, annual_failure_rate: None },
+                    s3_fly_core::durability::SimulatedPeerInput { name: "iPhone".into(), free_gb: 100.0, online_probability: 0.40, is_cloud: false, annual_failure_rate: None },
+                    s3_fly_core::durability::SimulatedPeerInput { name: "Android".into(), free_gb: 100.0, online_probability: 0.50, is_cloud: false, annual_failure_rate: None },
+                    s3_fly_core::durability::SimulatedPeerInput { name: "NAS".into(), free_gb: 4000.0, online_probability: 0.99, is_cloud: false, annual_failure_rate: None },
+                    s3_fly_core::durability::SimulatedPeerInput { name: "Cloud Witness".into(), free_gb: 200.0, online_probability: 0.999, is_cloud: true, annual_failure_rate: Some(0.005) },
+                ],
+                local_groups: 0,
+                mttr_hours: Some(2.0),
+            }
+        } else {
+            s3_fly_core::durability::ErasureSimulationRequest {
+                total_peers: self.sim_peers.clamp(2, 16),
+                data_shards_k: self.sim_k.clamp(1, self.sim_peers.saturating_sub(1).max(1)),
+                peer_availability: self.sim_avail_pct as f64 / 100.0,
+                heterogeneous_peers: Vec::new(),
+                local_groups: 0,
+                mttr_hours: Some(2.0),
+            }
+        };
+        let sim = s3_fly_core::durability::simulate_erasure_availability(&sim_req);
 
         let mut page = div()
             .flex()
@@ -3082,26 +3113,418 @@ impl S3FlyDesktopApp {
         page = page.child(
             div()
                 .flex()
-                .flex_col()
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .flex_shrink_0()
-                .gap(px(4.0))
+                .gap_3()
                 .w_full()
                 .child(
                     div()
-                        .w_full()
-                        .text_xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(INK_PRIMARY))
-                        .child("Neuro-Endocrine AI Cortex"),
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .child("S3-Hive v3 Adaptive Lab & Constrained Cortex"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_SECONDARY))
+                                .child("Availability-aware erasure simulator, constrained multi-objective optimizer, LRC, WORM snapshots & deterministic 224-node lab."),
+                        ),
                 )
                 .child(
                     div()
-                        .w_full()
-                        .text_xs()
-                        .text_color(rgb(INK_SECONDARY))
-                        .child("Autonomous UCB1 multi-armed bandit + evolutionary genome optimizer with SLA rollback guard."),
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("v3-por-btn")
+                                .px_3()
+                                .py_2()
+                                .rounded(px(9.0))
+                                .bg(rgb(SURFACE_WELL))
+                                .border_1()
+                                .border_color(rgba(RIM_SUBTLE))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_PRIMARY))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_run_por_audit(cx);
+                                }))
+                                .child("Run PoR Audit"),
+                        )
+                        .child(
+                            div()
+                                .id("v3-sim-run-btn")
+                                .px_3()
+                                .py_2()
+                                .rounded(px(9.0))
+                                .bg(rgb(ACCENT_BLUE))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK_ON_ACCENT))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_run_v3_sim_lab(cx);
+                                }))
+                                .child("Run 224-Node Benchmark"),
+                        ),
                 ),
         );
+
+        // 1. INTERACTIVE ERASURE-CODING & AVAILABILITY SIMULATOR
+        let mut shard_row = div().flex().flex_row().flex_wrap().gap_2().items_center();
+        for _ in 0..sim.data_shards_k {
+            shard_row = shard_row.child(soft_chip("D", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE));
+        }
+        for _ in 0..sim.local_parity_shards {
+            shard_row = shard_row.child(soft_chip("L", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY));
+        }
+        for _ in 0..sim.global_parity_shards {
+            shard_row = shard_row.child(soft_chip("P", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD));
+        }
+        shard_row = shard_row.child(
+            div()
+                .text_xs()
+                .text_color(rgb(INK_MUTED))
+                .child("D = Data · L = Local XOR Parity · P = Global RS Parity"),
+        );
+
+        let sim_panel = glass_panel()
+            .p_5()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .child("Interactive Erasure-Coding & Availability Simulator"),
+                    )
+                    .child(
+                        div()
+                            .id("v3-sim-het-toggle")
+                            .px_3()
+                            .py_1()
+                            .rounded(px(8.0))
+                            .bg(rgb(if self.sim_heterogeneous { ACCENT_BLUE } else { SURFACE_WELL }))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if self.sim_heterogeneous { INK_ON_ACCENT } else { INK_PRIMARY }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sim_heterogeneous = !this.sim_heterogeneous;
+                                if this.sim_heterogeneous && this.sim_k >= 6 {
+                                    this.sim_k = 3;
+                                }
+                                cx.notify();
+                            }))
+                            .child(if self.sim_heterogeneous {
+                                "Mode: Home Fleet Mix (PC/Mac/iPhone/NAS/Cloud)"
+                            } else {
+                                "Switch to Home Fleet Mix"
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_4()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child(format!("Peers n = {}", sim.total_shards)))
+                            .child(
+                                div().id("sim-n-dec").px_2().py(px(2.0)).rounded(px(6.0)).bg(rgb(SURFACE_WELL)).cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sim_heterogeneous = false;
+                                        this.sim_peers = this.sim_peers.saturating_sub(1).max(2);
+                                        if this.sim_k >= this.sim_peers { this.sim_k = this.sim_peers - 1; }
+                                        cx.notify();
+                                    })).child("-"),
+                            )
+                            .child(
+                                div().id("sim-n-inc").px_2().py(px(2.0)).rounded(px(6.0)).bg(rgb(SURFACE_WELL)).cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sim_heterogeneous = false;
+                                        this.sim_peers = (this.sim_peers + 1).min(16);
+                                        cx.notify();
+                                    })).child("+"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child(format!("Required k = {}", sim.data_shards_k)))
+                            .child(
+                                div().id("sim-k-dec").px_2().py(px(2.0)).rounded(px(6.0)).bg(rgb(SURFACE_WELL)).cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sim_k = this.sim_k.saturating_sub(1).max(1);
+                                        cx.notify();
+                                    })).child("-"),
+                            )
+                            .child(
+                                div().id("sim-k-inc").px_2().py(px(2.0)).rounded(px(6.0)).bg(rgb(SURFACE_WELL)).cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let lim = if this.sim_heterogeneous { 5 } else { this.sim_peers.saturating_sub(1).max(1) };
+                                        this.sim_k = (this.sim_k + 1).min(lim);
+                                        cx.notify();
+                                    })).child("+"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_xs().text_color(rgb(INK_SECONDARY)).child(format!("Peer Avail = {}%", self.sim_avail_pct)))
+                            .child(
+                                div().id("sim-a-dec").px_2().py(px(2.0)).rounded(px(6.0)).bg(rgb(SURFACE_WELL)).cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sim_heterogeneous = false;
+                                        this.sim_avail_pct = this.sim_avail_pct.saturating_sub(5).max(35);
+                                        cx.notify();
+                                    })).child("-5%"),
+                            )
+                            .child(
+                                div().id("sim-a-inc").px_2().py(px(2.0)).rounded(px(6.0)).bg(rgb(SURFACE_WELL)).cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sim_heterogeneous = false;
+                                        this.sim_avail_pct = (this.sim_avail_pct + 5).min(99);
+                                        cx.notify();
+                                    })).child("+5%"),
+                            ),
+                    ),
+            )
+            .child(shard_row)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .w_full()
+                    .child(stat_tile(
+                        "READ AVAILABILITY",
+                        format!("{:.4}%", sim.read_availability_percent),
+                        format!("{:.1} nines permanent durability", sim.permanent_durability_nines),
+                        ACCENT_EMERALD,
+                    ))
+                    .child(stat_tile(
+                        "STORAGE PER 100 GB",
+                        format!("{:.1} GB", sim.physical_storage_per_100gb),
+                        format!("{:.2}x amp · {} failures tolerated", sim.storage_overhead_ratio, sim.failures_tolerated),
+                        ACCENT_BLUE,
+                    ))
+                    .child(stat_tile(
+                        "1 GB REPAIR TRAFFIC",
+                        format!("{:.1} GB LRC", sim.lrc_repair_gb_per_1gb),
+                        format!("vs {:.1} GB RS ({:.0}% saved)", sim.rs_repair_gb_per_1gb, sim.repair_bandwidth_savings_percent),
+                        ACCENT_HONEY,
+                    )),
+            );
+        page = page.child(sim_panel);
+
+        // 2. CONSTRAINED OPTIMIZER + V3 SECURITY & SNAPSHOTS
+        let opt_panel = glass_panel()
+            .p_5()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .child("Constrained Optimizer, WORM Snapshots & Shamir Threshold Recovery"),
+                    )
+                    .child(soft_chip(
+                        format!("Quorum Epoch #{}", v3.quorum_epoch),
+                        TINT_BLUE_BG,
+                        TINT_BLUE_BD,
+                        ACCENT_BLUE,
+                    )),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.0))
+                    .bg(rgb(SURFACE_WELL))
+                    .text_xs()
+                    .text_color(rgb(INK_PRIMARY))
+                    .child(format!(
+                        "Active Decision: {} | Roles: {} Anchor, {} Mobile, {} Dormant, {} Cloud | FastCDC+Compress: {:.1}% saved | Lazy Deferred: {}",
+                        dec.rationale,
+                        v3.role_breakdown.anchor,
+                        v3.role_breakdown.mobile,
+                        v3.role_breakdown.dormant,
+                        v3.role_breakdown.cloud_witness,
+                        v3.dedup_stats.effective_savings_percent,
+                        v3.lazy_repairs_deferred
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("v3-worm-snap-btn")
+                            .px_3()
+                            .py_2()
+                            .rounded(px(8.0))
+                            .bg(rgb(SURFACE_WELL))
+                            .border_1()
+                            .border_color(rgba(RIM_SUBTLE))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_create_worm_snapshot(cx);
+                            }))
+                            .child(format!("+ 30-Day WORM Snapshot ({})", v3.snapshots.len())),
+                    )
+                    .child(
+                        div()
+                            .id("v3-shamir-btn")
+                            .px_3()
+                            .py_2()
+                            .rounded(px(8.0))
+                            .bg(rgb(SURFACE_WELL))
+                            .border_1()
+                            .border_color(rgba(RIM_SUBTLE))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK_PRIMARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_split_shamir_shares(cx);
+                            }))
+                            .child("Generate 2-of-3 Shamir Vault Shares"),
+                    ),
+            );
+        let mut opt_panel = opt_panel;
+        if let Some(first_snap) = v3.snapshots.first() {
+            let snap_id = first_snap.snapshot_id.clone();
+            opt_panel = opt_panel.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_between()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.0))
+                    .bg(rgb(SURFACE_WELL))
+                    .text_xs()
+                    .child(format!(
+                        "Latest WORM Snapshot: {} ({} objs, {} pinned shards)",
+                        first_snap.label, first_snap.object_count, first_snap.pinned_shard_count
+                    ))
+                    .child(
+                        div()
+                            .id("v3-restore-snap-btn")
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.0))
+                            .bg(rgb(ACCENT_EMERALD))
+                            .text_color(rgb(INK_ON_ACCENT))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_restore_worm_snapshot(snap_id.clone(), cx);
+                            }))
+                            .child("Restore"),
+                    ),
+            );
+        }
+        if !self.v3_shamir_shares.is_empty() {
+            let summary = self
+                .v3_shamir_shares
+                .iter()
+                .map(|s| format!("#{} {}: {}..", s.index, s.holder_label, &s.data_hex[..16.min(s.data_hex.len())]))
+                .collect::<Vec<_>>()
+                .join("  |  ");
+            opt_panel = opt_panel.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.0))
+                    .bg(rgb(SURFACE_WELL))
+                    .text_xs()
+                    .text_color(rgb(ACCENT_VIOLET))
+                    .child(format!("Shamir 2-of-3 Shares: {summary}")),
+            );
+        }
+        page = page.child(opt_panel);
+
+        // 3. DETERMINISTIC 224-NODE LAB BENCHMARK RESULTS (IF RUN)
+        if let Some(lab) = &self.v3_lab_report {
+            let mut lab_panel = glass_panel()
+                .p_5()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(INK_PRIMARY))
+                        .child(format!(
+                            "Deterministic Lab Benchmark (seed={}, {})",
+                            lab.seed, lab.fleet_summary
+                        )),
+                );
+            for r in &lab.results {
+                lab_panel = lab_panel.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .text_xs()
+                        .text_color(rgb(INK_PRIMARY))
+                        .child(format!(
+                            "{} -> Avail {:.3}% | Repair {:.1} GB | Amp {:.2}x | p99 {:.1} ms | Cloud ${:.2}/TB | {:.0} Wh/d | MetaErr {}",
+                            r.label,
+                            r.read_availability_percent,
+                            r.repair_bandwidth_gb,
+                            r.storage_amplification,
+                            r.p99_latency_ms,
+                            r.cloud_expenditure_usd_tb_mo,
+                            r.energy_consumption_wh_day,
+                            r.metadata_correctness_violations
+                        )),
+                );
+            }
+            page = page.child(lab_panel);
+        }
 
         page = page.child(
             div()

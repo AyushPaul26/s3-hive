@@ -22,6 +22,7 @@ s3-fly-cortex.workspace = true
 s3-fly-immune.workspace = true
 s3-fly-storage.workspace = true
 s3-fly-swarm.workspace = true
+s3-fly-sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
