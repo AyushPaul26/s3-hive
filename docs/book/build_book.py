@@ -744,6 +744,148 @@ table.book-tbl tbody tr:nth-child(even) td {
   text-align: left;
 }
 .fig-cap strong { color: #1c1c1e; }
+
+/* =========================================================================
+   WARM LITERARY TYPOGRAPHY OVERRIDES
+   Iowan Old Style (the Apple Books reading face) for all reading text,
+   Seravek (a soft humanist sans) for small supporting labels, Menlo for code.
+   Replaces the cold Helvetica / system-UI look with a real book feel.
+   ========================================================================= */
+html, body {
+  font-family: "Iowan Old Style", "Charter", "Palatino", Georgia, serif;
+  font-size: 9.2pt;
+  line-height: 1.5;
+  color: #2b2724;
+  font-kerning: normal;
+  font-feature-settings: "kern" 1, "liga" 1;
+  text-rendering: optimizeLegibility;
+}
+
+/* Supporting sans: soft humanist instead of system UI */
+.cover-top-bar, .cover-kicker, .cover-edition, .toc-pg, .part-num,
+.part-chapters-box h4, .toc-part, .colophon-page h2, .code-cap,
+.eq-legend, .tbl-cap, table.book-tbl, .fig-cap, .callout-hdr {
+  font-family: "Seravek", "Gill Sans", "Avenir Next", sans-serif;
+}
+
+/* Cover */
+.cover-title { font-family: "Iowan Old Style", Georgia, serif; letter-spacing: -0.005em; }
+.cover-subtitle { font-family: "Iowan Old Style", Georgia, serif; font-style: italic; font-size: 11pt; }
+.cover-author { font-family: "Iowan Old Style", Georgia, serif; font-weight: 600; font-size: 13.5pt; }
+.half-title .sub, .half-title .meta { font-family: "Iowan Old Style", Georgia, serif; font-style: italic; }
+
+/* Front matter titles read like a book, not a dashboard */
+.fm-title {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-weight: 700;
+  font-size: 21pt;
+  letter-spacing: -0.005em;
+  border-bottom-width: 1pt;
+}
+.toc-part { letter-spacing: 0.1em; font-weight: 600; font-size: 8.4pt; }
+.toc-row { font-size: 9.8pt; }
+.toc-row.sec { font-size: 9pt; color: #5a524b; }
+.toc-pg { font-family: "Iowan Old Style", Georgia, serif; font-weight: 400; font-size: 9.2pt; }
+.colophon-page h2 { font-weight: 600; letter-spacing: 0.1em; font-size: 9.5pt; }
+.colophon-page { font-size: 9.2pt; color: #4a443f; }
+
+/* Part openers */
+.part-num { letter-spacing: 0.18em; font-weight: 600; }
+.part-title { font-family: "Iowan Old Style", Georgia, serif; font-size: 26pt; letter-spacing: -0.005em; }
+.part-sub { font-family: "Iowan Old Style", Georgia, serif; font-style: italic; font-size: 11pt; color: #5a524b; }
+.part-chapters-box h4 { font-weight: 600; }
+.part-chapters-box ul { font-size: 9.6pt; }
+
+/* Chapter openers: italic small-caps kicker + big bookish title */
+.ch-label {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-weight: 400;
+  font-style: italic;
+  font-size: 12pt;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  margin-bottom: 2pt;
+}
+.ch-title {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-size: 23pt;
+  line-height: 1.14;
+  letter-spacing: -0.008em;
+}
+.epigraph { font-size: 9.6pt; color: #5a524b; border-left-color: #e2d6c4; }
+.epigraph .attr {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-weight: 400;
+  font-style: normal;
+  font-variant: small-caps;
+  letter-spacing: 0.04em;
+  font-size: 9pt;
+}
+.ch-summary {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-style: italic;
+  font-size: 9.3pt;
+  line-height: 1.5;
+  color: #4a443f;
+  background: #fbf8f3;
+  border-color: #eee5d8;
+}
+
+/* Section headings in the reading face */
+h2.sec-h2 {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-size: 13.5pt;
+  font-weight: 700;
+  letter-spacing: -0.003em;
+  color: #231f1c;
+  border-bottom: none;
+  padding-bottom: 0;
+  margin: 17pt 0 6pt 0;
+}
+h3.sec-h3 {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-size: 11pt;
+  font-weight: 600;
+  font-style: italic;
+  color: #9c3322;
+  margin: 12pt 0 4pt 0;
+}
+
+/* Gentle inline code: warm tint, no hard boxes */
+p.body-p code, li code, td code, .callout code {
+  font-family: Menlo, "SF Mono", monospace;
+  font-size: 0.82em;
+  background: #f5f0e8;
+  color: #4a3527;
+  border: none;
+  padding: 0.4pt 2.4pt;
+  border-radius: 2pt;
+}
+ul.body-list li { margin: 3pt 0; }
+
+/* Callouts read as prose with a soft small label */
+.callout {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-size: 8.8pt;
+  line-height: 1.46;
+}
+.callout-hdr {
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  font-size: 7.8pt;
+}
+
+/* Code blocks */
+.code-cap { font-weight: 500; font-size: 8pt; color: #4a443f; }
+.code-lang { font-family: "Seravek", "Gill Sans", sans-serif; letter-spacing: 0.06em; font-weight: 600; }
+pre.code-pre { font-family: Menlo, "SF Mono", monospace; }
+
+/* Equations and figures */
+.eq-formula { font-family: "Iowan Old Style", Georgia, serif; font-size: 10.2pt; }
+.eq-legend { font-size: 8pt; }
+.tbl-cap { font-weight: 600; font-size: 8.3pt; }
+table.book-tbl { font-size: 7.8pt; }
+.fig-cap { font-size: 8.4pt; color: #5a524b; }
 """
 
 
@@ -848,7 +990,7 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
 <section class="chapter" style="break-before:page">
   <span class="pg-anchor">@@PG:preface@@</span>
   <div class="ch-header">
-    <div class="ch-label">PREFACE</div>
+    <div class="ch-label">Preface</div>
     <h1 class="ch-title">What If Nature Designed Amazon S3?</h1>
   </div>
   <p class="body-p">Saving your files today usually leaves you with two bad choices. Option one is renting space from a giant cloud provider like Amazon S3, iCloud, or Google Drive. Your files stay safe and easy to reach, but you pay monthly rent forever, hand over your metadata, and trust someone else's servers with decades of family photos and private documents. Option two is buying an external USB drive or a single home NAS box. It's private and cheap right up until a spilled coffee, a dead drive controller, silent disk corruption, or a ransomware bug wipes everything out in one afternoon.</p>
@@ -1013,7 +1155,7 @@ def build_html(chapters: list, page_map: dict) -> tuple[str, list]:
 """)
 
         ch_id = f"ch-{ch['number']}"
-        ch_lbl = f"CHAPTER {ch['number']}" if isinstance(ch["number"], int) else f"APPENDIX {ch['number']}"
+        ch_lbl = f"Chapter {ch['number']}" if isinstance(ch["number"], int) else f"Appendix {ch['number']}"
         ep_html = ""
         if ch.get("epigraph"):
             q, attr = ch["epigraph"]
@@ -1135,10 +1277,29 @@ def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
         return cur
 
     # Stamp running headers & page numbers cleanly
+    # Use the same warm reading face (Iowan Old Style) for running heads & folios
+    iowan_path = "/System/Library/Fonts/Supplemental/Iowan Old Style.ttc"
+    hdr_font = None
+    if os.path.exists(iowan_path):
+        try:
+            hdr_font = fitz.Font(fontfile=iowan_path)
+        except Exception:
+            hdr_font = None
+
+    def _tlen(txt, size):
+        if hdr_font is not None:
+            return hdr_font.text_length(txt, fontsize=size)
+        return fitz.get_text_length(txt, fontname="tiro", fontsize=size)
+
     for pno in range(doc.page_count):
         phys = pno + 1
         page = doc[pno]
         W, H = page.rect.width, page.rect.height
+        if hdr_font is not None:
+            page.insert_font(fontname="iowan", fontfile=iowan_path)
+            FN = "iowan"
+        else:
+            FN = "tiro"
 
         # Skip Cover & Half-Title completely
         if phys in (raw_pages.get("cover", 1), raw_pages.get("halftitle", 2)):
@@ -1162,14 +1323,14 @@ def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
 
             if is_right:
                 # Right (recto): Chapter title left-aligned, page number right-aligned
-                page.insert_text((left_x, hdr_y), hdr_txt, fontsize=7.8, fontname="helv", color=(0.42, 0.43, 0.46))
-                tw = fitz.get_text_length(pg_label, fontname="hebo", fontsize=8.2)
-                page.insert_text((right_x - tw, hdr_y), pg_label, fontsize=8.2, fontname="hebo", color=(0.12, 0.12, 0.13))
+                page.insert_text((left_x, hdr_y), hdr_txt, fontsize=8.4, fontname=FN, color=(0.42, 0.43, 0.46))
+                tw = _tlen(pg_label, 9)
+                page.insert_text((right_x - tw, hdr_y), pg_label, fontsize=9, fontname=FN, color=(0.12, 0.12, 0.13))
             else:
                 # Left (verso): Page number left-aligned, book title right-aligned
-                page.insert_text((left_x, hdr_y), pg_label, fontsize=8.2, fontname="hebo", color=(0.12, 0.12, 0.13))
-                tw = fitz.get_text_length(hdr_txt, fontname="helv", fontsize=7.8)
-                page.insert_text((right_x - tw, hdr_y), hdr_txt, fontsize=7.8, fontname="helv", color=(0.42, 0.43, 0.46))
+                page.insert_text((left_x, hdr_y), pg_label, fontsize=9, fontname=FN, color=(0.12, 0.12, 0.13))
+                tw = _tlen(hdr_txt, 8.4)
+                page.insert_text((right_x - tw, hdr_y), hdr_txt, fontsize=8.4, fontname=FN, color=(0.42, 0.43, 0.46))
 
             # Hairline rule under header
             page.draw_line((left_x, hdr_y + 5.5), (right_x, hdr_y + 5.5), color=(0.86, 0.88, 0.90), width=0.5)
@@ -1177,8 +1338,8 @@ def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
             # On Chapter / Preface / TOC / LOF openers (not Part dividers or Colophon), place subtle centered bottom folio
             is_part_div = any(raw_pages.get(f"part-{c['part']}") == phys for c in chapters)
             if not is_part_div and phys != raw_pages.get("colophon"):
-                tw = fitz.get_text_length(pg_label, fontname="hebo", fontsize=8.2)
-                page.insert_text(((W - tw) / 2, H - 28.0), pg_label, fontsize=8.2, fontname="hebo", color=(0.35, 0.36, 0.40))
+                tw = _tlen(pg_label, 9)
+                page.insert_text(((W - tw) / 2, H - 28.0), pg_label, fontsize=9, fontname=FN, color=(0.35, 0.36, 0.40))
 
     # Build hierarchical clickable PDF Outline (Bookmarks)
     toc = []

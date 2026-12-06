@@ -6,7 +6,7 @@
 
 [![Rust](https://img.shields.io/badge/Rust-100%25_Pure_Rust-B83B28?style=flat-square&logo=rust)](Cargo.toml)
 [![Protocol](https://img.shields.io/badge/Protocol-v2_Binary_QUIC_%2B_S3_XML-0071E3?style=flat-square)](PROTOCOL.md)
-[![Book](https://img.shields.io/badge/Engineering_Book-168_Page_PDF-C87D1B?style=flat-square)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
+[![Book](https://img.shields.io/badge/Engineering_Book-208_Page_PDF-C87D1B?style=flat-square)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
 [![Diagrams](https://img.shields.io/badge/Visuals-Excalidraw_v2_%2B_Animated_GIFs-1E7F43?style=flat-square)](docs/diagrams/)
 [![UI](https://img.shields.io/badge/Desktop_%2B_Web-GPUI_Metal_%2B_Apple_HIG_PWA-6D3AC7?style=flat-square)](crates/s3-fly-desktop/)
 
@@ -79,10 +79,10 @@ Saving personal or team files usually leaves you stuck between two frustrating c
       </a>
       <br/><br/>
       <a href="docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf">
-        <b>Download Full 168-Page PDF (11.3 MB)</b>
+        <b>Download Full 208-Page PDF (10.2 MB)</b>
       </a>
       <br/>
-      <sub><i>US Trade Edition · 168 Pages · 14 Chapters + 4 Appendices · 19 Figures · Clickable Bookmarks</i></sub>
+      <sub><i>US Trade Edition · 208 Pages · 14 Chapters + 4 Appendices · 19 Figures · Clickable Bookmarks</i></sub>
     </td>
     <td valign="top">
       <h3><i>Designing Bio-Distributed Object Storage: Inside S3-Hive</i></h3>
@@ -220,7 +220,7 @@ crates/
 ## Specifications, Book & Tests
 
 - **Wire & Security Spec**: [`PROTOCOL.md`](PROTOCOL.md) (framing, cryptography, threat boundaries, S3 Witness, and 3-way folder sync contracts).
-- **Full Engineering Book**: [`docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf`](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf) (168-page illustrated guide with plain-English analogies, math, diagrams, charts, and Rust code).
+- **Full Engineering Book**: [`docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf`](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf) (208-page illustrated guide with plain-English analogies, math, diagrams, charts, and Rust code).
 - **Visual Assets**: [`docs/diagrams/`](docs/diagrams/) (8 editable `.excalidraw` scenes, 8 vector `.svg` files, and 4 animated `.gif` visuals).
 - **Test Suites**:
   ```bash
