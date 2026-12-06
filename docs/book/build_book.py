@@ -158,8 +158,8 @@ BOOK_CSS = r"""
 html, body {
   margin: 0; padding: 0;
   font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
-  font-size: 8.9pt;
-  line-height: 1.39;
+  font-size: 9.4pt;
+  line-height: 1.48;
   color: #1c1c1e;
   background: #ffffff;
   -webkit-print-color-adjust: exact;
@@ -540,7 +540,7 @@ h3.sec-h3 {
 }
 
 p.body-p {
-  margin: 0 0 5.8pt 0;
+  margin: 0 0 7pt 0;
   text-align: justify;
   hyphens: auto;
   orphans: 3;
@@ -759,13 +759,13 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
         part_id = f"part-{ch['part']}"
         if ch["part"] not in seen_parts:
             seen_parts.add(ch["part"])
-            pg = page_map.get(part_id, "—")
+            pg = page_map.get(part_id, "...")
             lbl = f"PART {roman(ch['part']).upper()}: {ch['part_title']}" if ch["part"] <= 4 else ch["part_title"].upper()
             toc_rows.append(f'<div class="toc-part"><span>{html.escape(lbl)}</span><span class="toc-pg">{pg}</span></div>')
 
         ch_id = f"ch-{ch['number']}"
         ch_prefix = f"Chapter {ch['number']}." if isinstance(ch["number"], int) else f"Appendix {ch['number']}."
-        pg = page_map.get(ch_id, "—")
+        pg = page_map.get(ch_id, "...")
         toc_rows.append(
             f'<div class="toc-row ch"><span>{html.escape(ch_prefix)} {html.escape(ch["title"])}</span>'
             f'<span class="toc-dots"></span><span class="toc-pg">{pg}</span></div>'
@@ -777,7 +777,7 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
                 if blk[0] == "h2":
                     sec_idx += 1
                     sec_id = f"{ch_id}-s{sec_idx}"
-                    spg = page_map.get(sec_id, "—")
+                    spg = page_map.get(sec_id, "...")
                     toc_rows.append(
                         f'<div class="toc-row sec"><span>{html.escape(blk[1])}</span>'
                         f'<span class="toc-dots"></span><span class="toc-pg">{spg}</span></div>'
@@ -785,7 +785,7 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
 
     fig_rows = []
     for fid, caption in figures:
-        fpg = page_map.get(fid, "—")
+        fpg = page_map.get(fid, "...")
         fig_rows.append(
             f'<div class="toc-row fig"><span>{inline_md(caption)}</span>'
             f'<span class="toc-dots"></span><span class="toc-pg">{fpg}</span></div>'
@@ -831,17 +831,17 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
   <p>Every architecture diagram, cryptographic derivation, durability proof, protocol wire layout, and Rust listing in this monograph corresponds directly to the live open-source <strong>S3-Hive</strong> workspace (<code>crates/s3-fly-core</code> through <code>crates/s3-fly-desktop</code>) and its companion specification <code>PROTOCOL.md</code>.</p>
   <p>Set in Georgia and SF Mono on US Trade trim (7 &times; 9.1875 inches). All realistic-hardware architecture diagrams are authored as editable Excalidraw v2 scenes (<code>docs/diagrams/*.excalidraw</code>) alongside crisp vector SVGs and 300-DPI quantitative telemetry charts generated directly from S3-Hive's mathematical models.</p>
 
-  <h2>About the Cover Animal — <em>Apis mellifera</em></h2>
+  <h2>About the Cover Animal: <em>Apis mellifera</em></h2>
   <div class="colophon-animal">
     <img src="assets/cover_honeybee.jpg" alt="Western Honeybee" />
     <div>
-      <p style="margin:0 0 6pt 0">The animal on the cover of <em>Designing Bio-Distributed Object Storage</em> is the western honeybee (<em>Apis mellifera</em>), one of nature's most celebrated masters of decentralized storage, fault tolerance, and leaderless coordination.</p>
-      <p style="margin:0">Contrary to popular myth, a honeybee hive has no central boss or single point of failure. Despite her royal name, a queen bee issues zero commands: she neither routes foragers nor assigns cells. Every storage, foraging, repair, and defense decision emerges organically from local peer-to-peer signals—waggle dances, pheromone gradients, and wax-cell inspection. Hexagonal honeycomb minimizes structural overhead while maximizing volume, much like Reed-Solomon erasure coding over GF(2<sup>8</sup>) maximizes survival per gigabyte of disk.</p>
+      <p style="margin:0 0 6pt 0">The animal on the cover of <em>Designing Bio-Distributed Object Storage</em> is the western honeybee (<em>Apis mellifera</em>), one of nature's sharpest builders of fault-tolerant, leaderless storage.</p>
+      <p style="margin:0">Despite the royal title, a beehive has no boss. The queen bee never sends out orders, never routes foragers, and never assigns wax cells. Every decision about where to store food, when to patch a broken cell, and how to defend the nest comes from simple local peer signals: waggle dances, scent trails, and quick inspections. Hexagonal comb packs the most storage space into the least wax, just like Reed-Solomon coding over GF(2<sup>8</sup>) packs the highest survival odds into the least extra disk space.</p>
     </div>
   </div>
 
-  <h2>How to Read the Code &amp; Diagrams</h2>
-  <p>Throughout the book, four visual callout conventions highlight key engineering ideas: <strong>Real-World Analogies</strong> (warm amber) connect abstract distributed-systems math to tactile intuition; <strong>Clever Engineering</strong> boxes (cobalt blue) spotlight non-obvious production tricks inside the Rust codebase; <strong>Security &amp; Failure Warnings</strong> (crimson) document honest threat boundaries and failure modes; and <strong>Engineering Notes</strong> (slate) supply cross-references and operational tips.</p>
+  <h2>How to Read This Book</h2>
+  <p>You don't need a PhD in distributed systems to enjoy these chapters. Every technical section starts with a plain-English picture of what's happening and why it matters before showing the math or Rust code. Four callout boxes guide you along the way: <strong>Real-World Analogies</strong> (warm amber) connect tricky ideas to everyday life; <strong>Clever Engineering</strong> boxes (blue) highlight smart little tricks from the real codebase; <strong>Security &amp; Failure Warnings</strong> (crimson) point out honest limits and edge cases; and <strong>Engineering Notes</strong> (slate) give quick tips and cross-references.</p>
 </section>
 
 <!-- 4. PREFACE -->
@@ -851,23 +851,23 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
     <div class="ch-label">PREFACE</div>
     <h1 class="ch-title">What If Nature Designed Amazon S3?</h1>
   </div>
-  <p class="body-p">Modern personal and team storage sits trapped between two uncomfortable extremes. On one side stand hyperscale cloud providers—Amazon S3, iCloud, Google Drive—offering remarkable durability and convenience, but charging perpetual monthly rent while holding the keys to your metadata, indexing your family photos, and locking your history behind proprietary APIs. On the other side sit external USB hard drives and single-box home NAS appliances: private and cheap, until a spilled coffee, silent disk bit-rot, lightning surge, or ransomware script wipes out ten years of irreplaceable memories in a single afternoon.</p>
-  <p class="body-p">This book is the complete engineering blueprint of <strong>S3-Hive</strong>: a ground-up, 100% pure-Rust distributed object store designed to shatter that false dichotomy. Instead of building a fragile master-worker cluster that requires a dedicated SRE team, S3-Hive takes inspiration from a living biological colony—specifically a decentralized beehive operating across the real hardware people already own: MacBooks, Mac Studios, Linux NAS towers, iPhones, and optional penny-per-gigabyte encrypted cloud witness buckets.</p>
+  <p class="body-p">Saving your files today usually leaves you with two bad choices. Option one is renting space from a giant cloud provider like Amazon S3, iCloud, or Google Drive. Your files stay safe and easy to reach, but you pay monthly rent forever, hand over your metadata, and trust someone else's servers with decades of family photos and private documents. Option two is buying an external USB drive or a single home NAS box. It's private and cheap right up until a spilled coffee, a dead drive controller, silent disk corruption, or a ransomware bug wipes everything out in one afternoon.</p>
+  <p class="body-p">This book walks you through <strong>S3-Hive</strong>, a 100% pure-Rust object store built to give you a third option. Instead of relying on a single fragile leader server or a team of datacenter operators, S3-Hive works like a living beehive spread across the real machines people already own: MacBooks, Mac Studios, Linux NAS boxes, iPhones, and optional penny-per-gigabyte encrypted cloud buckets.</p>
 
   <h2 class="sec-h2">Who Should Read This Book</h2>
-  <p class="body-p">Whether you are a distributed-systems engineer fascinated by erasure coding and CRDTs, a Rust programmer building high-throughput async services and native GPU desktop interfaces, a security architect designing zero-knowledge consumer cryptography, or a curious builder who simply wants to understand what truly happens beneath the hood of an eleven-nines object store, this monograph was written for you. Every chapter begins with an accessible, memorable real-world analogy before descending all the way down to exact Rust data structures, byte-level wire headers, and closed-form probability proofs.</p>
+  <p class="body-p">This book is written for two groups of readers at the same time. If you're a curious builder or a less-technical reader who just wants to understand how modern cloud storage, encryption, and self-healing systems actually work, you can follow every chapter's stories, analogies, and visual diagrams without getting stuck on jargon. And if you're a systems engineer or Rust developer, you won't miss a single detail: every chapter goes straight down to the real structs, byte layouts, probability proofs, and working code from the repository.</p>
 
   <h2 class="sec-h2">How This Book Is Organized</h2>
   <ul class="body-list">
-    <li><strong>Part I — Foundations of a Living Storage Organism (Chapters 1–4):</strong> Introduces leaderless colony architecture, Galois Field GF(2<sup>8</sup>) striped Reed-Solomon erasure coding with O(1) video range seeking, honest correlated-failure Markov &amp; Poisson-Binomial durability math, and crash-safe <code>fsync</code> shard persistence backed by embedded ACID <code>redb</code> and Hybrid Logical Clocks.</li>
-    <li><strong>Part II — Zero-Knowledge Cryptography &amp; Peer-to-Peer Swarms (Chapters 5–8):</strong> Dissects S3-Hive's three strict privacy lanes (Common, Private Vault, Local Only), 16-word Argon2id key derivation, forward-secret key epoch rotation on member revocation, NAT-traversing <code>iroh</code> QUIC v2 binary framing, and zero-knowledge S3 Cloud Witnesses that break correlated house-outage failures.</li>
-    <li><strong>Part III — Biological Intelligence, Hardware Empathy &amp; Self-Healing (Chapters 9–12):</strong> Explores pheromone-weighted Rendezvous placement, speculative hedged quorum reads that cancel sleeping-laptop stragglers, live OS hardware probing and autonomous Youth Migration off aging SSDs, Byzantine quarantine, LEDBAT-paced Macrophages, the Ransomware Delete Shield, and online UCB1 multi-armed bandit optimization.</li>
-    <li><strong>Part IV &amp; Appendices (Chapters 13–14, Appendices A–D):</strong> Builds a conflict-free 3-way BLAKE3 Dropbox-style local folder sync daemon, a drop-in AWS S3 REST XML gateway (<code>aws s3</code>, <code>restic</code>, <code>rclone</code>), a 60 FPS Apple Metal native desktop UI in Rust + GPUI, and complete operational API, Docker chaos-testing, threat-model, and glossary references.</li>
+    <li><strong>Part I: Foundations of a Living Storage Organism (Chapters 1 to 4).</strong> Explains why leaderless hives work, how 4 MiB striped Reed-Solomon coding lets you skip straight to minute 28 of a 4K video, why naive durability math can fool you when laptops sleep, and how S3-Hive keeps disks safe through power cuts using <code>fsync</code>, ACID <code>redb</code>, and Hybrid Logical Clocks.</li>
+    <li><strong>Part II: Zero-Knowledge Cryptography &amp; Peer-to-Peer Swarms (Chapters 5 to 8).</strong> Covers the three strict privacy lanes (Common, Private Vault, and Local Only), 16-word Argon2id recovery keys, instant key rotation when a device is revoked, peer-to-peer <code>iroh</code> QUIC connections that punch through home routers, and zero-knowledge S3 Cloud Witnesses that keep your files online while laptops sleep.</li>
+    <li><strong>Part III: Biological Intelligence, Hardware Empathy &amp; Self-Healing (Chapters 9 to 12).</strong> Shows how pheromone-weighted placement and hedged reads cancel slow peers mid-flight, how live OS probes move files off aging or worn-out drives before they fail, how the immune system stops bit-rot and ransomware delete storms, and how a small UCB1 bandit tunes settings safely with automatic rollbacks.</li>
+    <li><strong>Part IV &amp; Appendices (Chapters 13 to 14, Appendices A to D).</strong> Walks through Dropbox-style 3-way local folder sync that never loses offline edits, full AWS S3 XML compatibility for <code>aws s3</code>, <code>restic</code>, and <code>rclone</code>, a 60 FPS Apple Metal desktop UI in Rust + GPUI, plus complete API references, Docker chaos labs, threat tables, and a plain-English glossary.</li>
   </ul>
 
   <div class="callout callout-note">
     <div class="callout-hdr">Companion Repository &amp; Live 5-Node Docker Lab</div>
-    <p>All 7 Rust crates, editable Excalidraw architecture diagrams (<code>docs/diagrams/*.excalidraw</code>), animated protocol visuals, and the 22-check live 5-container Docker E2E chaos suite live together in the S3-Hive repository. You can boot a live multi-zone cluster in seconds with <code>docker compose up -d --build</code> or launch the native Apple Metal desktop app with <code>cargo run -p s3-fly-desktop</code>.</p>
+    <p>Every Rust crate, editable Excalidraw diagram (<code>docs/diagrams/*.excalidraw</code>), animated visual, and 22-check Docker chaos test suite lives right in the S3-Hive repository. You can spin up a live 5-node cluster in seconds with <code>docker compose up -d --build</code>, or open the native Apple Metal desktop app with <code>cargo run -p s3-fly-desktop</code>.</p>
   </div>
 </section>
 
@@ -917,7 +917,7 @@ def render_block(blk, ch_id: str, counters: dict, figures: list) -> str:
         paras = "".join(f"<p>{inline_md(par.strip())}</p>" for par in cbody.split("\n\n") if par.strip())
         return (
             f'<div class="callout callout-{ctype}">'
-            f'<div class="callout-hdr">{badge} — {html.escape(ctitle)}</div>'
+            f'<div class="callout-hdr">{badge}: {html.escape(ctitle)}</div>'
             f'{paras}</div>'
         )
     if kind == "code":
@@ -1017,7 +1017,7 @@ def build_html(chapters: list, page_map: dict) -> tuple[str, list]:
         ep_html = ""
         if ch.get("epigraph"):
             q, attr = ch["epigraph"]
-            ep_html = f'<blockquote class="epigraph">&ldquo;{html.escape(q)}&rdquo;<span class="attr">&mdash; {html.escape(attr)}</span></blockquote>'
+            ep_html = f'<blockquote class="epigraph">&ldquo;{html.escape(q)}&rdquo;<span class="attr">{html.escape(attr)}</span></blockquote>'
         sum_html = f'<div class="ch-summary">{inline_md(ch["summary"])}</div>' if ch.get("summary") else ""
 
         counters = {"h2": 0, "fig": global_counters["fig"]}

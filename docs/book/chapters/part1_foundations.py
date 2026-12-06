@@ -1,6 +1,6 @@
 """
 Part I: Foundations of a Living Storage Organism
-Chapters 1–4 of "Designing Bio-Distributed Object Storage: Inside S3-Hive"
+Chapters 1 to 4 of "Designing Bio-Distributed Object Storage: Inside S3-Hive"
 """
 
 from book_schema import (
@@ -36,116 +36,155 @@ def _chapter_1() -> dict:
             "Leslie Lamport, 1987",
         ),
         "summary": (
-            "Personal data today is trapped between perpetual cloud rent and "
-            "fragile single drives. This chapter introduces S3-Hive's leaderless, "
-            "bio-distributed architecture—explaining why honeybee colonies survive "
-            "damage without a central boss, how S3-Hive maps biological defense "
-            "mechanisms onto seven Rust crates, and what happens millisecond by "
-            "millisecond during a PutObject and GetObject request."
+            "Personal files today are stuck between endless cloud rent and "
+            "fragile single drives. This chapter introduces S3-Hive's "
+            "leaderless, bio-distributed design: why real honeybee colonies "
+            "survive damage without a central boss, how biological defenses "
+            "map cleanly onto seven Rust crates, and what happens millisecond "
+            "by millisecond during a PutObject and GetObject request."
         ),
         "blocks": [
             h2("The Cloud Rent Trap and the Fragile USB Drive"),
             p(
-                "Every engineer, photographer, and small team eventually runs "
-                "headfirst into an uncomfortable storage dilemma. On one side sits "
-                "hyperscale cloud object storage—Amazon S3, Cloudflare R2, Google "
-                "Cloud Storage, or consumer suites like iCloud and Google One. These "
-                "services deliver genuine engineering miracles: your files survive "
-                "dead drives, rack fires, and regional storms behind a clean HTTP "
-                "API. Yet the price of admission is perpetual rent, opaque egress "
-                "metering, unilateral account-suspension risk, and trusting a third "
-                "party's datacenter with decades of private photos, source trees, "
-                "and financial records. Stop paying the monthly invoice, and your "
-                "digital memory evaporates."
+                "If you've ever tried to keep ten years of family photos, kids' "
+                "videos, or side-project backups safe, you've probably bumped "
+                "into the same frustrating trade-off. On one side sit the giant "
+                "cloud object stores: Amazon S3, Cloudflare R2, Google Cloud "
+                "Storage, plus consumer plans like iCloud and Google One."
             ),
             p(
-                "On the other side sits the sleek 4 TB NVMe USB drive perched beside "
-                "your laptop. You buy it once, pay zero rent, enjoy sub-millisecond "
-                "local throughput, and retain complete physical sovereignty over "
-                "every byte. Unfortunately, that drive is also a single point of "
-                "catastrophic failure. One knocked-over coffee mug, one silent NAND "
-                "controller seizure, one unnoticed bit-flip after three winters in a "
-                "drawer, or one apartment burglary turns an irreplaceable archive "
-                "into silence. Buying a second USB drive and promising yourself to "
-                "run `rsync` every Sunday evening is not an architecture; it is a "
-                "chore that quietly decays until the afternoon you actually need it."
+                "Credit where it's due: those services pull off real engineering "
+                "magic. Your files survive dead drives, rack fires, and regional "
+                "outages behind a clean HTTP API. The catch is that you never "
+                "actually own the shelf your memories sit on. You pay rent "
+                "forever, deal with surprise download fees, live with the risk "
+                "of an automated account lockout, and hand private photos and "
+                "financial records to someone else's data center. Stop paying "
+                "the monthly bill, and your digital history vanishes."
             ),
             p(
-                "Wait—look around the room and the homes of the people you already "
-                "trust. Between your Mac Studio, your partner's MacBook Pro, a quiet "
-                "Linux NAS tucked in a closet, a parent's desktop across town, and "
-                "perhaps a $4-per-month encrypted bucket on Backblaze B2 or Hetzner, "
-                "you already own terabytes of idle, high-speed solid-state storage "
-                "spread across multiple physical failure domains. Why can't those "
-                "everyday machines pool their spare capacity into a private, "
-                "S3-compatible storage fabric that matches cloud durability without "
-                "surrendering ownership?"
+                "So maybe you swing the other way and buy a sleek 4 TB NVMe USB "
+                "drive to sit next to your laptop. You pay once, enjoy blazing "
+                "local speed, and keep physical control over every single byte. "
+                "Unfortunately, a single drive is one unlucky afternoon away "
+                "from silence."
             ),
             p(
-                "Classical distributed storage systems—HDFS, Ceph, GlusterFS, and "
-                "traditional enterprise object stores—struggled on personal hardware "
-                "for three deeply structural reasons. First, they assumed homogeneous, "
-                "always-on rack servers bolted to redundant power feeds and static "
-                "LAN subnets, whereas real personal fleets mix 24/7 desktops with "
-                "laptops that sleep in backpacks and phones suspended by iOS after "
-                "thirty seconds. Second, they relied on a central metadata boss "
-                "(a NameNode, monitor quorum, or Raft leader) that stalls writes "
-                "the moment the designated leader goes offline or splits across a "
-                "home NAT boundary. Third, they treated security as a flat perimeter "
-                "rather than allowing friends and family to share storage hardware "
-                "while keeping personal vaults cryptographically unreadable to one "
-                "another."
+                "One knocked-over mug of coffee, one dead NAND controller, one "
+                "quiet bit-flip after three winters in a desk drawer, or one "
+                "apartment burglary can wipe out an irreplaceable archive. "
+                "Buying a second USB drive and promising yourself you'll run "
+                "`rsync` every Sunday night isn't a real storage architecture. "
+                "It's a chore that quietly gets skipped until the exact day you "
+                "wish you hadn't."
+            ),
+            p(
+                "Now pause and look around your home, and the homes of people "
+                "you already trust. Between your Mac Studio, your partner's "
+                "MacBook Pro, a quiet Linux NAS tucked in a closet, a parent's "
+                "desktop across town, and maybe a $4-per-month encrypted bucket "
+                "on Backblaze B2 or Hetzner, you already own terabytes of idle "
+                "flash storage spread across multiple buildings. Why can't those "
+                "everyday machines pool their spare space into a private, "
+                "S3-compatible fabric that matches cloud durability without "
+                "giving up ownership?"
+            ),
+            h3("Plain-English Intuition: What Even Is Object Storage?"),
+            p(
+                "Before we dive under the hood, let's demystify one bit of "
+                "jargon. If you're used to folders on a Mac or Windows PC, "
+                "\"object storage\" sounds fancier than it really is. Think of "
+                "it like a giant coat check with labeled claim tickets."
+            ),
+            p(
+                "Instead of managing raw hard-drive blocks yourself, you hand "
+                "the system a file (an **object**) along with a collection name "
+                "(a **bucket**, like `family-photos`) and a label (a **key**, "
+                "like `2026/kyoto-4k.mp4`). Because Amazon S3 popularized a "
+                "simple HTTP language for putting and getting those labeled "
+                "items, thousands of tools (`aws s3`, `restic`, `rclone`, photo "
+                "apps, and web browsers) already know how to talk to it. Build "
+                "a system that speaks S3, and all those tools work right out of "
+                "the box without caring how the pieces are scattered behind the "
+                "curtain."
+            ),
+            p(
+                "So why didn't classic distributed filesystems like HDFS, Ceph, "
+                "or GlusterFS already solve this for home gear? They ran into "
+                "three built-in assumptions that fall apart outside a server "
+                "room:"
+            ),
+            bullets(
+                [
+                    "**They expect identical 24/7 rack servers.** Enterprise "
+                    "clusters assume bolted-down machines on backup power and "
+                    "static local networks. Real personal fleets mix always-on "
+                    "desktops with laptops that sleep in backpacks and phones "
+                    "that iOS freezes thirty seconds after you lock the screen.",
+                    "**They rely on a central metadata boss.** A NameNode, "
+                    "monitor quorum, or Raft leader works great in a wired rack, "
+                    "but it stalls writes the moment that designated leader "
+                    "sleeps or gets cut off behind a home router.",
+                    "**They assume everyone shares one trust perimeter.** "
+                    "Friends and family want to pool spare disk space without "
+                    "letting each other peek inside private tax folders or "
+                    "personal photo vaults.",
+                ]
             ),
             h2("The Myth of the Queen Boss"),
             p(
-                "When software engineers reach for a biological metaphor for "
-                "distributed systems, they often picture a beehive as a strict "
-                "corporate hierarchy: a regal Queen issuing commands from the center "
-                "of the comb while obedient worker bees execute her schedule. "
-                "Entomologists have known for decades that this mental model is "
-                "completely backwards. In *Apis mellifera*, the queen is a "
-                "reproductive specialist, not a CEO, scheduler, or Raft leader. She "
-                "never dispatches foragers to clover fields, never assigns nurses to "
-                "brood cells, never allocates wax storage chambers, and never "
-                "mediates consensus when the colony chooses a new nesting cavity."
+                "When engineers borrow a metaphor from a beehive, they usually "
+                "picture a tiny corporate office: a royal Queen issuing orders "
+                "from the center while obedient worker bees follow her to-do "
+                "list. Biologists have known for decades that this picture is "
+                "completely backwards."
             ),
             p(
-                "A beehive stays alive for years across harsh winters, predatory "
-                "raids, and crushed combs precisely because **no single bee holds a "
-                "monopoly on coordination**. Every worker follows simple, local "
-                "feedback rules—depositing pheromone gradients along productive "
-                "trails, inspecting damaged wax cells and rebuilding them on sight, "
-                "quarantining diseased brood, and advertising discoveries through "
-                "local peer-to-peer waggle dances. Remove ten percent of the bees "
-                "at random and the colony does not pause for a leader election; it "
-                "rebalances load within minutes and repairs the damaged comb "
-                "automatically."
+                "In a real honeybee colony (*Apis mellifera*), the queen is a "
+                "reproductive specialist, not a CEO, scheduler, or Raft leader. "
+                "She never dispatches foragers to clover fields, never assigns "
+                "nurse bees to brood cells, never decides where honey gets "
+                "stored, and never breaks ties when the colony picks a new nest."
+            ),
+            p(
+                "A beehive survives freezing winters, predator raids, and "
+                "crushed comb for one big reason: **no single bee holds a "
+                "monopoly on coordination**. Every worker follows simple local "
+                "rules. Bees leave pheromone trails along productive routes, "
+                "patch cracked wax cells on sight, quarantine sick brood, and "
+                "share discoveries through local peer-to-peer waggle dances. "
+                "Remove ten percent of the bees at random and the hive doesn't "
+                "freeze for a leader election; it shifts load within minutes "
+                "and repairs the comb on its own."
             ),
             analogy(
-                "Stigmergy: Coordination Through Shared State, Not Central Command",
-                "Biologists call this coordination pattern *stigmergy*—indirect "
-                "communication mediated by modifications left in the shared "
-                "environment rather than top-down orders from a boss.\n\n"
-                "In S3-Hive, every participating machine is an autonomous peer "
-                "running the exact same Rust binary (`HiveOrganism`). There is no "
-                "dedicated master server to provision, patch, or failover. When a "
-                "peer heals a rotted shard, migrates data off an aging SSD, or "
-                "detects a slow link, it updates local state—pheromone latency "
-                "scores, trust scores, and Hybrid Logical Clock (HLC) catalog "
-                "records—and gossips compact Merkle deltas to its neighbors. Order "
-                "emerges from mathematics and local feedback loops rather than a "
-                "fragile throne.",
+                "Stigmergy: Coordination Through Shared State, Not a Central Boss",
+                "Biologists call this pattern *stigmergy*: indirect coordination "
+                "through small changes left in the shared environment rather "
+                "than top-down orders from a manager.\n\n"
+                "In S3-Hive, every participating machine runs the exact same "
+                "Rust binary (`HiveOrganism`). There is no dedicated master "
+                "server to baby-sit, patch, or fail over. When a peer heals a "
+                "rotted shard, moves data off an aging SSD, or notices a slow "
+                "link, it updates local state (pheromone latency scores, trust "
+                "scores, and Hybrid Logical Clock catalog records) and gossips "
+                "tiny Merkle deltas to its neighbors. Order grows out of math "
+                "and local feedback loops instead of a fragile throne.",
             ),
             p(
-                "Even S3-Hive's internal role enum makes this leaderless philosophy "
-                "explicit. Inside `crates/s3-fly-core/src/types.rs`, the variant "
-                "`HiveRole::QueenOwner` is deliberately documented as a *local* "
-                "device perspective—meaning \"the human currently sitting at this "
-                "machine\"—rather than a global cluster monarch. Every trusted "
-                "member's device sees itself locally as `Colony Bee (This Device)` "
-                "and its peers as `Colony Bee (Peer Member)`, while invited visitors "
-                "receive revocable `Pollinator` passes scoped strictly to shared "
-                "`Common` spaces."
+                "Even S3-Hive's internal role enum spells this leaderless design "
+                "out in plain sight. In `crates/s3-fly-core/src/types.rs`, the "
+                "variant `HiveRole::QueenOwner` is explicitly documented as a "
+                "*local* perspective (meaning \"the human sitting at this "
+                "keyboard right now\"), never a global boss of the cluster."
+            ),
+            p(
+                "Every trusted member's machine sees itself locally as `Colony "
+                "Bee (This Device)` and its peers as `Colony Bee (Peer Member)`. "
+                "Meanwhile, invited guests receive revocable `Pollinator` passes "
+                "that can touch shared `Common` spaces only, keeping private "
+                "vaults and local-only files completely invisible. Listing 1-1 "
+                "shows the exact Rust code enforcing those three privacy lanes."
             ),
             code(
                 "rust",
@@ -193,33 +232,35 @@ impl ViewerContext {
             ),
             warning(
                 "Why Central Metadata Leaders Break on Home and Edge Hardware",
-                "Consensus protocols like Raft and Paxos are magnificent inside a "
-                "wired datacenter where three or five dedicated servers maintain "
-                "99.99% uptime and sub-millisecond links. Deploy a 3-node Raft "
+                "Consensus protocols like Raft and Paxos shine inside a wired "
+                "data center where three or five dedicated servers maintain "
+                "99.99% uptime over sub-millisecond links. Put a 3-node Raft "
                 "metadata cluster across a Mac Studio, a MacBook Pro, and a "
-                "friend's Linux box over residential broadband, however, and you "
-                "inherit a miserable operational trap: the moment two nodes sleep "
-                "or a home router reboots, the entire filesystem freezes—refusing "
-                "even local writes to your own SSD!\n\n"
-                "S3-Hive deliberately chooses an AP-leaning, causally ordered CRDT "
-                "catalog (Hybrid Logical Clocks + Merkle delta gossip over `redb`) "
-                "paired with immutable, content-addressed BLAKE3 shards. Every "
-                "healthy peer can accept local mutations, verify shard integrity "
-                "cryptographically without asking a boss, and converge cleanly "
-                "when disconnected peers wake up.",
+                "friend's Linux box over home broadband, though, and you walk "
+                "straight into a miserable trap: the second two nodes go to "
+                "sleep or a home router reboots, the whole filesystem freezes "
+                "and refuses even local writes to your own SSD!\n\n"
+                "S3-Hive deliberately picks an AP-leaning, causally ordered "
+                "CRDT catalog (Hybrid Logical Clocks plus Merkle delta gossip "
+                "backed by `redb`) paired with immutable, content-addressed "
+                "BLAKE3 shards. Any healthy peer can accept local updates, "
+                "check shard integrity cryptographically without asking a "
+                "boss, and sync up cleanly once sleeping peers wake back up.",
             ),
             h2("From Biology to Rust: Anatomy of a Seven-Crate Organism"),
             p(
-                "Translating biological resilience into production systems software "
-                "requires ruthless engineering discipline. Metaphors do not protect "
-                "bytes; finite fields, authenticated encryption, atomic filesystem "
-                "renames, and bounded memory pools do. Figure 1-1 illustrates the "
-                "complete physical and logical topology of an S3-Hive mesh—from "
-                "standard S3 clients (`aws s3`, `restic`, `rclone`, browsers) and "
-                "the native 60fps Metal GPUI desktop application down through the "
-                "local organism engine and out across a heterogeneous multi-zone "
-                "colony of personal Macs, Linux NAS boxes, and offsite encrypted "
-                "Cloud Witnesses."
+                "Nature makes a great teacher, but metaphors alone don't rescue "
+                "corrupted vacation videos. Real reliability takes finite-field "
+                "math, authenticated encryption, crash-safe filesystem renames, "
+                "and tight memory limits."
+            ),
+            p(
+                "Figure 1-1 lays out the whole S3-Hive hardware mesh from top "
+                "to bottom. Standard S3 clients (`aws s3`, `restic`, `rclone`, "
+                "and web browsers) and the native 60fps Metal GPUI desktop app "
+                "talk to the local organism engine, which spreads encrypted "
+                "shards across personal Macs, Linux NAS boxes, and offsite "
+                "encrypted Cloud Witnesses."
             ),
             fig(
                 "../diagrams/01-system-architecture.svg",
@@ -227,40 +268,43 @@ impl ViewerContext {
                 "wide",
             ),
             p(
-                "Notice in Figure 1-1 how S3-Hive refuses to treat every device as "
-                "an identical rack server. The Mac Studio in Zone A carries a 100% "
-                "baseline hardware weight (`DeviceClass::MacDesktop`) on continuous "
-                "AC power; the Home Linux NAS in Zone B carries 96% weight across "
-                "NVMe drives; the fresh MacBook Pro M4 in Zone C acts as a high-"
-                "trust `Youth Target` even though its lid closes at night; the "
-                "offsite Cloud Witness stores strictly opaque `.shard` blobs over "
-                "standard AWS SigV4 without ever seeing plaintext keys or metadata; "
-                "and the iPhone PWA participates as `ClientOnly` (`storage_eligible "
-                "= false`), browsing and uploading seamlessly while holding zero "
-                "durability-critical erasure shards."
+                "Take a close look at the devices in Figure 1-1: S3-Hive never "
+                "pretends every gadget is an identical rack server. The Mac "
+                "Studio in Zone A sits on continuous wall power with a 100% "
+                "hardware weight (`DeviceClass::MacDesktop`), while the Home "
+                "Linux NAS in Zone B carries a 96% weight over fast NVMe drives."
+            ),
+            p(
+                "Meanwhile, the fresh MacBook Pro M4 in Zone C serves as a "
+                "high-trust `Youth Target` even though its lid closes at night. "
+                "The offsite Cloud Witness stores strictly opaque `.shard` "
+                "blobs over standard AWS SigV4 without ever seeing plaintext "
+                "keys or filenames. And the iPhone PWA joins as `ClientOnly` "
+                "(`storage_eligible = false`), so you can browse and upload "
+                "from your pocket without trusting a phone with durability-critical "
+                "shards."
             ),
             clever(
                 "Why Phones Are Explicitly Excluded From Holding Erasure Shards",
-                "Mobile operating systems aggressively freeze background sockets "
-                "and daemons roughly 30 seconds after the user locks the screen. "
-                "If a distributed store assigns Reed-Solomon shards to an iPhone "
-                "or Android handset, the swarm suffers constant false-dead alarms, "
-                "wasted repair storms, and failed read quorums every time someone "
-                "slips their phone into a pocket.\n\n"
+                "Mobile operating systems aggressively freeze background "
+                "sockets and processes about 30 seconds after you lock the "
+                "screen. If a storage swarm assigns Reed-Solomon shards to an "
+                "iPhone or Android phone, the cluster suffers endless false "
+                "alarms, wasted repair traffic, and broken reads every time "
+                "someone slips their phone into a pocket.\n\n"
                 "In `crates/s3-fly-core/src/device.rs`, `DeviceClass::Phone` "
                 "therefore sets `default_storage_eligible() -> false` and "
                 "`uptime_score = 0.35`. Both `select_placement_nodes` and "
                 "`compute_realistic_durability_report` filter strictly on "
-                "`NodeInfo::is_storage_eligible()`, guaranteeing that mobile "
-                "devices act as first-class clients without poisoning cluster "
+                "`NodeInfo::is_storage_eligible()`, giving mobile devices "
+                "first-class client access without poisoning the cluster's "
                 "durability math.",
             ),
             p(
-                "Every biological subsystem in S3-Hive maps one-to-one onto a "
-                "concrete, testable distributed systems algorithm. Table 1-1 "
-                "summarizes this complete translation layer so you can navigate "
-                "the rest of the book without ever wondering where an analogy ends "
-                "and the code begins."
+                "Every biological idea in S3-Hive maps one-to-one onto a "
+                "concrete, testable algorithm in Rust. Table 1-1 serves as your "
+                "decoder ring for the rest of the book so you always know where "
+                "the biology ends and the code begins."
             ),
             table(
                 "Table 1-1: Biological-to-Distributed-Systems Architecture Mapping in S3-Hive",
@@ -322,13 +366,13 @@ impl ViewerContext {
                 ],
             ),
             p(
-                "To keep compilation fast, unit tests deterministic, and security "
-                "boundaries auditable, S3-Hive is organized as a Cargo workspace of "
-                "seven strictly layered Rust crates (Rust 2021 edition, resolver "
-                "v2). Pure mathematical and cryptographic algorithms live at the "
-                "bottom with zero networking or filesystem side effects; I/O, "
-                "networking, HTTP XML translation, and GPU rendering stack cleanly "
-                "above them. Table 1-2 maps all seven crates in dependency order."
+                "To keep builds snappy, unit tests deterministic, and security "
+                "boundaries easy to audit, S3-Hive splits cleanly into a Cargo "
+                "workspace of seven layered Rust crates (Rust 2021 edition, "
+                "resolver v2). Pure math and cryptography sit at the base with "
+                "zero disk or network side effects, while persistence, "
+                "networking, S3 XML translation, and GPU rendering stack neatly "
+                "on top. Table 1-2 lists all seven crates in dependency order."
             ),
             table(
                 "Table 1-2: The Seven Workspace Crates of S3-Hive",
@@ -380,14 +424,15 @@ impl ViewerContext {
             ),
             p(
                 "At runtime, `HiveOrganism` in `crates/s3-fly-swarm/src/organism.rs` "
-                "is the beating heart that wires the lower four crates together. "
-                "Notice in Listing 1-2 how lock contention is carefully minimized: "
-                "the peer table and Merkle peer-digest cache use lock-sharded "
+                "is the heart that wires the lower four crates together. Look at "
+                "Listing 1-2 and notice how carefully it avoids lock bottlenecks: "
+                "the peer directory and Merkle digest cache live inside sharded "
                 "`DashMap`s, hot operational counters (`stripe_size`, "
                 "`repair_budget_bytes_per_sec`, `total_heals`, "
-                "`total_gc_reclaimed_bytes`) use lock-free `AtomicU64`/`AtomicUsize`, "
-                "and rarely mutated control structures (`personal_vault`, "
-                "`pollinator_passes`, `s3_witnesses`) use fast `parking_lot::RwLock`s."
+                "`total_gc_reclaimed_bytes`) use lock-free `AtomicU64` and "
+                "`AtomicUsize` values, and rarely edited settings "
+                "(`personal_vault`, `pollinator_passes`, `s3_witnesses`) sit "
+                "behind fast `parking_lot::RwLock`s."
             ),
             code(
                 "rust",
@@ -427,72 +472,87 @@ impl ViewerContext {
             ),
             h2("Life of a PutObject and GetObject Request"),
             p(
-                "Architectural diagrams are comforting, but the true character of a "
-                "storage system reveals itself only when you trace a single request "
-                "from TCP socket to NAND flash—and ask what breaks if any component "
-                "crashes halfway through. Let us trace both a `PutObject` write and "
-                "a `GetObject` read across a live 10-peer `RS(6, 4)` hive."
+                "Architecture boxes always look calm on a whiteboard. You only "
+                "really know how a storage system behaves when you follow one "
+                "real request from the network socket down to NAND flash, and "
+                "ask what breaks if a peer crashes right in the middle."
+            ),
+            p(
+                "Let's trace both a `PutObject` upload and a `GetObject` "
+                "download across a live 10-peer `RS(6, 4)` hive. If terms like "
+                "\"stripe\" or \"Reed-Solomon\" still feel a little hazy right "
+                "now, don't worry: just think of slicing a big video into 4 MiB "
+                "chunks and turning each chunk into 10 coded puzzle pieces where "
+                "any 6 pieces rebuild the chunk. We'll unpack all of the math "
+                "in Chapter 2."
             ),
             h3("Tracing PutObject: From HTTP Socket to Durable Multi-Zone Quorum"),
             p(
-                "Suppose a photographer runs `aws s3 cp kyoto-4k.mp4 "
-                "s3://family-photos/2026/kyoto-4k.mp4` targeting their local "
-                "S3-Hive node on port `9000`. The payload is 16 MiB. Here is the "
-                "exact pipeline executed inside the organism:"
+                "Say a photographer runs `aws s3 cp kyoto-4k.mp4 "
+                "s3://family-photos/2026/kyoto-4k.mp4` against their local "
+                "S3-Hive node on port `9000`. The video is 16 MiB. Here's "
+                "exactly what happens inside the organism, stage by stage:"
             ),
             bullets(
                 [
-                    "**Stage 1 — Ingress, T-Cell Rate Limiting & SigV4 Auth (~0.1–0.3 ms):** "
+                    "**Stage 1: Ingress, T-Cell Rate Limiting, and SigV4 Auth (~0.1 to 0.3 ms).** "
                     "`s3-fly-server`'s Axum router (`s3_object_dispatch`) checks "
-                    "`ImmuneSystem::check_rate_limit(&client)` against the client's "
-                    "token bucket (returning HTTP `429 SlowDown` under flood pressure) "
-                    "and validates AWS Signature V4 (`verify_sigv4_header`) or "
-                    "presigned query signatures in constant time (`ct_eq_str`).",
-                    "**Stage 2 — Lane Isolation & Key Selection (~0.05 ms):** "
-                    "`HiveOrganism::put_object_scoped` loads `BucketConfig` from the "
-                    "in-memory `MetadataStore` read lock, enforces `Pollinator` write "
-                    "boundaries (guests can never write into `PrivateVault` or "
-                    "`LocalOnly`), allocates a `version_id` (`Uuid::new_v4()` if "
-                    "versioning is enabled, else `\"null\"`), and selects the right "
-                    "`SseKey` for the bucket's privacy lane and rotation `key_epoch`. "
-                    "For `PrivateVault` objects, the filename itself is encrypted with "
-                    "`PersonalVaultKey::encrypt_key` so peers never even learn what "
-                    "the file is named.",
-                    "**Stage 3 — 4 MiB Striping, AEAD & RS(6,4) Encoding (~3–8 ms/stripe):** "
-                    "The 16 MiB payload is sliced into four 4 MiB stripes "
-                    "(`DEFAULT_STRIPE_SIZE = 4 * 1024 * 1024`). Each stripe moves onto "
-                    "Tokio's blocking thread pool (`tokio::task::spawn_blocking`) so "
-                    "CPU-heavy cryptography never stalls async network I/O. Inside the "
-                    "worker thread, `sse_key.encrypt` seals the stripe with AES-256-GCM "
-                    "using a fresh CSPRNG 96-bit nonce and stripe-specific AAD "
-                    "`{bucket}/{key}/{version_id}#s={stripe_index}`, then "
-                    "`erasure::encode` splits the ciphertext into 6 data shards and 4 "
-                    "parity shards (`~699 KiB` each), computing ten BLAKE3-256 shard "
-                    "digests and a stripe Merkle root.",
-                    "**Stage 4 — Zone-Diverse HRW Placement & Parallel Scatter (~4–45 ms):** "
+                    "`ImmuneSystem::check_rate_limit(&client)` against that "
+                    "client's token bucket (returning HTTP `429 SlowDown` if "
+                    "someone floods the node) and verifies AWS Signature V4 "
+                    "(`verify_sigv4_header`) or presigned query signatures in "
+                    "constant time (`ct_eq_str`).",
+                    "**Stage 2: Lane Isolation and Key Selection (~0.05 ms).** "
+                    "`HiveOrganism::put_object_scoped` reads `BucketConfig` from "
+                    "the in-memory `MetadataStore` read lock, enforces "
+                    "`Pollinator` write limits (guests can never write into "
+                    "`PrivateVault` or `LocalOnly`), assigns a `version_id` "
+                    "(`Uuid::new_v4()` if versioning is on, otherwise `\"null\"`), "
+                    "and picks the right `SseKey` for the bucket's privacy lane "
+                    "and rotation `key_epoch`. For `PrivateVault` files, even "
+                    "the filename gets encrypted via `PersonalVaultKey::encrypt_key` "
+                    "so peers never learn what the file is called.",
+                    "**Stage 3: 4 MiB Striping, AEAD, and RS(6,4) Encoding (~3 to 8 ms/stripe).** "
+                    "The 16 MiB video gets sliced into four 4 MiB stripes "
+                    "(`DEFAULT_STRIPE_SIZE = 4 * 1024 * 1024`). Each stripe "
+                    "hops onto Tokio's blocking thread pool "
+                    "(`tokio::task::spawn_blocking`) so heavy crypto never "
+                    "stalls async network I/O. Inside that worker thread, "
+                    "`sse_key.encrypt` seals the stripe with AES-256-GCM using "
+                    "a fresh CSPRNG 96-bit nonce and stripe-specific AAD "
+                    "`{bucket}/{key}/{version_id}#s={stripe_index}`. Then "
+                    "`erasure::encode` splits the ciphertext into 6 data shards "
+                    "and 4 parity shards (`~699 KiB` each), computing ten "
+                    "BLAKE3-256 shard digests and a stripe Merkle root.",
+                    "**Stage 4: Zone-Diverse HRW Placement and Parallel Scatter (~4 to 45 ms).** "
                     "`select_placement_nodes` hashes the stripe key "
-                    "`{bucket}/{key}#{version_id}#s={stripe_index}` with weighted "
-                    "Highest Random Weight (HRW) Rendezvous hashing, picking distinct "
-                    "physical zones first (Pass 1) before filling remaining shard slots "
-                    "(Pass 2). All 10 shards dispatch concurrently via "
-                    "`FuturesUnordered` across local `DiskShardStore`, authenticated "
-                    "LAN `/_peer/shard/{hash}`, NAT-traversing `iroh` QUIC v2, and "
-                    "SigV4 Cloud Witness buckets. Each receiving disk verifies BLAKE3 "
-                    "on arrival and commits via `temp -> write_all -> sync_all -> rename`.",
-                    "**Stage 5 — Write Quorum Boundary & ACID Catalog Commit (~0.5–2 ms):** "
-                    "Look closely at the failure boundary in Listing 1-3: if all 10 "
-                    "peers succeed, great; if up to 4 peers time out, sleep, or hit "
-                    "HTTP `507 Insufficient Storage`, S3-Hive still succeeds as long as "
-                    "`successes >= profile.data_shards` (at least 6 shards persisted), "
-                    "recording empty `assigned_nodes` on the missing slots so the "
-                    "background Macrophage healer regenerates them onto healthy hosts! "
-                    "If fewer than 6 shards persist, `encode_and_scatter_stripe` aborts "
-                    "with `S3FlyError::QuorumUnavailable` (HTTP `503`) *before* "
-                    "touching the catalog—leaving zero torn metadata. Only after every "
-                    "stripe passes write quorum does `MetadataStore::put_object_meta` "
-                    "advance the local `HlcTimestamp`, commit atomically to `catalog.redb`, "
-                    "warm the L1 `HotCache` (if `<= 16 MiB`), and trigger async group "
-                    "replication for `Common` and `PrivateVault` lanes.",
+                    "`{bucket}/{key}#{version_id}#s={stripe_index}` using "
+                    "weighted Highest Random Weight (HRW) Rendezvous hashing, "
+                    "picking separate physical zones first (Pass 1) before "
+                    "filling any leftover shard slots (Pass 2). All 10 shards "
+                    "fly out concurrently via `FuturesUnordered` across the "
+                    "local `DiskShardStore`, authenticated LAN "
+                    "`/_peer/shard/{hash}` links, NAT-traversing `iroh` QUIC "
+                    "v2 connections, and SigV4 Cloud Witness buckets. Every "
+                    "receiving disk checks the BLAKE3 hash on arrival and "
+                    "commits safely via `temp -> write_all -> sync_all -> rename`.",
+                    "**Stage 5: Write Quorum Boundary and ACID Catalog Commit (~0.5 to 2 ms).** "
+                    "Check out the safety gate in Listing 1-3. If all 10 peers "
+                    "succeed, awesome. If up to 4 peers time out, fall asleep, "
+                    "or return HTTP `507 Insufficient Storage`, the write still "
+                    "succeeds as long as `successes >= profile.data_shards` "
+                    "(at least 6 shards persisted). S3-Hive simply leaves "
+                    "`assigned_nodes` empty on the missing slots so the "
+                    "background Macrophage healer can rebuild them onto healthy "
+                    "hosts later! If fewer than 6 shards land, "
+                    "`encode_and_scatter_stripe` aborts with "
+                    "`S3FlyError::QuorumUnavailable` (HTTP `503`) *before* "
+                    "touching the catalog, leaving zero half-baked metadata. "
+                    "Only after every stripe clears quorum does "
+                    "`MetadataStore::put_object_meta` tick the local "
+                    "`HlcTimestamp`, commit atomically to `catalog.redb`, warm "
+                    "the L1 `HotCache` (if `<= 16 MiB`), and trigger async "
+                    "group replication for `Common` and `PrivateVault` lanes.",
                 ]
             ),
             code(
@@ -537,52 +597,58 @@ if successes < profile.data_shards {
             ),
             h3("Tracing GetObject: Hedged Speculative Reads and Byzantine Self-Defense"),
             p(
-                "Now trace what happens when a client executes `GET "
-                "/family-photos/2026/kyoto-4k.mp4`—either a full download or an "
-                "HTTP `Range: bytes=9437184-11534335` video seek:"
+                "Now let's flip it around and watch what happens when a client "
+                "runs `GET /family-photos/2026/kyoto-4k.mp4`, whether it's a "
+                "full download or an HTTP `Range: bytes=9437184-11534335` video "
+                "scrub:"
             ),
             bullets(
                 [
-                    "**Step 1 — Metadata Lookup & Read Boundary (~0.02 ms):** "
-                    "`get_object_for_viewer` (or `get_object_range_for_viewer`) reads "
-                    "`ObjectMetadata` from `MetadataStore` and calls "
-                    "`enforce_viewer_read_boundary`, rejecting unauthorized Pollinators "
-                    "or mismatched `vault_owner_id` fingerprints with HTTP `403 "
-                    "AccessDenied` before fetching a single shard.",
-                    "**Step 2 — L1 HotCache Fast Path (~0.05–0.2 ms):** "
-                    "If `{bucket}/{key}#{version_id}` sits in RAM inside `HotCache`, "
-                    "S3-Hive clones a zero-copy `bytes::Bytes` handle (or slices the "
-                    "requested byte range in O(1)), records the read latency, checks "
-                    "Viral Mitosis, and returns immediately—never touching disk or "
-                    "network!",
-                    "**Step 3 — Stripe Selection & Pheromone-Ranked Hedged Fan-Out (~2–15 ms):** "
-                    "On a cache miss, range reads filter strictly to overlapping "
-                    "stripes via `meta.stripes_for_range(start, clamped_end)`. For each "
-                    "needed stripe, `decode_single_stripe` scores every healthy, "
+                    "**Step 1: Metadata Lookup and Read Boundary (~0.02 ms).** "
+                    "`get_object_for_viewer` (or `get_object_range_for_viewer`) "
+                    "fetches `ObjectMetadata` from `MetadataStore` and calls "
+                    "`enforce_viewer_read_boundary`. Unauthorized Pollinators "
+                    "or mismatched `vault_owner_id` fingerprints get rejected "
+                    "right away with HTTP `403 AccessDenied` before a single "
+                    "shard is touched.",
+                    "**Step 2: L1 HotCache Fast Path (~0.05 to 0.2 ms).** "
+                    "If `{bucket}/{key}#{version_id}` is already sitting warm "
+                    "in RAM inside `HotCache`, S3-Hive clones a zero-copy "
+                    "`bytes::Bytes` handle (or slices the requested byte range "
+                    "in O(1)), records the read latency, checks Viral Mitosis, "
+                    "and replies immediately without hitting disk or network!",
+                    "**Step 3: Stripe Selection and Pheromone-Ranked Hedged Fan-Out (~2 to 15 ms).** "
+                    "On a cache miss, range reads filter strictly to the stripes "
+                    "that overlap the requested bytes via "
+                    "`meta.stripes_for_range(start, clamped_end)`. For each "
+                    "needed stripe, `decode_single_stripe` ranks every healthy, "
                     "non-quarantined holder of each shard using "
                     "`trust / (1.0 + ewma_rtt_ms / 10.0) * (0.4 + 0.6 * pheromone_score)`. "
-                    "Instead of requesting only `k = 6` shards and stalling behind a "
-                    "single waking laptop or Wi-Fi retry, S3-Hive launches "
+                    "Instead of asking only `k = 6` peers and getting stuck "
+                    "waiting on one sleepy laptop or a hiccuping Wi-Fi link, "
+                    "S3-Hive fires off "
                     "`desired_fanout = (k + genome.hedged_read_fanout).min(total_shards)` "
                     "speculative requests in parallel (default `6 + 2 = 8`!).",
-                    "**Step 4 — Streaming BLAKE3 Verification & Early Quorum Exit (~0.5–2 ms):** "
-                    "As raw shard responses stream back from `FuturesUnordered`, each "
-                    "buffer is immediately hashed with `blake3_hex(&bytes)`. Valid "
-                    "shards reinforce the peer's immune trust (`+0.02`) and update "
-                    "its EWMA RTT pheromone trail. Any mismatched shard is instantly "
-                    "rejected, triggering `ImmuneSystem::record_corrupted_shard` "
-                    "(`-0.35` trust; automatic quarantine after 3 strikes or trust "
-                    "`< 0.25`) while backfilling the next ranked candidate shard from "
-                    "`shard_candidates`. The instant `valid_count >= 6`, the loop "
-                    "breaks—ignoring slower stragglers entirely!",
-                    "**Step 5 — RS Reconstruction, AEAD Decryption & Background Self-Healing (~2–6 ms):** "
-                    "The 6 verified shards enter `spawn_blocking` for "
-                    "`erasure::decode` (reconstructing any missing data shards in "
-                    "GF(2⁸) and re-verifying their BLAKE3 digests) followed by "
-                    "`sse_key.decrypt` against the stripe's bound AAD. If any shard "
-                    "failed BLAKE3 during the read, S3-Hive returns the verified "
-                    "plaintext to the client without delay while asynchronously "
-                    "spawning `org.heal_swarm()` to overwrite the rotted shard on disk.",
+                    "**Step 4: Streaming BLAKE3 Verification and Early Quorum Exit (~0.5 to 2 ms).** "
+                    "As shards stream back from `FuturesUnordered`, each buffer "
+                    "gets hashed immediately with `blake3_hex(&bytes)`. Good "
+                    "shards boost that peer's trust (`+0.02`) and refresh its "
+                    "EWMA RTT pheromone trail. Any corrupted shard gets tossed "
+                    "out on the spot, triggering "
+                    "`ImmuneSystem::record_corrupted_shard` (`-0.35` trust, "
+                    "with automatic quarantine after 3 strikes or trust "
+                    "`< 0.25`) while backfilling the next-best candidate from "
+                    "`shard_candidates`. The very instant `valid_count >= 6`, "
+                    "the loop breaks and ignores any slower stragglers!",
+                    "**Step 5: RS Reconstruction, AEAD Decryption, and Background Self-Healing (~2 to 6 ms).** "
+                    "Those 6 verified shards jump into `spawn_blocking` for "
+                    "`erasure::decode` (rebuilding any missing data shards in "
+                    "GF(2⁸) and double-checking their BLAKE3 digests) followed "
+                    "by `sse_key.decrypt` against the stripe's bound AAD. If "
+                    "any shard failed BLAKE3 during the read, S3-Hive still "
+                    "hands the verified plaintext straight to the client while "
+                    "quietly spawning `org.heal_swarm()` in the background to "
+                    "overwrite the bad shard on disk.",
                 ]
             ),
             table(
@@ -596,39 +662,64 @@ if successes < profile.data_shards {
                 [
                     [
                         "`GetObject` (L1 `HotCache` Hit)",
-                        "0.05 – 0.25 ms",
+                        "0.05 to 0.25 ms",
                         "Zero disk, zero network; O(1) `Bytes::clone`",
                         "Pure in-memory read; immune to peer outages once warmed.",
                     ],
                     [
                         "`GetObject` / `206 Range` (LAN Hedged Quorum)",
-                        "3 – 12 ms",
+                        "3 to 12 ms",
                         "8 speculative shard reads; stops at first 6 valid BLAKE3 hits",
                         "Tolerates up to 4 dead, slow, bit-rotted, or Byzantine peers transparently.",
                     ],
                     [
                         "`GetObject` (WAN `iroh` QUIC + Cloud Witness)",
-                        "25 – 95 ms",
+                        "25 to 95 ms",
                         "Fast LAN peers win first; offsite witness fills gap if laptops sleep",
                         "Returns HTTP `503 QuorumUnavailable` only if `< k` healthy shards exist across entire colony.",
                     ],
                     [
                         "`PutObject` (16 MiB / 4 Stripes, RS(6,4))",
-                        "25 – 140 ms",
+                        "25 to 140 ms",
                         "4 stripes × (AES-GCM + RS(6,4) + 10 parallel atomic shard writes) + 1 `redb` commit",
                         "Commits if `>= 6/10` shards persist per stripe (Macrophages heal remainder); aborts cleanly with zero orphan catalog entry if `< 6`.",
                     ],
                 ],
             ),
+            h3("Quick Recap: What Just Happened?"),
             p(
-                "Notice the quiet miracle embedded in Step 4 and Step 5 of that "
-                "trace: S3-Hive can lose four entire devices—or suffer two dead "
-                "drives and two silently corrupted disks at the exact same moment—"
-                "and still reconstruct every single byte of your 4K video in "
-                "milliseconds while consuming only 1.67× raw disk space. How does "
-                "that mathematical trick work without floating-point rounding "
-                "errors or multi-gigabyte memory blowups? That brings us straight "
-                "into the finite-field algebra of Chapter 2."
+                "Before we zoom into the math, here's the short version of "
+                "everything we just put on the table:"
+            ),
+            bullets(
+                [
+                    "**No boss means no single point of stalling.** Every "
+                    "S3-Hive node runs the same `HiveOrganism` binary and "
+                    "coordinates through local signals (stigmergy) and HLC "
+                    "gossip instead of a fragile Raft leader.",
+                    "**Every device plays to its strengths.** Always-on Macs, "
+                    "NAS boxes, and encrypted Cloud Witnesses hold shards, "
+                    "while phones join as `ClientOnly` browsers so pocket "
+                    "sleep never triggers false alarms.",
+                    "**Writes protect the catalog.** A `PutObject` only commits "
+                    "to `catalog.redb` once at least `k` shards survive per "
+                    "stripe; reads fan out speculatively (`6 + 2 = 8`) and "
+                    "stop the moment 6 BLAKE3-verified shards arrive.",
+                    "**Corrupted shards trigger instant self-defense.** Bad "
+                    "bytes get dropped before reconstruction, dock the "
+                    "offending peer's trust by `-0.35`, and kick off "
+                    "background Macrophage healing.",
+                ]
+            ),
+            p(
+                "Pause for a second on that last point: S3-Hive can lose four "
+                "entire machines (or lose two drives and suffer two silently "
+                "corrupted disks at the exact same moment) and still hand back "
+                "every byte of your 4K video in milliseconds while using only "
+                "1.67× raw disk space. How does that algebraic trick pull off "
+                "bit-exact recovery without floating-point rounding bugs or "
+                "multi-gigabyte RAM spikes? Grab a fresh coffee, and let's step "
+                "into Chapter 2."
             ),
         ],
     }
@@ -647,94 +738,128 @@ def _chapter_2() -> dict:
             "Claude E. Shannon, A Mathematical Theory of Communication, 1948",
         ),
         "summary": (
-            "Replication buys safety with brute-force storage overhead, whereas "
-            "Reed-Solomon erasure coding turns algebra into fault tolerance. "
-            "This chapter unpacks GF(2^8) finite-field arithmetic byte by byte, "
-            "explains why S3-Hive slices objects into independently encrypted "
-            "4 MiB stripes for O(1) HTTP 206 video seeking, and walks verbatim "
-            "through the Byzantine verify-evict-reconstruct-reverify loop inside "
-            "s3-fly-core/src/erasure.rs."
+            "Mirroring buys safety with brute-force storage overhead, whereas "
+            "Reed-Solomon erasure coding turns clean algebra into fault "
+            "tolerance. This chapter builds plain-English intuition for "
+            "GF(2^8) byte arithmetic before walking through worked examples, "
+            "shows why 4 MiB stripes make HTTP 206 video seeking instant, and "
+            "traces the Byzantine verify-evict-reconstruct-reverify loop "
+            "inside s3-fly-core/src/erasure.rs."
         ),
         "blocks": [
-            h2("The Stained-Glass Window and the Tyranny of 3× Mirroring"),
+            h2("The Stained-Glass Window and the High Cost of 3× Mirroring"),
             p(
-                "Every distributed storage system begins by confronting a stubborn "
-                "physical truth: disks die, laptops vanish, and cosmic rays flip "
-                "bits in RAM and flash cells. The oldest defense in computer science "
-                "is simple mirroring—making three full copies of every object on "
-                "three different machines. Three-way replication is wonderfully easy "
-                "to understand, which is why HDFS and early Ceph deployments built "
-                "entire empires on it. Yet mirroring scales brutally poorly when "
-                "you want true eleven-nines durability on heterogeneous personal "
-                "hardware."
+                "Every distributed storage system has to face an annoying fact "
+                "of physics: disks die, laptops disappear, and stray radiation "
+                "occasionally flips bits in RAM or flash memory. The oldest "
+                "answer in computing is simple mirroring: save three identical "
+                "copies of every file on three separate machines."
             ),
             p(
-                "Consider the arithmetic. With 3× mirroring—equivalent to a "
-                "degenerate erasure code `RS(1, 2)`—storing 10 TB of family videos "
-                "and project archives consumes **30 TB** of physical disk space "
-                "(a 3.00× storage multiplier), yet the cluster survives at most "
-                "**2 simultaneous failures**. Lose a third machine before repair "
-                "completes, and your data is gone forever. Now compare that against "
-                "S3-Hive's default profile, `RS(6, 4)` (`ErasureProfile::eleven_nines()`): "
-                "the exact same 10 TB of logical data occupies only **16.67 TB** of "
-                "raw disk space (a 1.67× overhead ratio—nearly half the hardware "
-                "cost of 3× mirroring!), while surviving up to **4 simultaneous "
-                "device failures**—twice the simultaneous fault tolerance!"
+                "Three-way mirroring is wonderfully easy to explain, which is "
+                "why systems like HDFS and early Ceph leaned on it so heavily. "
+                "The trouble starts the moment you want cloud-grade safety "
+                "without paying a triple hardware bill on personal gear."
+            ),
+            p(
+                "Look at the grocery-bill math. Under 3× mirroring (which is "
+                "really a tiny erasure code, `RS(1, 2)`), storing 10 TB of "
+                "family videos and project archives eats **30 TB** of physical "
+                "disk space (a 3.00× multiplier), yet your cluster only "
+                "survives **2 simultaneous failures**. Lose a third machine "
+                "before repair finishes, and your files are gone."
+            ),
+            p(
+                "Now compare that with S3-Hive's default profile, `RS(6, 4)` "
+                "(`ErasureProfile::eleven_nines()`). Those exact same 10 TB of "
+                "files take only **16.67 TB** of raw disk space (a 1.67× "
+                "overhead ratio, nearly half the hardware cost of 3× "
+                "mirroring!), while surviving up to **4 simultaneous device "
+                "failures** (twice the safety margin!)."
             ),
             analogy(
                 "The Shattered Stained-Glass Window and Polynomial Magic",
-                "Picture a priceless cathedral stained-glass window. Under 3× "
-                "mirroring, you commission three identical windows and lock them in "
-                "three warehouses; you pay triple the glass cost, and if two "
-                "warehouses burn down and a hailstone cracks the third, the artwork "
-                "is lost.\n\n"
-                "Reed-Solomon erasure coding works like an algebraic stained-glass "
-                "window. Suppose you represent six equal chunks of your data as "
-                "the six coefficients of a degree-5 polynomial: "
-                "P(x) = d₀ + d₁x + d₂x² + d₃x³ + d₄x⁴ + d₅x⁵. Recall a fundamental "
-                "theorem of algebra: two points uniquely determine a straight line "
-                "(degree 1), three points uniquely determine a parabola (degree 2), "
-                "and any six distinct points uniquely determine a degree-5 "
-                "polynomial. If we evaluate P(x) at ten distinct coordinates and "
-                "hand one pane of glass to each of ten peers, you can smash any "
-                "four panes—data panes, parity panes, or a mix of both—and the "
-                "six surviving shards still lock down the exact polynomial and "
-                "restore every single pixel of the original window.",
+                "Picture a priceless cathedral stained-glass window. With 3× "
+                "mirroring, you commission three identical copies and lock them "
+                "in three warehouses. You pay triple for the glass, and if two "
+                "warehouses burn down while a hailstorm smashes the third, the "
+                "artwork is lost forever.\n\n"
+                "Reed-Solomon erasure coding works like an algebraic "
+                "stained-glass window. Imagine packing six equal chunks of your "
+                "file into the six coefficients of a degree-5 polynomial: "
+                "P(x) = d₀ + d₁x + d₂x² + d₃x³ + d₄x⁴ + d₅x⁵. Remember a neat "
+                "rule from school algebra: any two points lock down a straight "
+                "line (degree 1), any three points lock down a parabola "
+                "(degree 2), and any six distinct points lock down a degree-5 "
+                "curve. Evaluate P(x) at ten different coordinates and hand one "
+                "pane of glass to each of ten peers. Now smash any four panes "
+                "(data panes, parity panes, or any mix of both), and the six "
+                "surviving pieces still lock down the exact curve and restore "
+                "every single pixel of the original window.",
             ),
             p(
-                "In S3-Hive, that algebraic dispersion never operates directly on a "
-                "raw multi-gigabyte file in one gulp. As illustrated in Figure 2-1, "
-                "every object is first sliced into fixed 4 MiB slabs, each slab is "
-                "independently encrypted, and only then is each slab dispersed into "
-                "six data shards and four parity shards across distinct failure "
-                "zones."
+                "In S3-Hive, that algebraic dispersion never swallows a huge "
+                "multi-gigabyte file in one gulp. As Figure 2-1 shows, every "
+                "object first gets sliced into fixed 4 MiB slabs, each slab "
+                "gets its own encryption wrap, and only then does each slab "
+                "split into six data shards and four parity shards across "
+                "separate failure zones."
             ),
             fig(
                 "assets/plate_reed_solomon.jpg",
-                "Figure 2-1: Striped Reed-Solomon dispersion — slicing a 4K media object into 4 MiB slabs before dispersing each slab into 6 data and 4 parity shards.",
+                "Figure 2-1: Striped Reed-Solomon dispersion, slicing a 4K media object into 4 MiB slabs before dispersing each slab into 6 data and 4 parity shards.",
                 "plate",
             ),
             h2("Arithmetic Without Overflow: Inside the Galois Field GF(2⁸)"),
+            h3("Plain-English Intuition: Math on a Wrap-Around Clock"),
             p(
-                "If you tried to implement that degree-5 polynomial trick using "
-                "ordinary integers or IEEE-754 floating-point numbers, disaster "
-                "would strike on the very first byte. With ordinary integers, "
-                "evaluating *d*₅*x*⁵ at *x* = 10 multiplies an 8-bit byte by "
-                "100,000, blowing past 8 bits so parity shards become vastly larger "
-                "than data shards. With floating-point numbers, dividing by matrix "
-                "pivots during Gaussian elimination introduces tiny rounding errors "
-                "(10⁻¹⁶), turning an encrypted video frame into unrecoverable "
-                "static. Erasure coding demands a number system where every result "
-                "fits cleanly inside **exactly one byte (`0x00`..`0xFF`)** and "
-                "every nonzero byte has an exact multiplicative inverse."
+                "Before a single Greek symbol shows up, let's build a clear "
+                "mental picture of *why* Reed-Solomon needs its own special "
+                "arithmetic. Imagine tearing a treasured family recipe book "
+                "into six equal note cards, then writing four extra coded "
+                "\"hint\" cards by mixing numbers from the first six cards so "
+                "that any six cards out of the ten can rebuild the whole recipe."
             ),
             p(
-                "Évariste Galois gave us exactly that structure in 1830: the finite "
-                "field **GF(2⁸)** (also written 𝔽₂₅₆). Rather than "
-                "treating a byte as an integer from 0 to 255, GF(2⁸) treats its "
-                "eight bits (*b*₇, *b*₆, *b*₅, *b*₄, *b*₃, *b*₂, *b*₁, *b*₀) as the "
-                "coefficients of a binary polynomial of degree at most 7 whose "
-                "coefficients live in GF(2) (arithmetic modulo 2):"
+                "If you try doing that mixing with regular numbers, two "
+                "annoying problems wreck everything right away. First, regular "
+                "multiplication blows numbers up: multiplying an 8-bit byte "
+                "(0 to 255) by a big number produces a giant result that no "
+                "longer fits on a single-byte card, so your parity shards swell "
+                "bigger than your data shards. Second, regular division creates "
+                "messy decimals like `1 / 3 = 0.333333...`. Computers round "
+                "those decimals off, and a single tiny rounding error turns an "
+                "encrypted 4K video frame into unrecoverable static!"
+            ),
+            p(
+                "Think of a 12-hour wall clock instead. On a clock, `10 + 5` "
+                "doesn't overflow off the dial; it wraps neatly back around to "
+                "`3`. Mathematicians built a similar 256-value wrap-around "
+                "universe specifically for bytes, where adding, subtracting, "
+                "multiplying, and dividing **always** land cleanly inside "
+                "exactly one byte (`0x00` to `0xFF`) with **zero rounding "
+                "errors**, and every nonzero byte can be cleanly divided back "
+                "out."
+            ),
+            p(
+                "Why does ordinary math fail here specifically? With plain "
+                "integers, evaluating *d*₅*x*⁵ at *x* = 10 multiplies an 8-bit "
+                "byte by 100,000, blowing straight past 8 bits. With IEEE-754 "
+                "floating-point numbers, dividing by matrix pivots during "
+                "Gaussian elimination adds tiny rounding dust (around 10⁻¹⁶), "
+                "corrupting exact ciphertext bytes. Erasure coding demands a "
+                "finite number system where every result fits in **exactly one "
+                "byte (`0x00`..`0xFF`)** and every nonzero byte has an exact "
+                "multiplicative inverse."
+            ),
+            p(
+                "Évariste Galois gave us that exact structure back in 1830: the "
+                "finite field **GF(2⁸)** (also written 𝔽₂₅₆). Instead of "
+                "treating a byte as an ordinary count from 0 to 255, GF(2⁸) "
+                "treats its eight bits (*b*₇, *b*₆, *b*₅, *b*₄, *b*₃, *b*₂, "
+                "*b*₁, *b*₀) as the on/off switches (coefficients) of a tiny "
+                "binary polynomial of degree at most 7 whose coefficients live "
+                "in GF(2) (arithmetic modulo 2):"
             ),
             eq(
                 "<em>b</em>(<em>x</em>) = <em>b</em><sub>7</sub><em>x</em><sup>7</sup> + "
@@ -749,27 +874,33 @@ def _chapter_2() -> dict:
                 "Every byte in S3-Hive's reed-solomon-erasure crate is a polynomial modulo the primitive irreducible polynomial p(x) = x⁸ + x⁴ + x³ + x² + 1 (hex 0x11D).",
             ),
             p(
-                "Why can't we just use ordinary integer arithmetic modulo 256? "
-                "Because 256 is composite (2⁸), not prime: in ℤ₂₅₆, "
-                "even numbers like `2` have zero multiplicative inverse (2 · *y* "
-                "≡ 1 mod 256 has no solution!), so you cannot invert "
-                "encoding matrices! Working modulo a degree-8 *irreducible* "
-                "polynomial—one that cannot be factored into lower-degree binary "
-                "polynomials, analogous to a prime number—turns all 256 bytes into "
-                "a true mathematical field. Notice that S3-Hive's erasure crate "
-                "(`reed_solomon_erasure::galois_8::ReedSolomon`) uses the classic "
-                "primitive polynomial *x*⁸ + *x*⁴ + *x*³ + *x*² + 1 (`0x11D`), whereas "
-                "AES uses *x*⁸ + *x*⁴ + *x*³ + *x* + 1 (`0x11B`); both are degree-8 "
-                "irreducible polynomials that construct isomorphic copies of GF(2⁸)."
+                "You might wonder: why can't we just use ordinary clock "
+                "arithmetic modulo 256? Because 256 isn't prime (it's 2⁸). In "
+                "ordinary mod-256 arithmetic, even numbers like `2` have no "
+                "multiplicative inverse at all (`2 · y ≡ 1 mod 256` has zero "
+                "solutions!), which makes inverting recovery matrices "
+                "impossible."
+            ),
+            p(
+                "Working modulo a degree-8 *irreducible* polynomial (one that "
+                "can't be factored into smaller binary polynomials, just like a "
+                "prime number) fixes that cleanly and turns all 256 bytes into "
+                "a true mathematical field. S3-Hive's erasure crate "
+                "(`reed_solomon_erasure::galois_8::ReedSolomon`) uses the "
+                "classic primitive polynomial *x*⁸ + *x*⁴ + *x*³ + *x*² + 1 "
+                "(`0x11D`), while AES encryption uses *x*⁸ + *x*⁴ + *x*³ + *x* "
+                "+ 1 (`0x11B`). Both are degree-8 irreducible polynomials that "
+                "build equivalent copies of GF(2⁸)."
             ),
             h3("Worked Byte-Level Example: Addition and Multiplication in GF(2⁸)"),
             p(
-                "Addition and subtraction in GF(2⁸) are astonishingly fast because "
-                "polynomial coefficients add modulo 2 with **zero carry propagation**: "
-                "both addition and subtraction are simply bitwise **XOR (`^`)**, and "
-                "every byte is its own additive inverse (*a* ⊕ *a* = 0). Take "
-                "two bytes `0x53` (`0101_0011`, representing *x*⁶ + *x*⁴ + *x* + 1) "
-                "and `0xCA` (`1100_1010`, representing *x*⁷ + *x*⁶ + *x*³ + *x*):"
+                "Here's the delightful surprise: adding and subtracting in "
+                "GF(2⁸) is wildly fast because polynomial coefficients add "
+                "modulo 2 with **zero carries**. Both addition and subtraction "
+                "boil down to a single bitwise **XOR (`^`)**, and every byte "
+                "cancels itself out (*a* ⊕ *a* = 0)! Try it with two bytes, "
+                "`0x53` (`0101_0011`, which is *x*⁶ + *x*⁴ + *x* + 1) and "
+                "`0xCA` (`1100_1010`, which is *x*⁷ + *x*⁶ + *x*³ + *x*):"
             ),
             eq(
                 "0x53 &oplus; 0xCA &nbsp;=&nbsp; (0101&thinsp;0011)<sub>2</sub> &oplus; "
@@ -782,41 +913,46 @@ def _chapter_2() -> dict:
                 "GF(2⁸) addition and subtraction are identical single-cycle XOR operations with no carries.",
             ),
             p(
-                "Multiplication is nearly as crisp. Multiplying any byte by `0x02` "
-                "(the polynomial *x*) shifts its bits left by one position. If the "
-                "high bit (*x*⁷) was `0`, the result still has degree ≤ 7 and "
-                "you are done. If the high bit was `1`, shifting produces an *x*⁸ "
-                "term, which we immediately reduce modulo *x*⁸ + *x*⁴ + *x*³ + *x*² + 1 "
-                "by dropping *x*⁸ and XORing the remaining 8 bits with **`0x1D`** "
-                "(`0001_1101`, i.e., *x*⁴ + *x*³ + *x*² + 1). Let us multiply "
-                "`0x57` by `0x13` (`0001_0011` = `0x10 ⊕ 0x02 ⊕ 0x01`) step by step:"
+                "Multiplication is almost as tidy. Multiplying any byte by "
+                "`0x02` (the polynomial *x*) shifts all its bits left by one "
+                "spot. If the top bit (*x*⁷) was `0`, nothing spilled out and "
+                "you're done! If the top bit was `1`, shifting creates an *x*⁸ "
+                "term, so we wrap it right back into 8 bits modulo "
+                "*x*⁸ + *x*⁴ + *x*³ + *x*² + 1 by dropping *x*⁸ and XORing the "
+                "remaining 8 bits with **`0x1D`** (`0001_1101`, meaning "
+                "*x*⁴ + *x*³ + *x*² + 1)."
+            ),
+            p(
+                "Let's walk through `0x57` times `0x13` (`0001_0011` = "
+                "`0x10 ⊕ 0x02 ⊕ 0x01`) one step at a time:"
             ),
             bullets(
                 [
                     "**× 0x01:** `0x57` (`0101_0111`)",
-                    "**× 0x02:** `0x57 << 1 = 0xAE` (`1010_1110`; MSB of `0x57` was `0`, no reduction needed)",
-                    "**× 0x04:** `(0xAE << 1) & 0xFF = 0x5C`, then MSB of `0xAE` was `1`, so reduce: `0x5C ^ 0x1D = 0x41` (`0100_0001`)",
+                    "**× 0x02:** `0x57 << 1 = 0xAE` (`1010_1110`; MSB of `0x57` was `0`, so no wrap needed)",
+                    "**× 0x04:** `(0xAE << 1) & 0xFF = 0x5C`, and since the MSB of `0xAE` was `1`, wrap with `0x1D`: `0x5C ^ 0x1D = 0x41` (`0100_0001`)",
                     "**× 0x08:** `0x41 << 1 = 0x82` (`1000_0010`; MSB of `0x41` was `0`)",
-                    "**× 0x10:** `(0x82 << 1) & 0xFF = 0x04`, then MSB of `0x82` was `1`, so reduce: `0x04 ^ 0x1D = 0x19` (`0001_1001`)",
-                    "**Combine terms for `0x13 = 0x10 ⊕ 0x02 ⊕ 0x01`:** `0x19 ^ 0xAE ^ 0x57 = 0xB7 ^ 0x57 =` **`0xE0`**!",
+                    "**× 0x10:** `(0x82 << 1) & 0xFF = 0x04`, and since the MSB of `0x82` was `1`, wrap with `0x1D`: `0x04 ^ 0x1D = 0x19` (`0001_1001`)",
+                    "**Combine the terms for `0x13 = 0x10 ⊕ 0x02 ⊕ 0x01`:** `0x19 ^ 0xAE ^ 0x57 = 0xB7 ^ 0x57 =` **`0xE0`**!",
                 ]
             ),
             p(
-                "Notice that every intermediate and final value stayed strictly "
-                "within 8 bits, never overflowed, and is 100% reversible: because "
+                "Look at what just happened: every single intermediate number "
+                "and the final answer stayed comfortably inside 8 bits, nothing "
+                "overflowed, and the whole thing is 100% reversible. Because "
                 "`0x13` has a unique inverse in GF(2⁸), multiplying `0xE0` by "
-                "`inv(0x13)` recovers the exact byte `0x57` with zero information "
-                "loss."
+                "`inv(0x13)` gives you back the exact byte `0x57` without "
+                "losing a single bit."
             ),
             h3("Systematic Vandermonde Matrices and Zero-Overhead Reconstruction"),
             p(
-                "To encode *k* = 6 data shards (*D*₀, …, *D*₅) into *n* = 10 "
-                "total shards (*D*₀, …, *D*₅, *P*₀, …, *P*₃), S3-Hive uses a "
-                "**systematic** Vandermonde-derived generator matrix *G* ∈ "
-                "GF(2⁸)¹⁰ˣ⁶. \"Systematic\" means the top "
-                "6 × 6 block of *G* is the identity matrix *I*₆, so the "
-                "first six shards are left byte-for-byte untouched—only the bottom "
-                "4 × 6 parity rows perform linear combinations in GF(2⁸):"
+                "To turn *k* = 6 data shards (*D*₀, ..., *D*₅) into *n* = 10 "
+                "total shards (*D*₀, ..., *D*₅, *P*₀, ..., *P*₃), S3-Hive uses "
+                "a **systematic** Vandermonde-derived generator matrix *G* ∈ "
+                "GF(2⁸)¹⁰ˣ⁶. \"Systematic\" simply means the top 6 × 6 block of "
+                "*G* is the identity matrix *I*₆, so your six original data "
+                "shards stay completely untouched. Only the bottom 4 × 6 parity "
+                "rows blend them together in GF(2⁸):"
             ),
             eq(
                 "<strong>S</strong><sub>10&times;L</sub> &nbsp;=&nbsp; "
@@ -830,65 +966,81 @@ def _chapter_2() -> dict:
                 "Each parity byte at offset t is a GF(2⁸) dot product of the 6 data bytes at the same offset t. Any 6 surviving rows form an invertible 6×6 submatrix G' whose inverse G'⁻¹ recovers D = G'⁻¹ · S'.",
             ),
             p(
-                "Because *G* is derived from a Vandermonde construction over "
-                "GF(2⁸), **any** *k* = 6 rows you keep after deleting 4 arbitrary "
-                "rows form a nonsingular 6 × 6 submatrix *G*'. During "
-                "recovery, `rs.reconstruct(&mut shards)` computes *G*'⁻¹ once "
-                "per stripe (just a tiny 6 × 6 Gaussian elimination taking "
-                "microseconds) and multiplies it across all *L* byte positions of "
-                "the surviving shards. Even better, in the common healthy case "
-                "where all 6 data shards `D0..D5` arrive first, reconstruction "
-                "performs **zero** matrix math—S3-Hive simply concatenates the six "
-                "verified slices!"
+                "Because *G* comes from a Vandermonde construction over "
+                "GF(2⁸), **any** *k* = 6 rows left standing after losing 4 "
+                "arbitrary shards form an invertible 6 × 6 submatrix *G*'. "
+                "When S3-Hive calls `rs.reconstruct(&mut shards)`, it inverts "
+                "that tiny 6 × 6 matrix once per stripe (taking only "
+                "microseconds) and applies it across all *L* byte positions."
+            ),
+            p(
+                "Better yet, on a normal healthy read where all 6 data shards "
+                "`D0..D5` show up first, reconstruction does **zero** matrix "
+                "math at all. S3-Hive just stitches the six verified slices "
+                "straight together!"
             ),
             clever(
                 "Multi-Gigabyte-Per-Second GF(2⁸) via SIMD Nibble Shuffles",
-                "Doing eight shift-and-XOR loop iterations per byte in scalar code "
-                "would crawl at ~80 MB/s. How does `reed-solomon-erasure` encode "
-                "and decode 4 MiB stripes in ~2 milliseconds on an Apple Silicon "
-                "Mac or x86 laptop?\n\n"
+                "Running eight shift-and-XOR steps per byte in a plain scalar "
+                "loop would crawl along at ~80 MB/s. So how does "
+                "`reed-solomon-erasure` encode and decode a 4 MiB stripe in "
+                "roughly 2 milliseconds on an Apple Silicon Mac or x86 laptop?\n\n"
                 "Because GF(2⁸) multiplication distributes over XOR, every byte "
-                "`b` splits into a 4-bit low nibble (`b & 0x0F`) and a 4-bit high "
-                "nibble (`b >> 4`). Multiplying an entire 16-byte or 32-byte "
-                "vector by a fixed matrix coefficient `c` becomes just two 16-entry "
-                "in-register lookup tables (`vqtbl1q_u8` on Apple Silicon NEON or "
-                "`vpshufb` on x86 AVX2) plus one vector XOR—processing 16 to 32 "
-                "bytes in ~3 clock cycles with zero cache misses!",
+                "`b` splits neatly into a 4-bit low half (`b & 0x0F`, a "
+                "\"nibble\") and a 4-bit high half (`b >> 4`). Multiplying an "
+                "entire 16-byte or 32-byte SIMD vector by a fixed matrix "
+                "coefficient `c` takes just two tiny 16-entry in-register "
+                "lookup tables (`vqtbl1q_u8` on Apple Silicon NEON or "
+                "`vpshufb` on x86 AVX2) plus one vector XOR. That processes 16 "
+                "to 32 bytes in about 3 clock cycles with zero cache misses!",
             ),
-            h2("Why Naive Erasure Coding Breaks 4K Video—And How 4 MiB Stripes Fix It"),
+            h2("Why Naive Erasure Coding Breaks 4K Video and How 4 MiB Stripes Fix It"),
             p(
-                "A seductive trap awaits anyone who wires Reed-Solomon into an S3 "
-                "server for the first time: encoding each S3 object as a single "
-                "monolithic block. For a 50 KiB JSON file, monolithic coding works "
-                "fine. Now upload a 4 GiB 4K ProRes vacation video and open it in "
-                "QuickTime or a browser `<video>` player. Two catastrophic failures "
-                "hit immediately."
-            ),
-            p(
-                "First, **memory explosion**: encrypting and RS-encoding a 4 GiB "
-                "monolithic block requires buffering the entire 4 GiB plaintext "
-                "plus 6.67 GiB of shard buffers in RAM—instantly OOM-killing a "
-                "16 GiB laptop. Second, **broken seeking**: when a browser scrubs "
-                "to minute 28 of a video, it sends an HTTP `Range: bytes=...` "
-                "header asking for a 2 MiB window near the middle of the file. If "
-                "the whole file is wrapped inside one AES-256-GCM ciphertext and "
-                "one RS(6,4) block, the gateway must fetch 4 GiB of shards across "
-                "the network, RS-decode 4 GiB, verify one trailing GCM tag at byte "
-                "4,294,967,295, and throw away 99.95% of the bytes just to serve a "
-                "2 MiB seek!"
+                "Imagine picking up a 500-page paperback just to re-read one "
+                "funny paragraph on page 312, only to have a grumpy librarian "
+                "force you to read pages 1 through 500 out loud first. Sounds "
+                "ridiculous, right? Yet that's exactly what happens when "
+                "someone wires Reed-Solomon into an S3 server naively by "
+                "encoding each whole file as one giant block."
             ),
             p(
-                "S3-Hive eliminates both failures by slicing every object into "
+                "For a 50 KiB JSON settings file, encoding the whole file at "
+                "once works fine. Now drop a 4 GiB 4K ProRes vacation video "
+                "into that same bucket and open it in QuickTime or a browser "
+                "`<video>` player. Two painful disasters hit immediately:"
+            ),
+            bullets(
+                [
+                    "**Memory explosion:** Encrypting and RS-encoding a 4 GiB "
+                    "block in one piece forces the server to hold 4 GiB of "
+                    "plaintext plus 6.67 GiB of shard buffers in RAM at once, "
+                    "crashing a 16 GiB laptop with an instant out-of-memory kill.",
+                    "**Broken video scrubbing:** When you drag the playhead to "
+                    "minute 28, your browser sends an HTTP `Range: bytes=...` "
+                    "request asking for just a 2 MiB slice in the middle of the "
+                    "movie. If the whole movie lives inside one AES-256-GCM "
+                    "ciphertext and one RS(6,4) block, the server has to fetch "
+                    "all 4 GiB of shards over the network, RS-decode 4 GiB, "
+                    "verify a single GCM tag sitting at byte 4,294,967,295, and "
+                    "throw away 99.95% of the bytes just to play two seconds of "
+                    "video!",
+                ]
+            ),
+            p(
+                "S3-Hive solves both headaches by slicing every object into "
                 "bounded, independently authenticated **4 MiB stripes** "
                 "(`DEFAULT_STRIPE_SIZE = 4 * 1024 * 1024` in "
-                "`crates/s3-fly-core/src/types.rs`). As shown in Figure 2-2, each "
-                "stripe receives its own fresh CSPRNG 96-bit AES-256-GCM nonce and "
-                "cryptographically binds its exact position into the AEAD "
-                "Associated Authenticated Data (`AAD = {bucket}/{key}/{version_id}#s={stripe_index}`). "
-                "Binding `#s={stripe_index}` into the AAD is a subtle security "
-                "essential: without it, a malicious peer could swap Stripe #2 with "
-                "Stripe #0 from the same file without invalidating either GCM "
-                "authentication tag!"
+                "`crates/s3-fly-core/src/types.rs`). As shown in Figure 2-2, "
+                "each stripe gets its own fresh CSPRNG 96-bit AES-256-GCM nonce "
+                "and cryptographically locks its position into the AEAD "
+                "Associated Authenticated Data (`AAD = "
+                "{bucket}/{key}/{version_id}#s={stripe_index}`)."
+            ),
+            p(
+                "Binding `#s={stripe_index}` into the AAD is a small detail "
+                "that prevents a sneaky attack. Without it, a malicious peer "
+                "could swap Stripe #2 with Stripe #0 from the exact same file, "
+                "and both GCM tags would still pass!"
             ),
             fig(
                 "../diagrams/02-striped-reed-solomon.svg",
@@ -897,11 +1049,12 @@ def _chapter_2() -> dict:
             ),
             h3("Worked O(1) HTTP 206 Range Seek: Range: bytes=9437184-11534335"),
             p(
-                "Let us trace a real video scrub request through S3-Hive's range "
-                "engine. Suppose a video player requests a 2 MiB slice starting at "
-                "9 MiB (`Range: bytes=9437184-11534335`). Listing 2-1 shows the "
-                "exact `StripeDescriptor` layout and interval intersection filter "
-                "`ObjectMetadata::stripes_for_range` in `crates/s3-fly-core/src/types.rs`."
+                "Let's trace a real video scrub through S3-Hive's range engine. "
+                "Suppose a player asks for a 2 MiB slice starting at the 9 MiB "
+                "mark (`Range: bytes=9437184-11534335`). Listing 2-1 shows the "
+                "exact `StripeDescriptor` struct and the interval filter "
+                "`ObjectMetadata::stripes_for_range` in "
+                "`crates/s3-fly-core/src/types.rs`."
             ),
             code(
                 "rust",
@@ -943,53 +1096,61 @@ impl ObjectMetadata {
 }""",
             ),
             p(
-                "With `DEFAULT_STRIPE_SIZE = 4,194,304` bytes (4 MiB), the first "
-                "four stripes span these exact inclusive plaintext intervals:"
+                "With `DEFAULT_STRIPE_SIZE = 4,194,304` bytes (4 MiB), the "
+                "first four stripes cover these exact inclusive plaintext byte "
+                "ranges:"
             ),
             bullets(
                 [
-                    "**Stripe #0:** `[0 ..= 4,194,303]` (0–4 MiB) — `st_end < 9,437,184` → **skipped**",
-                    "**Stripe #1:** `[4,194,304 ..= 8,388,607]` (4–8 MiB) — `st_end < 9,437,184` → **skipped**",
-                    "**Stripe #2:** `[8,388,608 ..= 12,582,911]` (8–12 MiB) — `8,388,608 <= 11,534,335` AND `12,582,911 >= 9,437,184` → **MATCH!**",
-                    "**Stripe #3:** `[12,582,912 ..= 16,777,215]` (12–16 MiB) — `st_start > 11,534,335` → **skipped**",
+                    "**Stripe #0:** `[0 ..= 4,194,303]` (0 to 4 MiB): `st_end < 9,437,184` -> **skipped**",
+                    "**Stripe #1:** `[4,194,304 ..= 8,388,607]` (4 to 8 MiB): `st_end < 9,437,184` -> **skipped**",
+                    "**Stripe #2:** `[8,388,608 ..= 12,582,911]` (8 to 12 MiB): `8,388,608 <= 11,534,335` AND `12,582,911 >= 9,437,184` -> **MATCH!**",
+                    "**Stripe #3:** `[12,582,912 ..= 16,777,215]` (12 to 16 MiB): `st_start > 11,534,335` -> **skipped**",
                 ]
             ),
             p(
-                "Inside `HiveOrganism::get_object_range_for_viewer`, S3-Hive fetches "
-                "and decodes **only Stripe #2**—six `~699 KiB` shards totaling "
-                "4.00 MiB of ciphertext (4,194,304 bytes plaintext + 16-byte GCM "
-                "authentication tag = 4,194,320 bytes encoded, or 699,054 bytes per "
-                "shard). After decrypting Stripe #2, it slices locally at "
+                "Inside `HiveOrganism::get_object_range_for_viewer`, S3-Hive "
+                "fetches and decodes **only Stripe #2**: six `~699 KiB` shards "
+                "totaling 4.00 MiB of ciphertext (4,194,304 bytes of plaintext "
+                "plus the 16-byte GCM authentication tag = 4,194,320 encoded "
+                "bytes, or 699,054 bytes per shard)."
+            ),
+            p(
+                "Once Stripe #2 is decrypted, S3-Hive slices it locally from "
                 "`local_from = 9,437,184 - 8,388,608 = 1,048,576` through "
-                "`local_to = 11,534,335 - 8,388,608 = 3,145,727` and replies with "
-                "HTTP `206 Partial Content`, `Content-Range: bytes 9437184-11534335/16777216`, "
-                "and observability header `x-hive-stripes-decoded: 1`. On the "
-                "16 MiB file in Figure 2-2, decoding 1 of 4 stripes cuts network "
-                "and CPU work by **75.0%**. On a 1 GiB 4K movie (256 stripes), "
-                "decoding 1 of 256 stripes cuts bandwidth by **99.61%** (4 MiB "
-                "instead of 1,024 MiB)—turning sluggish full-object fetches into "
-                "instant O(1) seeking!"
+                "`local_to = 11,534,335 - 8,388,608 = 3,145,727` and sends back "
+                "HTTP `206 Partial Content`, "
+                "`Content-Range: bytes 9437184-11534335/16777216`, and the "
+                "debug header `x-hive-stripes-decoded: 1`. On the 16 MiB file "
+                "in Figure 2-2, decoding 1 of 4 stripes cuts network and CPU "
+                "work by **75.0%**. On a 1 GiB 4K movie (256 stripes), decoding "
+                "1 of 256 stripes saves **99.61%** of the bandwidth (4 MiB "
+                "instead of 1,024 MiB), making scrubbing feel instant!"
             ),
             h2("Walking Through s3-fly-core/src/erasure.rs"),
             p(
-                "Let us now inspect the exact production Rust code in "
-                "`crates/s3-fly-core/src/erasure.rs` that implements encoding, "
-                "Byzantine-safe decoding, and Macrophage healing. Every line here "
-                "was shaped by real distributed edge cases."
+                "Now let's open `crates/s3-fly-core/src/erasure.rs` and read "
+                "the actual production Rust code for encoding, Byzantine-safe "
+                "decoding, and Macrophage healing. Almost every guardrail in "
+                "this file exists because of a real distributed edge case."
             ),
             h3("Zero-Inline-Header Shard Framing and the Zero-Byte Object Edge Case"),
             p(
-                "Some object stores prepend a custom binary framing header (magic "
-                "bytes, stripe length, shard index, checksum) inside every shard "
-                "file on disk. S3-Hive deliberately chooses **zero-inline-header "
-                "shard framing**: every `.shard` file on disk contains pure, "
-                "raw Reed-Solomon output bytes—nothing else. Why? First, pure raw "
-                "bytes guarantee deterministic content-addressed deduplication "
-                "across identical chunks and allow dumb S3 Cloud Witness buckets "
-                "to store opaque blobs without knowing S3-Hive's wire format. "
-                "Second, `StripeDescriptor.encoded_len` in the ACID catalog already "
-                "records the exact pre-padding length so `decode` can truncate "
-                "trailing zero padding cleanly with `out.truncate(original_len)`."
+                "Many object stores prepend a custom binary header (magic "
+                "bytes, stripe length, shard index, checksum) inside every "
+                "shard file on disk. S3-Hive takes the opposite route with "
+                "**zero-inline-header shard framing**: every `.shard` file "
+                "holds pure, raw Reed-Solomon bytes and nothing else."
+            ),
+            p(
+                "That keeps things remarkably clean for two reasons. First, "
+                "pure raw bytes give deterministic content-addressed "
+                "deduplication and let plain S3 Cloud Witness buckets store "
+                "opaque blobs without understanding S3-Hive's internals. "
+                "Second, `StripeDescriptor.encoded_len` in the ACID catalog "
+                "already remembers the exact pre-padding length so `decode` can "
+                "trim trailing zero padding cleanly with "
+                "`out.truncate(original_len)`."
             ),
             code(
                 "rust",
@@ -1045,46 +1206,58 @@ impl ObjectMetadata {
             ),
             clever(
                 "The 1-Byte Minimum Floor for Zero-Byte S3 Directory Markers",
-                "In the S3 ecosystem, tools like the AWS Console, Cyberduck, and "
-                "S3-Hive's own folder browser represent empty folders by uploading "
-                "a **0-byte object** whose key ends in `/` (for example, "
-                "`photos/2026/`). If you compute `0usize.div_ceil(6)`, you get `0`, "
-                "and `reed_solomon_erasure::ReedSolomon::encode` rejects zero-length "
-                "shard slices with `Error::EmptyShard`!\n\n"
-                "Lines 41–45 of `erasure.rs` neutralize this edge case in four "
-                "lines: `if original_len == 0 { 1 } else { original_len.div_ceil(k) }`. "
-                "An empty unencrypted payload (or 16-byte encrypted GCM tag) thus "
-                "always yields ten uniform non-empty shards with valid BLAKE3 "
-                "hashes, uniform placement, uniform Macrophage scrubbing, and exact "
-                "round-trip recovery via `out.truncate(0)`.",
+                "In the S3 world, apps like the AWS Console, Cyberduck, and "
+                "S3-Hive's own desktop browser represent empty folders by "
+                "uploading a **0-byte object** whose key ends with `/` (for "
+                "example, `photos/2026/`). If you run `0usize.div_ceil(6)`, you "
+                "get `0`, and `reed_solomon_erasure::ReedSolomon::encode` "
+                "promptly rejects zero-length shards with `Error::EmptyShard`!\n\n"
+                "Those four lines inside `encode` (`if original_len == 0 { 1 } "
+                "else { original_len.div_ceil(k) }`) disarm that trap cleanly. "
+                "Even an empty unencrypted payload (or a 16-byte encrypted GCM "
+                "tag) always produces ten uniform non-empty shards with valid "
+                "BLAKE3 hashes, uniform placement, uniform Macrophage "
+                "scrubbing, and an exact round-trip via `out.truncate(0)`.",
             ),
             h3("The Byzantine Verify-Evict-Reconstruct-Reverify Decode Loop"),
             p(
-                "Here is a truth that trips up many distributed-systems engineers: "
-                "**raw Reed-Solomon erasure coding is NOT Byzantine fault tolerant!** "
-                "Erasure coding assumes *erasure* failures—you know *which* shards "
-                "are missing (`None`), and every shard marked `Some(bytes)` is "
-                "assumed honest. If a silent disk bit-flip or a compromised peer "
-                "alters a single byte inside shard `D1` and you pass it blindly "
-                "into `rs.reconstruct`, the matrix inverse mixes that poisoned byte "
-                "into every reconstructed shard and silently corrupts the object!"
+                "Here is a sneaky gotcha that trips up plenty of experienced "
+                "engineers: **plain Reed-Solomon erasure coding is NOT "
+                "Byzantine fault tolerant!** Erasure coding only handles "
+                "*known* absences (erasures), where missing slots are labeled "
+                "`None` and every shard marked `Some(bytes)` is assumed honest."
             ),
             p(
-                "S3-Hive upgrades Reed-Solomon from crash-fault tolerance to full "
-                "**Byzantine and bit-rot immunity** by wrapping every decode inside "
-                "a four-phase cryptographic verification loop backed by "
-                "`DecodeOutcome` (Listing 2-3). First, every present shard slot is "
-                "hashed with `blake3_hex(bytes)` and compared against "
-                "`expected_hashes[idx]`. Any mismatch is recorded in "
-                "`corrupted_indices` and **evicted** (`*slot = None`), turning an "
-                "unlabeled silent corruption into a clean erasure! Second, S3-Hive "
-                "verifies that at least `k` honest shards survive (otherwise failing "
-                "fast with `QuorumUnavailable`). Third, `rs.reconstruct(&mut shards)` "
-                "algebraically regenerates every missing and evicted shard in "
-                "GF(2⁸). Fourth—and crucially—S3-Hive **re-verifies every "
-                "reconstructed shard** against `expected_hashes[idx]` before "
-                "assembling the output buffer, catching even double-bit memory "
-                "errors during matrix inversion!"
+                "Think back to our recipe cards. If a friend lost card #2, "
+                "you know it's missing and can solve for it cleanly. If a "
+                "prankster secretly scribbles over a number on card #1 and "
+                "hands it to you with a straight face, the algebra trusts that "
+                "lying card and spreads the poison into every rebuilt card!"
+            ),
+            p(
+                "S3-Hive upgrades Reed-Solomon to full **Byzantine and bit-rot "
+                "immunity** by wrapping every decode in a four-phase "
+                "cryptographic verification loop returning `DecodeOutcome` "
+                "(Listing 2-3):"
+            ),
+            bullets(
+                [
+                    "**Phase 1 (Verify and Evict):** Hash every present shard "
+                    "with `blake3_hex(bytes)` and compare it against "
+                    "`expected_hashes[idx]`. Any mismatch gets logged in "
+                    "`corrupted_indices` and kicked out (`*slot = None`), "
+                    "turning a silent lie into a clean erasure!",
+                    "**Phase 2 (Quorum Check):** Confirm at least `k` honest "
+                    "shards remain; otherwise fail fast with "
+                    "`QuorumUnavailable`.",
+                    "**Phase 3 (GF(2⁸) Reconstruction):** Run "
+                    "`rs.reconstruct(&mut shards)` to regenerate every missing "
+                    "and evicted shard algebraically.",
+                    "**Phase 4 (Re-Verify):** Hash every freshly reconstructed "
+                    "shard against `expected_hashes[idx]` before assembling the "
+                    "output buffer, catching even stray memory flips during "
+                    "matrix inversion!",
+                ]
             ),
             code(
                 "rust",
@@ -1166,28 +1339,32 @@ impl ObjectMetadata {
 }""",
             ),
             p(
-                "Look at the unit test `rs_6_4_survives_four_missing_and_corrupted_shards` "
-                "at the bottom of `erasure.rs`: it simultaneously destroys two "
-                "hosts (`partial[0] = None; partial[3] = None`), flips bits in a "
-                "data shard (`partial[1][0] ^= 0xFF`), and tampers with a parity "
-                "shard (`partial[7][5] ^= 0xAA`). `decode` catches `[1, 7]` in "
-                "`corrupted_indices`, reconstructs `[0, 1, 3, 7]`, re-verifies all "
-                "four against their BLAKE3 digests, and returns 100% intact bytes. "
-                "The companion function `heal_shards` applies the exact same "
-                "verify-evict-reconstruct-reverify discipline for the background "
-                "Macrophage scrubber."
+                "You can see this tested under fire in "
+                "`rs_6_4_survives_four_missing_and_corrupted_shards` at the "
+                "bottom of `erasure.rs`. That test kills two hosts at once "
+                "(`partial[0] = None; partial[3] = None`), flips bits inside a "
+                "data shard (`partial[1][0] ^= 0xFF`), and tampers with a "
+                "parity shard (`partial[7][5] ^= 0xAA`). `decode` spots `[1, "
+                "7]` in `corrupted_indices`, rebuilds `[0, 1, 3, 7]`, "
+                "re-verifies all four BLAKE3 hashes, and returns 100% intact "
+                "bytes. Its sister function `heal_shards` runs the exact same "
+                "four-phase loop for the background Macrophage scrubber."
             ),
             h3("Two-Level BLAKE3 Binary Merkle Integrity"),
             p(
-                "Every shard's content-addressed identity is its 256-bit BLAKE3 "
-                "digest (`blake3_hex`), and `merkle_root(&shard_hashes)` in "
-                "`crates/s3-fly-core/src/crypto.rs` folds an ordered slice of shard "
-                "hashes bottom-up into a single 32-byte binary Merkle root (duplicating "
-                "the trailing leaf whenever a level has odd cardinality, just like "
-                "Bitcoin's Merkle tree). Multi-stripe objects apply `merkle_root` a "
-                "second time across all `stripe_roots`, binding every single bit "
-                "of a multi-gigabyte object into one 64-character `ObjectMetadata.blake3_root` "
-                "stored in `catalog.redb` and exposed to clients."
+                "Every shard's content-addressed name is its 256-bit BLAKE3 "
+                "digest (`blake3_hex`). Next, `merkle_root(&shard_hashes)` in "
+                "`crates/s3-fly-core/src/crypto.rs` (Listing 2-4) pairs those "
+                "hashes up bottom-to-top into one 32-byte binary Merkle root "
+                "(duplicating the last leaf whenever a level has an odd count, "
+                "just like Bitcoin's Merkle tree)."
+            ),
+            p(
+                "For multi-stripe files, S3-Hive runs `merkle_root` a second "
+                "time across all `stripe_roots`. That folds every single bit of "
+                "a multi-gigabyte archive into one compact 64-character "
+                "`ObjectMetadata.blake3_root` stored in `catalog.redb` and "
+                "shown to clients."
             ),
             code(
                 "rust",
@@ -1219,15 +1396,19 @@ impl ObjectMetadata {
             ),
             h2("Profile Economics: Overhead Ratio vs. Survival Margin"),
             p(
-                "Not every hive has ten storage-eligible peers on day one. A "
-                "developer testing locally in Docker might start with 5 containers "
-                "(`RS(3, 2)`), a small home office might run 6 machines (`RS(4, 2)` "
-                "`compact()`), a full family-and-witness colony runs 10 nodes "
-                "(`RS(6, 4)` `eleven_nines()`), and a larger 12–14 node lab can "
-                "squeeze storage overhead down to 1.50× or 1.40× using `RS(8, 4)` "
-                "(`high_efficiency()`) or `RS(10, 4)`. Figure 2-3 and Table 2-1 "
-                "compare all candidate profiles evaluated by S3-Hive's "
-                "`recommend_profile` optimizer."
+                "Of course, not everyone starts out with ten storage-eligible "
+                "machines on day one. A developer kicking the tires in Docker "
+                "might spin up 5 containers (`RS(3, 2)`), a small home office "
+                "might pool 6 boxes (`RS(4, 2)` `compact()`), a full family "
+                "plus witness colony runs 10 nodes (`RS(6, 4)` "
+                "`eleven_nines()`), and a larger 12 to 14 node lab can push "
+                "storage overhead down to 1.50× or 1.40× with `RS(8, 4)` "
+                "(`high_efficiency()`) or `RS(10, 4)`."
+            ),
+            p(
+                "Figure 2-3 and Table 2-1 put all of S3-Hive's candidate "
+                "profiles side by side, matching what the `recommend_profile` "
+                "optimizer evaluates at runtime."
             ),
             fig(
                 "assets/charts/chart_05_rs_profiles.png",
@@ -1256,17 +1437,46 @@ impl ObjectMetadata {
                 ],
             ),
             warning(
-                "Do Not Fall in Love With the Right-Hand Column Yet!",
-                "Look at those intoxicating numbers in Figure 2-3 and Table 2-1: "
-                "19.8 nines for `RS(6, 4)`! Even `RS(3, 2)` claims 11.2 nines! "
-                "Before you celebrate, pause and ask a skeptical engineer's "
-                "question: if you run all ten `RS(6, 4)` shards on ten mini-PCs "
-                "plugged into the same basement surge protector, what is your "
-                "*actual* annual probability of losing everything?\n\n"
-                "Spoiler: it is nowhere near 10⁻¹⁹. It is closer to 10⁻²—barely "
-                "two nines! In Chapter 3, we strip away the comforting fairy tale "
+                "Hold On: Do Not Fall in Love With That Right-Hand Column Yet!",
+                "Look at those dazzling numbers in Figure 2-3 and Table 2-1: "
+                "19.8 nines for `RS(6, 4)`! Even tiny `RS(3, 2)` claims 11.2 "
+                "nines! Before you break out the champagne, ask a skeptical "
+                "engineer's question: if you plug ten mini-PCs into the exact "
+                "same basement power strip and scatter `RS(6, 4)` shards across "
+                "them, what are your *real* odds of losing everything this year?\n\n"
+                "Spoiler: nowhere near 10⁻¹⁹. You're closer to 10⁻² (barely "
+                "two nines!). In Chapter 3, we toss out the comforting myth "
                 "of independent failures and build S3-Hive's brutally honest "
                 "durability and availability engine.",
+            ),
+            h3("Quick Recap: What Just Happened?"),
+            p(
+                "Here are the four big takeaways to keep in your back pocket "
+                "from Chapter 2:"
+            ),
+            bullets(
+                [
+                    "**Erasure coding beats mirroring on both cost and safety.** "
+                    "`RS(6, 4)` cuts disk overhead from 3.00× down to 1.67× "
+                    "while doubling survival from 2 to 4 simultaneous losses.",
+                    "**GF(2⁸) keeps every byte exact.** By working with binary "
+                    "polynomials modulo `0x11D`, addition is a single XOR, "
+                    "values never overflow 8 bits, and SIMD nibble shuffles "
+                    "blast through 4 MiB stripes in ~2 milliseconds.",
+                    "**4 MiB stripes save RAM and unlock instant video seeks.** "
+                    "Each stripe gets its own AES-256-GCM nonce and position-bound "
+                    "AAD, letting a 2 MiB scrub inside a 1 GiB movie skip "
+                    "99.61% of the file.",
+                    "**BLAKE3 turns Reed-Solomon Byzantine-safe.** Hashing "
+                    "shards before and after `rs.reconstruct` turns silent "
+                    "bit-rot and lying peers into clean erasures that can't "
+                    "poison the output.",
+                ]
+            ),
+            p(
+                "Now that we know how the algebra protects every stripe, let's "
+                "figure out how safe those shards *actually* are once real "
+                "laptops go to sleep and real power strips trip. On to Chapter 3!"
             ),
         ],
     }
@@ -1283,82 +1493,108 @@ def _chapter_3() -> dict:
             "George E. P. Box, 1976",
         ),
         "summary": (
-            "Eleven-nines durability claims routinely hide correlated outages "
-            "and sleeping hardware behind idealized IID Markov equations. This "
-            "chapter derives the exact continuous-time birth-death MTTDL formula "
-            "and S3-Hive's log10-space floating-point safeguard, exposes the "
-            "Sleeping Laptop Problem, walks through the exact Poisson-Binomial "
-            "dynamic programming solver for heterogeneous fleets, and explains "
-            "how correlated failure ceilings keep S3-Hive's SLA telemetry honest."
+            "Eleven-nines durability slogans often hide shared power strips "
+            "and sleeping laptops behind clean textbook formulas. This "
+            "chapter builds plain-English intuition for the race between "
+            "drive failures and self-healing, derives the Markov MTTDL model "
+            "and S3-Hive's log10 floating-point safeguard, walks through the "
+            "exact Poisson-Binomial DP solver for mixed fleets, and shows how "
+            "correlated failure floors keep telemetry honest."
         ),
         "blocks": [
             h2("The Dirty Secret Behind Eleven-Nines Marketing"),
             p(
-                "In storage engineering, \"eleven nines\" (`99.999999999%` annual "
-                "durability) has become a cultural shibboleth. Translated into "
-                "human odds, eleven nines means an annual probability of losing an "
-                "object of at most 10⁻¹¹—if you store ten million family "
-                "photos, you expect to lose at most one photo every ten thousand "
-                "years. Almost every distributed filesystem README on the internet "
-                "gleefully plugs `k` and `m` into a textbook Markov chain and "
-                "prints `99.9999999999999%` on its dashboard."
+                "In storage engineering, \"eleven nines\" (`99.999999999%` "
+                "annual durability) gets tossed around like a badge of honor. "
+                "In human terms, eleven nines means your annual odds of losing "
+                "an object are at most 10⁻¹¹. Put ten million family photos in "
+                "that bucket, and you'd expect to lose at most one single photo "
+                "every ten thousand years."
             ),
             p(
-                "There is just one catch: those textbook formulas silently assume "
-                "**Independent and Identically Distributed (IID)** failures. They "
-                "assume that when Drive A dies at 2:14 AM, Drive B sitting in the "
-                "exact same closet has zero elevated probability of dying at 2:14 "
-                "AM. In the physical world, failures love company. Drives bought "
-                "in the same manufacturing batch share identical firmware bugs and "
-                "thermal wear-out curves; machines plugged into the same residential "
-                "breaker share lightning surges and house fires; peers sharing the "
-                "same home ISP drop offline together when a backhoe slices the "
-                "fiber trunk down the street; and laptops owned by the same family "
-                "go to sleep together at midnight."
+                "Almost every distributed storage README on the internet gladly "
+                "plugs `k` and `m` into a textbook Markov formula and slaps "
+                "`99.9999999999999%` onto its status screen. There's just one "
+                "giant catch: those formulas quietly assume **Independent and "
+                "Identically Distributed (IID)** failures."
             ),
             p(
-                "S3-Hive refuses to lie to its users. Inside "
-                "`crates/s3-fly-core/src/durability.rs`, every `DurabilityReport` "
-                "computes **two** distinct durability numbers side by side: "
-                "`durability_nines` (the theoretical IID Markov upper bound) and "
-                "`effective_durability_nines` (the realistic correlated-failure "
-                "figure penalized by physical zone count, hardware age, and sleep "
-                "churn), accompanied by a blunt `quorum_warning` whenever the "
-                "cluster's physical topology cannot back up its algebra. To "
-                "understand why the realistic engine matters, let us first derive "
-                "the exact Markov model—and uncover a subtle IEEE-754 bug it avoids."
+                "IID math pretends that if Drive A dies at 2:14 AM, Drive B "
+                "sitting two inches away in the exact same closet has zero "
+                "extra chance of dying at 2:14 AM. Anyone who has owned real "
+                "computers knows failures love company! Drives from the same "
+                "factory batch share firmware bugs and wear out together; "
+                "machines plugged into one home breaker share lightning surges "
+                "and house fires; peers on the same ISP go dark together when "
+                "a backhoe slices the street fiber; and a family's laptops all "
+                "snap shut at midnight."
+            ),
+            p(
+                "S3-Hive refuses to flatter you with fake green checkmarks. "
+                "Inside `crates/s3-fly-core/src/durability.rs`, every "
+                "`DurabilityReport` reports **two** separate durability figures "
+                "side by side: `durability_nines` (the theoretical IID Markov "
+                "upper bound) and `effective_durability_nines` (the realistic "
+                "figure penalized for zone count, drive age, and sleep churn), "
+                "paired with a blunt `quorum_warning` whenever your physical "
+                "setup can't back up the algebra. First, let's see where the "
+                "classic Markov model comes from, and catch a subtle "
+                "floating-point bug along the way."
             ),
             h2("Deriving the Continuous-Time Markov Birth-Death MTTDL Model"),
+            h3("Plain-English Intuition: The Race Between Breaking and Fixing"),
             p(
-                "Consider a single stripe encoded with `RS(k, m)` across *n* = *k* + *m* "
-                "independent failure domains. At any moment, the stripe occupies "
-                "one of *m* + 2 health states labeled by the number of currently "
-                "missing shards: State `0` (all *n* shards healthy), State `1` (one "
-                "shard lost, *n* − 1 healthy), continuing up to State `m` (*m* "
-                "shards lost, barely clinging to the *k*-shard survival threshold), "
-                "and finally State `m + 1`—the **absorbing data-loss state** where "
-                "fewer than *k* shards remain and reconstruction becomes "
-                "mathematically impossible."
+                "Before we bring out the symbols, picture your stored data as a "
+                "small fleet of 10 backup drives (`RS(6, 4)`), with an "
+                "automated repair crew (S3-Hive's Macrophage) standing by. "
+                "Every year, an individual drive has a small chance of dying, "
+                "say 2%. When one drive fails, you haven't lost any data yet, "
+                "because you still have 9 healthy shards and only need 6."
             ),
             p(
-                "Transitions move rightward when a surviving shard fails and "
-                "leftward when S3-Hive's Macrophage self-healer reconstructs a "
-                "missing shard onto a healthy peer. If each drive suffers an Annual "
-                "Failure Rate AFR (e.g. `0.02` = 2% per year across "
-                "8,760 hours), the per-shard hourly failure hazard rate is "
-                "λ = AFR / 8760. From State *i*, any of the "
-                "*n* − *i* surviving shards can fail next, so the rightward transition "
-                "rate is (*n* − *i*)λ. Meanwhile, if the Macrophage repairs a "
-                "lost shard in Mean Time To Repair MTTR hours, the "
-                "leftward healing rate is μ = 1 / MTTR."
+                "Now the clock starts ticking! You only lose data if **four "
+                "more drives die before the repair crew can rebuild the missing "
+                "ones**. Durability is simply a tug-of-war between two speeds: "
+                "how fast drives break, and how fast your healer replaces them."
             ),
             p(
-                "In any healthy storage swarm, repair is vastly faster than disk "
-                "death (μ ≫ *n*λ—roughly five orders of magnitude "
-                "faster at 1-hour repair and 2% AFR). Under that standard "
-                "birth-death separation of timescales, the Mean Time To Data Loss "
-                "(MTTDL) in hours is given by the product of ratios across the "
-                "*m* + 1 rightward steps against the *m* intervening repair steps:"
+                "That simple race explains almost everything in storage "
+                "reliability. Carrying one extra parity shard means one *more* "
+                "unlucky failure has to land inside the exact same short repair "
+                "window, which boosts your survival odds by tens of thousands "
+                "of times! On the flip side, if your repair crew slows down by "
+                "10×, bad luck gets 10× more time to strike at *every single "
+                "step* of that unlucky streak."
+            ),
+            p(
+                "Now let's write that exact race down mathematically. Take one "
+                "stripe encoded with `RS(k, m)` across *n* = *k* + *m* "
+                "independent failure domains. At any instant, the stripe sits "
+                "in one of *m* + 2 states counting how many shards are "
+                "currently missing: State `0` (all *n* shards healthy), State "
+                "`1` (one shard gone, *n* − 1 left), up to State `m` (*m* "
+                "shards gone, hanging onto the *k*-shard minimum), and finally "
+                "State `m + 1`, the **absorbing data-loss state** where fewer "
+                "than *k* shards remain and recovery is impossible."
+            ),
+            p(
+                "The stripe steps rightward whenever a healthy shard dies and "
+                "steps leftward whenever the Macrophage heals a missing shard "
+                "onto a healthy peer. If each drive has an Annual Failure Rate "
+                "AFR (say `0.02`, or 2% per year across 8,760 hours), the "
+                "hourly failure rate per shard is λ = AFR / 8760. From State "
+                "*i*, any of the *n* − *i* healthy shards could fail next, so "
+                "the rightward rate is (*n* − *i*)λ. Meanwhile, if the "
+                "Macrophage repairs a missing shard in Mean Time To Repair MTTR "
+                "hours, the leftward healing rate is μ = 1 / MTTR."
+            ),
+            p(
+                "In any healthy swarm, healing happens way faster than disks "
+                "die (μ ≫ *n*λ, roughly five orders of magnitude faster at "
+                "1-hour repair and 2% AFR). Under that classic birth-death "
+                "timescale split, the Mean Time To Data Loss (MTTDL) in hours "
+                "equals the product of the *m* + 1 rightward failure steps "
+                "balanced against the *m* leftward healing steps:"
             ),
             eq(
                 "MTTDL<sub>hours</sub> &nbsp;&approx;&nbsp; "
@@ -1373,25 +1609,27 @@ def _chapter_3() -> dict:
                 "Continuous-time Markov birth-death MTTDL equation for RS(k, m) with n = k + m, λ = AFR / 8760, and μ = 1 / MTTR.",
             ),
             p(
-                "Look closely at the exponents in that formula—they reveal the "
-                "single most important lever in all of storage reliability. "
-                "Adding **one extra parity shard** (*m* → *m* + 1) multiplies "
-                "MTTDL by roughly μ / (*k*λ) ≈ 70,000×—"
-                "adding nearly **4.8 full nines** of durability at a single stroke! "
-                "Conversely, letting repair slow down by 10× (raising MTTR from "
-                "1 hour to 10 hours) slashes μᵐ by 10ᵐ—wiping out **four "
-                "entire nines** (*m* = 4) on `RS(6, 4)` without a single extra disk failing!"
+                "Check those exponents: they confirm our tug-of-war intuition "
+                "to the letter! Adding **one extra parity shard** (*m* -> *m* + "
+                "1) multiplies MTTDL by roughly μ / (*k*λ) ≈ 70,000×, adding "
+                "nearly **4.8 full nines** in a single move. Conversely, "
+                "letting repair slow down by 10× (raising MTTR from 1 hour to "
+                "10 hours) shrinks μᵐ by 10ᵐ, erasing **four entire nines** "
+                "(*m* = 4) on `RS(6, 4)` without a single extra drive failing!"
             ),
             h3("The Log10-Space Arithmetic Trick That Defeats IEEE-754 Underflow"),
             p(
-                "If you transcribe the MTTDL equation directly into naive "
-                "floating-point Rust—computing `mu.powi(m) / (lambda.powi(m + 1) "
-                "* falling_factorial)` followed by `1.0 - (-1.0 / mttdl_years).exp()`—"
-                "your code will silently produce **infinity (`inf`) or `NaN`** the "
-                "moment durability passes roughly 15.9 nines! Listing 3-1 shows "
-                "how `compute_durability_report` in "
-                "`crates/s3-fly-core/src/durability.rs` eliminates every overflow, "
-                "underflow, and catastrophic-cancellation bug by staying in "
+                "If you type that MTTDL equation straight into naive "
+                "floating-point Rust (`mu.powi(m) / (lambda.powi(m + 1) * "
+                "falling_factorial)` followed by `1.0 - (-1.0 / "
+                "mttdl_years).exp()`), you get an unpleasant surprise: your "
+                "code silently spits out **infinity (`inf`) or `NaN`** the "
+                "moment durability crosses about 15.9 nines!"
+            ),
+            p(
+                "Listing 3-1 shows how `compute_durability_report` in "
+                "`crates/s3-fly-core/src/durability.rs` dodges every overflow, "
+                "underflow, and cancellation trap by doing the heavy lifting in "
                 "**base-10 logarithmic space**."
             ),
             code(
@@ -1453,133 +1691,153 @@ def _chapter_3() -> dict:
             ),
             clever(
                 "Why 1.0 - exp(-x) Explodes Past 15.95 Nines in IEEE-754 f64",
-                "An IEEE-754 64-bit float (`f64`) stores 53 bits of significand—"
-                "equivalent to log₁₀(2⁵³) ≈ 15.95 decimal digits of "
-                "precision. When MTTDL_years = 6.09 × 10¹⁹ "
-                "(as happens for `RS(6, 4)` at 1 h repair!), *x* = 1 / MTTDL "
-                "≈ 1.64 × 10⁻²⁰ is ten thousand times smaller than "
-                "machine epsilon (2.22 × 10⁻¹⁶).\n\n"
-                "Consequently, `(-x).exp()` rounds straight to exact `1.0`, "
-                "`1.0 - 1.0` returns `0.0`, and `-0.0_f64.log10()` produces `inf`! "
-                "By turning products and powers into log10 additions and switching "
-                "to the first-order Taylor identity 1 − e⁻ˣ ≈ *x* = "
-                "10^(−log₁₀(MTTDL)) whenever `log10_mttdl_years > 6.0` "
-                "(relative error < 5 × 10⁻⁷!), S3-Hive computes accurate "
-                "durability nines smoothly all the way to 30 nines without a single "
-                "overflow or loss of precision.",
+                "A 64-bit IEEE-754 float (`f64`) only carries 53 bits of "
+                "precision, which equals log₁₀(2⁵³) ≈ 15.95 decimal digits. "
+                "When MTTDL_years hits 6.09 × 10¹⁹ (which happens right away "
+                "for `RS(6, 4)` at 1-hour repair!), *x* = 1 / MTTDL ≈ 1.64 × "
+                "10⁻²⁰ is ten thousand times smaller than machine epsilon "
+                "(2.22 × 10⁻¹⁶).\n\n"
+                "So `(-x).exp()` rounds straight to exact `1.0`, `1.0 - 1.0` "
+                "turns into `0.0`, and `-0.0_f64.log10()` explodes into `inf`! "
+                "By turning products and powers into simple log10 additions "
+                "and switching to the first-order Taylor identity 1 − e⁻ˣ ≈ "
+                "*x* = 10^(−log₁₀(MTTDL)) whenever `log10_mttdl_years > 6.0` "
+                "(relative error under 5 × 10⁻⁷!), S3-Hive calculates "
+                "durability nines smoothly all the way to 30 nines without "
+                "a single overflow or precision hiccup.",
             ),
             h2("Worked Numerical Proof: RS(6, 4) Durability and Read Availability"),
             p(
-                "Let us plug S3-Hive's baseline test parameters—`RS(6, 4)` (`n = 10`, "
-                "`k = 6`, `m = 4`), `AFR = 0.02` (2%/yr), `MTTR = 1.0 h`, and "
-                "`single_node_availability = 0.99`—directly into Listing 3-1 and "
-                "verify every single digit by hand:"
+                "Let's grab a scratch pad and plug S3-Hive's baseline test "
+                "numbers (`RS(6, 4)` with `n = 10`, `k = 6`, `m = 4`, "
+                "`AFR = 0.02` or 2%/yr, `MTTR = 1.0 h`, and "
+                "`single_node_availability = 0.99`) straight into Listing 3-1 "
+                "to check every single digit by hand:"
             ),
             bullets(
                 [
-                    "**Step 1 — Failure & Repair Rates:** "
-                    "λ = 0.02 / 8760 = 2.2831 × 10⁻⁶ hr⁻¹, "
-                    "so log₁₀(λ) = −5.64147. Repair rate μ = 1 / 1.0 = "
-                    "1.0 hr⁻¹, so log₁₀(μ) = 0.0.",
-                    "**Step 2 — Falling Factorial:** "
+                    "**Step 1: Failure and Repair Rates.** "
+                    "λ = 0.02 / 8760 = 2.2831 × 10⁻⁶ hr⁻¹, giving "
+                    "log₁₀(λ) = −5.64147. Repair rate μ = 1 / 1.0 = 1.0 hr⁻¹, "
+                    "giving log₁₀(μ) = 0.0.",
+                    "**Step 2: Falling Factorial.** "
                     "∏(10 − *i*) for *i* = 0..4 equals 10 × 9 × 8 × 7 × 6 = "
                     "30,240, so log₁₀(30,240) = 4.48058.",
-                    "**Step 3 — Log10 MTTDL in Hours and Years:** "
-                    "log₁₀(MTTDL_hours) = 4(0.0) − 5(−5.64147) "
-                    "− 4.48058 = 28.20737 − 4.48058 = 23.72679. Subtracting "
-                    "log₁₀(8760) = 3.94250 yields "
-                    "log₁₀(MTTDL_years) = **19.784**, or "
-                    "MTTDL ≈ 6.09 × 10¹⁹ years (**19.8 IID nines** "
-                    "at continuous 1-hour repair, matching Figure 2-3!).",
-                    "**Step 4 — Sensitivity to Realistic Repair Delay:** "
-                    "Notice how rapidly the idealized 1-hour figure moves once consumer "
-                    "reality enters. If a sleeping laptop fleet stretches repair MTTR "
-                    "to **9.3 hours** (a single night's sleep!), 4 · log₁₀(9.3) "
-                    "= 3.87 nines evaporate immediately: 19.78 − 3.87 = **15.9** "
-                    "IID nines (the exact same ~15.9-nine benchmark arises at 4% "
-                    "consumer AFR with 4-hour repair). Even with that overnight "
-                    "penalty, `RS(6, 4)` leaves nearly five full orders of magnitude "
-                    "of safety margin above the 11-nines SLA.",
-                    "**Step 5 — Binomial Read Availability on 99% Commodity Hosts:** "
-                    "A read fails only if *more than* *m* = 4 hosts are down "
-                    "simultaneously (*f* ∈ {5, 6, 7, 8, 9, 10}). With *q* = 0.01 "
-                    "and *p* = 0.99, the leading term *f* = 5 is "
-                    "C(10, 5) · (0.01)⁵ · (0.99)⁵ = 252 × 10⁻¹⁰ × "
-                    "0.95099 = 2.3965 × 10⁻⁸. Summing *f* = 6..10 adds "
-                    "2.03 × 10⁻¹⁰, giving *P*(unavail) = 2.4168 "
-                    "× 10⁻⁸ — an extraordinary **7.62 nines of read "
-                    "availability** (`99.99999758%`, or under 0.8 seconds of expected "
-                    "unavailability per year) built purely from 99%-uptime machines!",
+                    "**Step 3: Log10 MTTDL in Hours and Years.** "
+                    "log₁₀(MTTDL_hours) = 4(0.0) − 5(−5.64147) − 4.48058 = "
+                    "28.20737 − 4.48058 = 23.72679. Subtracting "
+                    "log₁₀(8760) = 3.94250 leaves log₁₀(MTTDL_years) = "
+                    "**19.784**, or MTTDL ≈ 6.09 × 10¹⁹ years (**19.8 IID "
+                    "nines** at continuous 1-hour repair, matching Figure 2-3!).",
+                    "**Step 4: Sensitivity to Realistic Repair Delay.** "
+                    "Watch how fast that idealized 1-hour number drops once real "
+                    "life walks in. If sleeping laptops stretch MTTR to **9.3 "
+                    "hours** (just one night's sleep!), 4 · log₁₀(9.3) = 3.87 "
+                    "nines vanish overnight: 19.78 − 3.87 = **15.9** IID nines "
+                    "(you land on the exact same ~15.9-nine mark with 4% "
+                    "consumer AFR and 4-hour repair). Even with that overnight "
+                    "penalty, `RS(6, 4)` still keeps almost five full orders "
+                    "of magnitude of headroom above the 11-nines SLA.",
+                    "**Step 5: Binomial Read Availability on 99% Commodity Hosts.** "
+                    "A read only fails when *more than* *m* = 4 hosts are down "
+                    "at once (*f* ∈ {5, 6, 7, 8, 9, 10}). With *q* = 0.01 and "
+                    "*p* = 0.99, the biggest term *f* = 5 is "
+                    "C(10, 5) · (0.01)⁵ · (0.99)⁵ = 252 × 10⁻¹⁰ × 0.95099 = "
+                    "2.3965 × 10⁻⁸. Adding *f* = 6..10 contributes 2.03 × 10⁻¹⁰, "
+                    "giving *P*(unavail) = 2.4168 × 10⁻⁸: an eye-popping "
+                    "**7.62 nines of read availability** (`99.99999758%`, or "
+                    "less than 0.8 seconds of expected downtime a year) built "
+                    "out of plain 99%-uptime machines!",
                 ]
             ),
             p(
-                "S3-Hive's `recommend_profile` function runs this exact solver "
-                "across ten candidate profiles—from `RS(10, 4)` down to `RS(1, 1)`—"
-                "filtering out any configuration wider than `cluster_nodes` and "
-                "returning the **lowest storage overhead** profile that clears both "
-                "the 11-nines durability floor and the 4-nines availability floor."
+                "S3-Hive's `recommend_profile` runs this exact solver across "
+                "ten candidate profiles (from `RS(10, 4)` all the way down to "
+                "`RS(1, 1)`). It filters out anything wider than "
+                "`cluster_nodes` and picks the **lowest storage overhead** "
+                "profile that clears both the 11-nines durability floor and the "
+                "4-nines availability floor."
             ),
             h2("Shattering the Illusion: Sleeping Laptops and Correlated Domains"),
             p(
-                "Now let us leave the clean room of identical 99% servers and walk "
-                "into a real family's living room. Real personal storage fleets "
-                "break the IID Markov assumptions in **three simultaneous ways**:"
+                "Now let's step out of the clean room of identical 99% servers "
+                "and walk into an actual living room. Real home fleets break "
+                "those tidy IID textbook assumptions in **three ways at once**:"
             ),
             bullets(
                 [
-                    "**1. The Sleeping Laptop Problem:** A MacBook Pro does not "
-                    "maintain 99% uptime—its owner closes the lid every evening, "
-                    "carries it to coffee shops, and puts it in Airplane Mode on "
-                    "flights. In `DeviceProfile::preset` (`device.rs`), a `MacLaptop` "
-                    "carries a realistic `uptime_score = 0.72` (online ~17.3 hours/day). "
-                    "Plug ten sleeping MacBooks (`p = 0.72`) into `RS(6, 4)` and the "
-                    "probability that 5 or more laptops are asleep at the same moment "
-                    "skyrockets to **11.81%**! Read availability crashes from 7.62 "
-                    "nines to **0.93 nines (88.19%)**—meaning more than one in nine "
+                    "**1. The Sleeping Laptop Problem.** A MacBook Pro doesn't "
+                    "stay online 99% of the time: its owner shuts the lid every "
+                    "evening, lugs it to coffee shops, and flips on Airplane "
+                    "Mode on flights. In `DeviceProfile::preset` (`device.rs`), "
+                    "a `MacLaptop` carries a realistic `uptime_score = 0.72` "
+                    "(awake about 17.3 hours a day). Put ten sleeping MacBooks "
+                    "(`p = 0.72`) into `RS(6, 4)`, and the odds that 5 or more "
+                    "laptops are asleep at the same time shoot up to "
+                    "**11.81%**! Read availability plunges from 7.62 nines down "
+                    "to **0.93 nines (88.19%)**, meaning more than one in nine "
                     "reads fail with HTTP `503 QuorumUnavailable`!",
-                    "**2. Sleep-Stalled Self-Healing:** When peers are asleep for a "
-                    "third of the day, the Macrophage cannot immediately fetch missing "
-                    "shards or push replacements. `compute_realistic_durability_report` "
-                    "therefore inflates repair time inversely with fleet uptime: "
+                    "**2. Sleep-Stalled Self-Healing.** When peers nap for a "
+                    "third of the day, the Macrophage can't immediately read "
+                    "surviving shards or ship replacements. "
+                    "`compute_realistic_durability_report` therefore stretches "
+                    "repair time inversely with fleet uptime: "
                     "`effective_mttr = (mttr_hours / avg_uptime.max(0.35)).clamp(0.25, 720.0)`.",
-                    "**3. Correlated Physical Failure Domains:** Place all ten hosts "
-                    "inside one apartment (one `zone` = `distinct_failure_domains == 1`), "
-                    "and a single power surge, burst pipe, or burglary destroys all "
-                    "ten shards in one synchronized event. No amount of Reed-Solomon "
-                    "parity in the universe can rescue ten shards buried under the "
-                    "same collapsed roof!",
+                    "**3. Correlated Physical Failure Domains.** Stick all ten "
+                    "machines inside one apartment (`distinct_failure_domains "
+                    "== 1`), and one power surge, burst pipe, or break-in takes "
+                    "out all ten shards in a single blow. No amount of "
+                    "Reed-Solomon math on earth can rescue ten shards sitting "
+                    "under the same collapsed ceiling!",
                 ]
+            ),
+            h3("Plain-English Intuition: Reliable Anchors vs. Flaky Guests"),
+            p(
+                "Before we jump into the dynamic programming code for mixed "
+                "fleets, try a quick everyday thought experiment. Suppose your "
+                "trivia team needs at least **6 players** to compete on Friday "
+                "night, and you have 10 people on the roster."
+            ),
+            p(
+                "Six of your teammates are rock-solid locals who show up 99% of "
+                "the time. The other four are busy travelers who only make it "
+                "72% of the time. Notice what happens on a Friday when *all "
+                "four* travelers miss the game at once: your six rock-solid "
+                "locals still show up and form a complete team!"
+            ),
+            p(
+                "Now watch what happens if you take a lazy mathematical "
+                "shortcut and average everyone into \"ten players who each show "
+                "up 88.4% of the time.\" That average smears the travelers' "
+                "flakiness onto your rock-solid locals, pretending your "
+                "dependable teammates skip 11.6% of the games too! To get the "
+                "real answer, you shouldn't average them: you should bring in "
+                "one teammate at a time and update a simple running scoreboard "
+                "tracking the exact odds that 0, 1, 2, ..., or 10 people are "
+                "absent."
             ),
             h3("Exact Poisson-Binomial Dynamic Programming for Heterogeneous Fleets"),
             p(
-                "Suppose your family builds a realistic 10-node hive mixing "
-                "always-on anchors with laptops: **2 Cloud Witnesses** (`0.999` "
-                "uptime each), **2 Mac Studios** (`0.99` each), **2 Home NAS boxes** "
-                "(`0.99` each), and **4 MacBook Pros** (`0.72` each). If you take "
-                "the lazy shortcut of averaging their uptimes (`avg_uptime = 0.8838`) "
-                "and plugging `0.8838` into the homogeneous binomial formula, you "
-                "get a completely wrong answer!"
+                "That trivia team is literally a real 10-node family hive: "
+                "**2 Cloud Witnesses** (`0.999` uptime each), **2 Mac Studios** "
+                "(`0.99` each), **2 Home NAS boxes** (`0.99` each), and **4 "
+                "MacBook Pros** (`0.72` each). Even if all four MacBooks are "
+                "closed in backpacks at 3 AM, the six always-on anchors "
+                "(`0.999` and `0.99`) still form a full `k = 6` read quorum on "
+                "their own! A read only stalls if at least one of those six "
+                "always-on anchors *also* goes down while four laptops are "
+                "asleep."
             ),
             p(
-                "Why? Because the homogeneous binomial formula spreads the laptops' "
-                "28% sleep probability thinly across *all ten* machines—pretending "
-                "your always-on Cloud Witness goes to sleep 11.6% of the time! In "
-                "reality, even if **all four MacBooks** are closed in backpacks at "
-                "3 AM simultaneously, the six always-on anchors (`0.999` and `0.99`) "
-                "still form a complete `k = 6` read quorum on their own! To fail "
-                "quorum, at least one of those six always-on anchors must *also* go "
-                "down while four laptops are asleep."
-            ),
-            p(
-                "S3-Hive computes the **exact** probability distribution of offline "
-                "hosts across any arbitrary heterogeneous mix using an elegant "
-                "O(*n*²) **Poisson-Binomial dynamic programming** loop. Let "
-                "`dp[f]` denote the probability that exactly `f` of the machines "
-                "processed so far are offline. Start with `dp[0] = 1.0`. For each "
-                "storage-eligible host with uptime probability `up` (and offline "
-                "probability `down = 1.0 - up`), update `dp` in reverse index order "
-                "(`f = active_n` down to `1`) so every transition happens cleanly "
-                "in place with O(*n*) memory:"
+                "S3-Hive computes the **exact** offline probability curve for "
+                "any arbitrary mix of machines using a clean O(*n*²) "
+                "**Poisson-Binomial dynamic programming** loop. Let `dp[f]` "
+                "store the probability that exactly `f` of the hosts counted so "
+                "far are offline, starting with `dp[0] = 1.0`. For each "
+                "storage-eligible host with uptime `up` (and offline chance "
+                "`down = 1.0 - up`), we update `dp` walking backward from "
+                "`f = active_n` down to `1` so every update happens right in "
+                "place using just O(*n*) memory:"
             ),
             eq(
                 "<em>dp</em>[<em>f</em>] &nbsp;&larr;&nbsp; "
@@ -1593,13 +1851,13 @@ def _chapter_3() -> dict:
                 "Exact in-place Poisson-Binomial DP across heterogeneous device uptimes p₁, …, pₙ. Reverse iteration avoids allocating a second array.",
             ),
             p(
-                "Table 3-1 shows the dramatic real-world difference on our 10-node "
-                "family hive. Where naive homogeneous averaging pessimistically "
-                "claims **2.49 nines** (`99.68%`), exact Poisson-Binomial DP "
-                "reveals **3.53 nines** (`99.970%`)—more than an order of "
-                "magnitude lower unavailability—and quantitatively proves why "
-                "anchoring a laptop swarm with always-on desktops, a NAS, and a "
-                "Cloud Witness transforms everyday usability."
+                "Table 3-1 shows how huge that difference is on our 10-node "
+                "family hive. Lazy homogeneous averaging pessimistically reports "
+                "**2.49 nines** (`99.68%`), while exact Poisson-Binomial DP "
+                "uncovers the truth: **3.53 nines** (`99.970%`), over ten times "
+                "fewer failed reads! It also proves mathematically why pairing "
+                "laptops with always-on desktops, a NAS, and a Cloud Witness "
+                "changes everyday reliability completely."
             ),
             table(
                 "Table 3-1: Homogeneous Binomial vs. Exact Poisson-Binomial Read Availability for RS(6, 4)",
@@ -1636,13 +1894,13 @@ def _chapter_3() -> dict:
             ),
             h3("Correlated Failure Ceilings and Actionable Quorum Warnings"),
             p(
-                "Even after solving heterogeneous availability with Poisson-Binomial "
-                "DP, S3-Hive still refuses to report 15–19 nines of durability "
-                "unless the colony's physical failure domains actually earn it. "
-                "Inspired by the Tahoe-LAFS correlated-failure model, "
+                "Even with exact Poisson-Binomial availability solved, S3-Hive "
+                "still refuses to print 15 or 19 nines of durability unless "
+                "your physical layout genuinely earns it. Borrowing from the "
+                "Tahoe-LAFS correlated-failure model, "
                 "`compute_realistic_durability_report` (Listing 3-2) counts "
-                "`distinct_failure_domains`—the cardinality of unique `node.zone` "
-                "labels among `storage_eligible` hosts—and imposes an inescapable "
+                "`distinct_failure_domains` (the number of unique `node.zone` "
+                "labels across `storage_eligible` hosts) and enforces a hard "
                 "`correlated_loss_floor`."
             ),
             code(
@@ -1697,19 +1955,22 @@ let realistic_loss = base.annual_loss_probability.max(correlated_loss_floor);
 let effective_nines = (-realistic_loss.log10()).min(base.durability_nines);""",
             ),
             p(
-                "Figure 3-1 visualizes this gap between comforting theory and "
-                "physical reality across 1 to 10 distinct zones. On a single site "
-                "(`distinct_domains == 1`), effective durability hits a hard brick "
-                "wall at **2.0 nines** (1% annual catastrophic site risk), no "
-                "matter how many parity shards you compute. Adding a second site "
-                "(e.g., a parent's house across town or one offsite Cloud Witness) "
-                "doubles the ceiling to **4.0 nines**. Once you cross the "
-                "quorum-diversity threshold (`distinct_domains >= k = 6`) by "
-                "combining multi-site peers with offsite encrypted Cloud Witnesses, "
-                "effective durability leaps past the **11-nines SLA target**—while "
-                "still capping honestly at **12.5 nines** to acknowledge that "
-                "shared software bugs and human operator mistakes can never be "
-                "driven to zero by disk parity alone."
+                "Figure 3-1 plots that gap between comforting theory and "
+                "physical reality across 1 to 10 zones. On a single site "
+                "(`distinct_domains == 1`), effective durability slams into a "
+                "brick wall at **2.0 nines** (a 1% yearly risk of losing the "
+                "whole site), no matter how many parity shards you generate."
+            ),
+            p(
+                "Add a second physical location (say a parent's desktop across "
+                "town or one offsite Cloud Witness) and the ceiling jumps to "
+                "**4.0 nines**. Once you cross the quorum-diversity mark "
+                "(`distinct_domains >= k = 6`) by mixing multi-site peers with "
+                "offsite encrypted Cloud Witnesses, effective durability leaps "
+                "past the **11-nines SLA target**. Even then, S3-Hive caps the "
+                "score honestly at **12.5 nines**, admitting that shared "
+                "software bugs and human mistakes can never be driven all the "
+                "way to zero by disk parity alone."
             ),
             fig(
                 "assets/charts/chart_01_durability_reality.png",
@@ -1722,70 +1983,97 @@ let effective_nines = (-realistic_loss.log10()).min(base.durability_nines);""",
                     "Topology Condition",
                     "Correlated Loss Floor",
                     "Effective Durability Ceiling",
-                    "Exact User-Facing `quorum_warning`",
+                    "User-Facing `quorum_warning` Guidance",
                 ],
                 [
                     [
                         "`eligible_count < k`",
                         "Quorum broken",
                         "Writes & reads blocked",
-                        "\"Only N storage-eligible host(s) online (need k for RS(k,m) quorum) — add a Mac, NAS, or Cloud Witness\"",
+                        "\"Only N storage-eligible host(s) online (need k for RS(k,m) quorum): add a Mac, NAS, or Cloud Witness\"",
                     ],
                     [
                         "`distinct_domains <= 1`",
                         "`1e-2` (1%/yr)",
                         "**2.0 nines**",
-                        "\"All shards share 1 failure domain — correlated site/disk loss caps real durability near ~2 nines; add an offsite peer or Cloud Witness\"",
+                        "\"All shards share 1 failure domain: correlated site/disk loss caps real durability near ~2 nines; add an offsite peer or Cloud Witness\"",
                     ],
                     [
                         "`distinct_domains == 2`",
                         "`1e-4` (0.01%/yr)",
                         "**4.0 nines**",
-                        "\"Only 2/10 distinct failure domains — co-located hosts share correlated outage risk\"",
+                        "\"Only 2/10 distinct failure domains: co-located hosts share correlated outage risk\"",
                     ],
                     [
                         "`3 <= distinct_domains < k`",
                         "`1e-5` (0.001%/yr)",
                         "**5.0 nines**",
-                        "\"Only Z/10 distinct failure domains — co-located hosts share correlated outage risk\"",
+                        "\"Only Z/10 distinct failure domains: co-located hosts share correlated outage risk\"",
                     ],
                     [
                         "`distinct_domains >= k` & `avg_uptime < 0.85`",
                         "Scaled to `min(12.5)`",
-                        "**11.0 – 12.5 nines**",
-                        "\"Fleet average uptime is XX% (sleeping laptops) — add an always-on NAS or Cloud Witness for 24/7 read quorum\"",
+                        "**11.0 to 12.5 nines**",
+                        "\"Fleet average uptime is XX% (sleeping laptops): add an always-on NAS or Cloud Witness for 24/7 read quorum\"",
                     ],
                     [
                         "`distinct_domains >= k + m` & `avg_uptime >= 0.85`",
                         "Scaled to `min(12.5)`",
                         "**12.5 nines (Healthy)**",
-                        "`None` — Full multi-zone eleven-nines durability achieved!",
+                        "`None`: Full multi-zone eleven-nines durability achieved!",
                     ],
                 ],
             ),
             warning(
                 "Never Trust a Storage System That Hides Its Failure Domains",
-                "Notice the unit test `realistic_durability_penalizes_single_failure_domain_and_warns_honestly` "
-                "at the bottom of `durability.rs`: five Mac Desktops all placed in "
-                "zone `\"same-house\"` are forced down to `effective_durability_nines <= 2.1` "
-                "with a mandatory `quorum_warning`, while five nodes spread across "
-                "five distinct zones immediately climb above 9 nines (and 10 zones "
-                "clear 12.5 nines).\n\n"
-                "Honesty in telemetry is a safety feature: a flashing warning that "
-                "convinces a user to attach a $2/month Backblaze B2 encrypted "
-                "witness saves infinitely more real photos than a dishonest green "
-                "badge boasting 19 nines on a single shelf.",
+                "Look at the unit test "
+                "`realistic_durability_penalizes_single_failure_domain_and_warns_honestly` "
+                "at the bottom of `durability.rs`. Five Mac Desktops sitting in "
+                "the same zone `\"same-house\"` are forced down to "
+                "`effective_durability_nines <= 2.1` with a mandatory "
+                "`quorum_warning`. Spread those five machines across five "
+                "separate zones and durability immediately climbs past 9 nines "
+                "(and 10 zones clear 12.5 nines).\n\n"
+                "Honest telemetry is a real safety feature. A flashing warning "
+                "that nudges you to add a $2/month Backblaze B2 encrypted "
+                "witness saves far more real photos than a cheerful green badge "
+                "bragging about 19 nines on a single closet shelf.",
+            ),
+            h3("Quick Recap: What Just Happened?"),
+            p(
+                "Let's lock in the big lessons from Chapter 3 before we head "
+                "down to the bare SSD:"
+            ),
+            bullets(
+                [
+                    "**Durability is a race between breaking and healing.** "
+                    "One extra parity shard adds ~4.8 nines, while letting "
+                    "repair time slip by 10× wipes out 4 full nines on "
+                    "`RS(6, 4)`.",
+                    "**Log10 math keeps `f64` honest past 15.95 nines.** "
+                    "Computing MTTDL in log10 space with a Taylor fallback "
+                    "stops `1.0 - exp(-x)` from collapsing into `inf`.",
+                    "**Exact Poisson-Binomial DP beats lazy averaging.** "
+                    "Modeling each host's real uptime proves how 6 always-on "
+                    "anchors mask 4 sleeping MacBooks (3.53 nines vs. naive "
+                    "2.49 nines).",
+                    "**Physical zones beat paper math.** Putting every shard in "
+                    "one room caps real durability at ~2 nines, so S3-Hive "
+                    "reports `effective_durability_nines` and warns loudly "
+                    "until you spread out.",
+                ]
             ),
             p(
-                "Up to this point, our math has assumed that once a peer accepts a "
-                "shard and acknowledges `200 OK`, those bytes actually survive a "
-                "sudden power loss on that peer's own SSD. In real operating "
-                "systems, however, `write()` lies constantly—caching dirty pages "
-                "in volatile RAM for seconds while promising callers everything is "
-                "fine. Chapter 4 descends directly into the local persistence "
-                "engine to examine how S3-Hive survives abrupt power loss, scales "
-                "ACID metadata in `redb`, streams multi-gigabyte uploads without "
-                "OOM, and reclaims dead shards safely."
+                "So far, our math has quietly assumed one crucial thing: once a "
+                "peer accepts a shard and replies `200 OK`, those bytes will "
+                "still be waiting on its SSD if someone trips over the power "
+                "cord two milliseconds later. In real operating systems, "
+                "though, `write()` fibs constantly, parking dirty data in "
+                "volatile RAM while smiling and telling callers everything is "
+                "safe. Chapter 4 dives straight into the local disk engine to "
+                "see how S3-Hive survives abrupt power loss, scales ACID "
+                "metadata in `redb`, streams massive uploads without running "
+                "out of RAM, and sweeps away dead shards safely."
             ),
         ],
     }
@@ -1804,45 +2092,63 @@ def _chapter_4() -> dict:
             "Jim Gray, The Transaction Concept, 1981",
         ),
         "summary": (
-            "Even the strongest Reed-Solomon mathematics collapses if local "
-            "disks silently truncate shards on power loss or metadata commits "
-            "corrupt on crash. This chapter dissects S3-Hive's local persistence "
-            "layer: atomic temp-fsync-rename writes with 65,536-bucket hex "
-            "fanout, hard AtomicU64 quotas, embedded ACID redb B-trees, "
-            "zero-OOM streaming multipart assembly, Hybrid Logical Clocks with "
-            "Merkle delta gossip, the adaptive HotCache, and grace-windowed "
-            "mark-and-sweep orphan garbage collection."
+            "Even airtight Reed-Solomon algebra fails if local drives silently "
+            "truncate shards during a blackout or corrupt their metadata on "
+            "reboot. This chapter explores S3-Hive's local storage layer: "
+            "crash-safe temp-fsync-rename writes across 65,536 hex folders, "
+            "lock-free disk quotas, embedded ACID redb B-trees, flat-memory "
+            "streaming multipart assembly, Hybrid Logical Clocks with Merkle "
+            "delta gossip, the HotCache, and grace-windowed orphan garbage "
+            "collection."
         ),
         "blocks": [
             h2("The Silent Killer: Why std::fs::write Destroys Data on Power Loss"),
+            h3("Plain-English Intuition: The Bank Teller's Scratch Pad"),
             p(
-                "Ask a junior developer to save a 699 KiB shard to disk in Rust "
-                "and they will reach reflexively for `std::fs::write(&target, data)?`. "
-                "On a sunny afternoon with a clean exit, it works every single "
-                "time. Now pull the power cord out of a Mac mini four milliseconds "
-                "after `std::fs::write` returns `Ok(())`."
+                "Picture a bank teller updating your account balance on a "
+                "single paper ledger during a thunderstorm. If the teller "
+                "erases your old balance, writes half of the new number, and "
+                "the lights go out, nobody knows what your balance really was "
+                "when the generator kicks on!"
             ),
             p(
-                "Modern filesystems—Apple's APFS, Linux ext4, XFS, and Windows "
-                "NTFS—aggressively reorder metadata updates and data-block flushes "
-                "inside the OS page cache to maximize throughput. Calling "
-                "`std::fs::write` opens the target path with `O_CREAT | O_TRUNC`, "
-                "copies bytes into kernel RAM, and closes the file descriptor "
-                "*without* forcing the SSD controller to flush volatile DRAM caches "
-                "to NAND flash. If power vanishes before writeback finishes, your "
-                "rebooted node wakes up to find one of two silent horrors: either "
-                "a **0-byte truncated file** (the directory entry and inode were "
-                "journaled before the data extents landed) or a **torn half-written "
-                "shard** whose trailing sectors contain stale garbage!"
+                "A careful teller never scribbles over the only official page. "
+                "Instead, they write the new record onto a fresh scratch sheet, "
+                "double-check every digit, wait for the ink to dry, and then "
+                "swap the finished page into the binder in one instant motion. "
+                "If the lights flicker at any moment before that swap, the "
+                "official binder stays untouched; after the swap, the complete "
+                "new page is safely in place."
+            ),
+            p(
+                "Ask a developer in a hurry to save a 699 KiB shard in Rust, "
+                "and they'll naturally write `std::fs::write(&target, data)?`. "
+                "On a sunny afternoon with a polite shutdown, it works every "
+                "time. Now yank the power plug out of a Mac mini four "
+                "milliseconds after `std::fs::write` returns `Ok(())`."
+            ),
+            p(
+                "Modern filesystems (Apple's APFS, Linux ext4, XFS, and "
+                "Windows NTFS) aggressively reorder metadata updates and data "
+                "flushes in the OS page cache to go faster. Calling "
+                "`std::fs::write` opens the path with `O_CREAT | O_TRUNC`, "
+                "copies bytes into kernel RAM, and closes the file *without* "
+                "telling the SSD controller to flush its volatile DRAM cache "
+                "down to NAND flash. Lose power before that flush finishes, and "
+                "your rebooted node wakes up to one of two quiet horrors: a "
+                "**0-byte empty file** (the filename landed before the data "
+                "blocks did) or a **torn half-written shard** packed with "
+                "garbage at the tail!"
             ),
             p(
                 "S3-Hive bans bare `std::fs::write` on every durability-critical "
-                "data path. Inside `crates/s3-fly-storage/src/shard_store.rs`, "
-                "`DiskShardStore::put_shard` enforces a strict four-stage POSIX "
-                "crash-safety protocol: verify cryptographic identity before "
-                "allocating a single byte, deduplicate idempotently, enforce hard "
-                "disk quotas via lock-free atomics, and commit through "
-                "**`temp -> write_all -> sync_all -> atomic rename`**."
+                "path. Inside `crates/s3-fly-storage/src/shard_store.rs`, "
+                "`DiskShardStore::put_shard` follows the bank teller's exact "
+                "rulebook: verify the BLAKE3 hash before allocating a single "
+                "byte on disk, skip duplicates idempotently, enforce hard disk "
+                "quotas with lock-free atomics, and commit via "
+                "**`temp -> write_all -> sync_all -> atomic rename`** "
+                "(Listing 4-1)."
             ),
             code(
                 "rust",
@@ -1902,126 +2208,154 @@ pub fn put_shard(&self, expected_hash: &str, data: &[u8]) -> Result<()> {
             ),
             warning(
                 "Why tmp/ Must Live Inside the Same Mount Point as shards/",
-                "On Unix and macOS, `rename(2)` is guaranteed atomic *only* when "
-                "source and destination reside on the same filesystem volume. If "
-                "you write temporary files to `/tmp` (often a RAM-backed `tmpfs` "
-                "or separate root partition) and rename them onto an external USB "
-                "or NAS mount, the OS rejects the rename with `EXDEV` (cross-device "
-                "link), forcing a non-atomic copy that destroys crash safety!\n\n"
-                "`DiskShardStore::open` therefore creates `root/tmp` right beside "
-                "`root/shards` on the exact same volume. And calling "
-                "`file.sync_all()?` *before* `fs::rename` guarantees the target "
-                "path either points to the complete, BLAKE3-verified shard or does "
-                "not exist at all—never a torn half-file. Any leftover `.tmp` file "
-                "from an abrupt crash is completely invisible to shard lookups.",
+                "On Unix and macOS, `rename(2)` is only guaranteed atomic when "
+                "both paths live on the exact same filesystem volume. If you "
+                "stage temp files in `/tmp` (often a RAM-backed `tmpfs` or "
+                "separate root partition) and rename them onto an external USB "
+                "or NAS drive, the OS refuses with `EXDEV` (cross-device link), "
+                "forcing a slow non-atomic copy that throws crash safety right "
+                "out the window!\n\n"
+                "`DiskShardStore::open` therefore creates `root/tmp` right next "
+                "to `root/shards` on the same volume. Calling `file.sync_all()?` "
+                "*before* `fs::rename` guarantees the target path either points "
+                "to the finished, BLAKE3-verified shard or doesn't exist at "
+                "all, never a half-written stub. Any leftover `.tmp` file from "
+                "a sudden crash stays completely invisible to shard lookups.",
             ),
             h2("Content-Addressed Layout, Quotas, and Deliberate Unverified Reads"),
             p(
-                "Look closely at four subtle systems-engineering choices packed "
-                "into Listing 4-1 and its surrounding methods in `shard_store.rs`:"
+                "Listing 4-1 looks compact, but it and its neighbors in "
+                "`shard_store.rs` pack four smart systems-engineering details "
+                "worth calling out:"
             ),
             bullets(
                 [
                     "**2-Level Hex Prefix Fanout (65,536 Leaf Directories):** "
-                    "Storing two million `.shard` files inside a single flat folder "
-                    "turns `open()`, `stat()`, and directory scans into sluggish "
-                    "B-tree thrashing on APFS and ext4 (and freezes macOS Finder). "
-                    "By sharding along the first four hex characters of the uniformly "
-                    "distributed BLAKE3 digest—`shards/<h[0..2]>/<h[2..4]>/<hash>.shard`—"
-                    "S3-Hive spreads shards evenly across 256 × 256 = 65,536 "
-                    "leaf directories. Even at 2,000,000 shards on one host, each leaf "
-                    "directory holds only **~30 files**, preserving crisp O(1) "
-                    "filesystem lookups. Simultaneously, validating "
-                    "`hash.len() >= 8 && hash.chars().all(|c| c.is_ascii_hexdigit())` "
-                    "makes directory-traversal attacks like `../../etc/passwd` "
-                    "structurally impossible.",
-                    "**Idempotent Content-Addressed Deduplication:** Because every "
-                    "shard is named strictly by its 256-bit BLAKE3 content hash, line "
-                    "84 (`if target.exists() { return Ok(()); }`) turns duplicate "
-                    "writes, network retry storms, and identical zero-padded chunks "
-                    "into instant, zero-I/O no-ops.",
-                    "**Lock-Free Hard Disk Quota (HTTP 507):** Personal devices cannot "
-                    "let a friend's 4K backup fill a MacBook's boot SSD to 100% and "
-                    "brick macOS! `DiskShardStore` maintains `quota_bytes`, "
-                    "`cached_bytes`, and `cached_shards` as lock-free `AtomicU64` / "
-                    "`AtomicUsize` counters initialized once at boot via "
-                    "`scan_disk_stats()`. The instant `cur_bytes + data.len() > quota`, "
-                    "`put_shard` refuses the write with `S3FlyError::InsufficientStorage`, "
-                    "which `s3-fly-core/src/error.rs` maps cleanly to **HTTP `507 "
-                    "Insufficient Storage`** (`<Code>QuotaExceeded</Code>`), while "
-                    "`NodeInfo::is_storage_eligible()` automatically routes future "
-                    "writes away from the full peer.",
+                    "Dumping two million `.shard` files into one flat folder "
+                    "turns `open()`, `stat()`, and directory scans into slow "
+                    "B-tree thrashing on APFS and ext4 (and locks up macOS "
+                    "Finder!). By nesting along the first four hex characters "
+                    "of the evenly distributed BLAKE3 hash "
+                    "(`shards/<h[0..2]>/<h[2..4]>/<hash>.shard`), S3-Hive "
+                    "spreads shards across 256 × 256 = 65,536 leaf folders. "
+                    "Even with 2,000,000 shards on one machine, each folder "
+                    "holds only **~30 files**, keeping lookups crisp and O(1). "
+                    "At the same time, checking `hash.len() >= 8 && "
+                    "hash.chars().all(|c| c.is_ascii_hexdigit())` makes "
+                    "path-traversal tricks like `../../etc/passwd` completely "
+                    "impossible.",
+                    "**Idempotent Content-Addressed Deduplication:** Because "
+                    "every shard is named strictly by its 256-bit BLAKE3 hash, "
+                    "the quick check `if target.exists() { return Ok(()); }` "
+                    "turns duplicate writes, network retries, and identical "
+                    "zero-padded chunks into instant zero-I/O no-ops.",
+                    "**Lock-Free Hard Disk Quota (HTTP 507):** You can't let a "
+                    "friend's giant 4K backup fill your MacBook's boot SSD to "
+                    "100% and freeze macOS! `DiskShardStore` tracks "
+                    "`quota_bytes`, `cached_bytes`, and `cached_shards` in "
+                    "lock-free `AtomicU64` and `AtomicUsize` counters warmed "
+                    "once at boot via `scan_disk_stats()`. The instant "
+                    "`cur_bytes + data.len() > quota`, `put_shard` refuses with "
+                    "`S3FlyError::InsufficientStorage`, which "
+                    "`s3-fly-core/src/error.rs` maps cleanly to **HTTP `507 "
+                    "Insufficient Storage`** (`<Code>QuotaExceeded</Code>`), "
+                    "while `NodeInfo::is_storage_eligible()` steers new writes "
+                    "away from the full peer automatically.",
                     "**Deliberate Unverified Raw Reads (`get_shard_raw`):** "
-                    "This is one of S3-Hive's cleverest design seams—let us inspect "
-                    "it closely.",
+                    "This one surprises almost everyone on first read, so let's "
+                    "unpack why it's so clever.",
                 ]
             ),
             clever(
                 "Why get_shard_raw Deliberately Skips BLAKE3 Verification",
-                "Notice that `DiskShardStore` exposes *two* read methods: "
-                "`get_shard_verified` (which checks `blake3_hex(&bytes) == hash` "
-                "locally) and `get_shard_raw` (which returns the raw on-disk bytes "
-                "unchecked—and is the exact method served over `/_peer/shard/{hash}`!).\n\n"
-                "Why on earth would a peer serve unverified bytes? Because in a "
-                "Byzantine swarm, **a remote peer's own integrity check can never "
-                "be trusted—and returning an opaque HTTP 500 hides silent bit-rot "
-                "behind the same error code as a transient socket timeout!** By "
-                "handing raw bytes back to the requesting `HiveOrganism`, the "
-                "caller's BLAKE3 verification catches silent disk rot or malicious "
-                "tampering red-handed, deducts `-0.35` trust inside "
-                "`ImmuneSystem::record_corrupted_shard`, bypasses the bad shard "
-                "via Reed-Solomon quorum, and dispatches Macrophage "
-                "`overwrite_healed_shard` (using atomic `.heal` temp-fsync-rename) "
-                "to surgically repair the rotting disk! You can even test this "
-                "live via `DiskShardStore::inject_bit_rot`, which flips bytes `0` "
-                "(`^= 0xFF`) and `len / 2` (`^= 0xA5`) directly on disk.",
+                "`DiskShardStore` offers *two* read methods: "
+                "`get_shard_verified` (which checks `blake3_hex(&bytes) == "
+                "hash` locally) and `get_shard_raw` (which returns the raw "
+                "on-disk bytes unchecked, and is the exact method served over "
+                "`/_peer/shard/{hash}`!).\n\n"
+                "Why would a peer intentionally hand back unchecked bytes? "
+                "Because in a Byzantine swarm, **you can never trust a remote "
+                "peer's self-reported health check anyway, and returning a "
+                "vague HTTP 500 hides silent bit-rot behind the same error code "
+                "as a flaky Wi-Fi timeout!** By returning raw bytes straight to "
+                "the requesting `HiveOrganism`, the caller's BLAKE3 check "
+                "catches silent disk rot or tampering red-handed, deducts "
+                "`-0.35` trust in `ImmuneSystem::record_corrupted_shard`, "
+                "recovers the file cleanly via Reed-Solomon quorum, and sends "
+                "a Macrophage `overwrite_healed_shard` (using an atomic "
+                "`.heal` temp-fsync-rename) to patch the rotting disk! You can "
+                "even trigger this live with `DiskShardStore::inject_bit_rot`, "
+                "which flips byte `0` (`^= 0xFF`) and byte `len / 2` (`^= "
+                "0xA5`) right on disk.",
             ),
             h2("From catalog.json to ACID redb and Zero-OOM Streaming Multipart"),
+            h3("Plain-English Intuition: One Index Card vs. Reprinting the Whole Book"),
             p(
-                "Early prototypes of S3-Hive persisted bucket and object metadata "
-                "by serializing the entire `CatalogSnapshot` to a single file named "
-                "`catalog.json` on every write. That design is charming for fifty "
-                "test objects—and completely untenable at fifty thousand objects. "
-                "When your catalog holds 100,000 versioned objects across 4 MiB "
-                "stripes, rewriting a 60 MiB JSON blob on every `PutObject` causes "
-                "massive O(*N*) SSD write amplification, burns CPU inside "
-                "`serde_json`, and stalls concurrent writers behind a global file "
-                "lock."
+                "Besides the shards themselves, every node keeps a **catalog**: "
+                "an index recording which buckets exist, what files live inside "
+                "them, and which shards belong to each stripe. Storing that "
+                "catalog in one giant JSON file is like reprinting an entire "
+                "500-page family photo album index from cover to cover every "
+                "time you snap a single new photo!"
             ),
             p(
-                "Production S3-Hive replaced `catalog.json` with **`redb`** (`2.4`)—"
-                "a pure-Rust, zero-C-dependency, embedded ACID transactional "
+                "Switching to an embedded database (`redb`) lets S3-Hive swap "
+                "out just the one index card that changed, on a fresh page, and "
+                "flip the bookmark in a single crash-safe motion. And when "
+                "someone uploads a massive 20 GiB movie in pieces, S3-Hive "
+                "doesn't try to dump an entire swimming pool into RAM at once: "
+                "it pours the file smoothly through one reusable 4 MiB pitcher!"
+            ),
+            p(
+                "Early S3-Hive prototypes really did dump the entire "
+                "`CatalogSnapshot` into a single `catalog.json` file on every "
+                "write. That feels charming when you have fifty test files, and "
+                "falls apart completely at fifty thousand. At 100,000 versioned "
+                "objects across 4 MiB stripes, rewriting a 60 MiB JSON file on "
+                "every `PutObject` causes brutal O(*N*) SSD wear, burns CPU in "
+                "`serde_json`, and stalls concurrent writers behind one global "
+                "file lock."
+            ),
+            p(
+                "Production S3-Hive swapped `catalog.json` out for **`redb`** "
+                "(`2.4`): a pure-Rust, zero-C-dependency, embedded ACID "
                 "Copy-on-Write B-tree database stored at `catalog/catalog.redb`. "
-                "Because `redb` uses Copy-on-Write B-tree pages with atomic root-"
-                "pointer swaps and `fsync`, a mid-commit power outage can never "
-                "corrupt the catalog: on reboot, `redb` opens cleanly at the exact "
-                "last committed transaction. Better yet, `MetadataStore::open` "
-                "includes transparent one-time migration: if `catalog.redb` is "
-                "empty and a legacy `catalog.json` exists, it ingests the entire "
-                "legacy snapshot inside a single ACID write transaction and renames "
-                "the old file to `catalog.json.migrated`."
+                "Because `redb` writes updated B-tree pages into fresh space "
+                "and commits via an atomic root-pointer swap plus `fsync`, a "
+                "mid-write blackout can never scramble the database. On reboot, "
+                "it simply opens cleanly at the last finished transaction."
             ),
             p(
-                "Inside `crates/s3-fly-storage/src/metadata.rs`, the database is "
-                "structured into three lean, typed tables:"
+                "Upgrading old nodes is painless too. `MetadataStore::open` "
+                "includes automatic first-boot migration: if `catalog.redb` is "
+                "empty and an old `catalog.json` sits next to it, S3-Hive "
+                "imports the entire legacy catalog in one ACID write "
+                "transaction and renames the old file to "
+                "`catalog.json.migrated`."
+            ),
+            p(
+                "Inside `crates/s3-fly-storage/src/metadata.rs`, the database "
+                "splits neatly into three typed tables:"
             ),
             bullets(
                 [
-                    "**`BUCKETS_TABLE` (`TableDefinition<&str, &[u8]>`):** Maps each "
-                    "bucket name to its serialized `BucketConfig` (erasure profile, "
-                    "versioning, encryption, lifecycle rules, CORS, ransomware shield, "
-                    "and `StorageVisibility` lane).",
-                    "**`OBJECTS_TABLE` (`TableDefinition<&str, &[u8]>`):** Maps a "
-                    "composite key `\"{bucket}\\0{key}\"` (delimited by an ASCII NUL "
-                    "byte `\\0`, which is forbidden in bucket names so bucket/key "
-                    "boundaries can never collide regardless of slashes!) to the "
-                    "HLC-ordered `Vec<ObjectMetadata>` version stack for that key. "
-                    "Mutating one object updates **one B-tree row** in O(log *N*) "
-                    "instead of rewriting the entire catalog!",
-                    "**`MULTIPART_TABLE` (`TableDefinition<&str, &[u8]>`):** Tracks "
-                    "in-progress multipart upload sessions keyed by `upload_id`, "
-                    "surviving process restarts while individual `.part` files sit "
-                    "atomically persisted inside `catalog/multipart/{upload_id}/{part:05}.part`.",
+                    "**`BUCKETS_TABLE` (`TableDefinition<&str, &[u8]>`):** Maps "
+                    "each bucket name to its serialized `BucketConfig` (erasure "
+                    "profile, versioning, encryption, lifecycle rules, CORS, "
+                    "ransomware shield, and `StorageVisibility` lane).",
+                    "**`OBJECTS_TABLE` (`TableDefinition<&str, &[u8]>`):** Maps "
+                    "a composite key `\"{bucket}\\0{key}\"` (separated by an "
+                    "ASCII NUL byte `\\0`, which is forbidden in bucket names "
+                    "so bucket and key boundaries can never collide no matter "
+                    "how many slashes a filename has!) to the HLC-ordered "
+                    "`Vec<ObjectMetadata>` version stack for that key. Updating "
+                    "one object writes **one B-tree row** in O(log *N*) instead "
+                    "of rewriting the whole catalog!",
+                    "**`MULTIPART_TABLE` (`TableDefinition<&str, &[u8]>`):** "
+                    "Tracks active multipart upload sessions by `upload_id`, "
+                    "surviving restarts while individual `.part` files sit "
+                    "safely on disk at "
+                    "`catalog/multipart/{upload_id}/{part:05}.part`.",
                 ]
             ),
             table(
@@ -2034,8 +2368,8 @@ pub fn put_shard(&self, expected_hash: &str, data: &[u8]) -> Result<()> {
                 [
                     [
                         "Single `PutObject` Write Cost",
-                        "O(N) — re-serializes & fsyncs entire catalog every write",
-                        "**O(log N)** — single CoW B-tree row update in `OBJECTS_TABLE`",
+                        "O(N): re-serializes & fsyncs entire catalog every write",
+                        "**O(log N)**: single CoW B-tree row update in `OBJECTS_TABLE`",
                     ],
                     [
                         "Crash Atomicity",
@@ -2061,25 +2395,30 @@ pub fn put_shard(&self, expected_hash: &str, data: &[u8]) -> Result<()> {
             ),
             h3("Zero-OOM Streaming Multipart Assembly"),
             p(
-                "Multipart uploads are how `aws s3`, `rclone`, and backup tools "
-                "push 20 GiB disk images or 4K movies in 5–64 MiB parts. A classic "
-                "server-side mistake during `CompleteMultipartUpload` is reading "
-                "every `.part` file into one giant `Vec<u8>` before encrypting it "
-                "(an instant out-of-memory crash on a laptop or Raspberry Pi!). "
-                "Instead, `MetadataStore::prepare_multipart_stream` validates part "
-                "existence and computes the standard AWS multipart ETag "
-                "`md5(concat(raw_md5_of_parts))-{part_count}` while returning only "
-                "the ordered list of on-disk `PathBuf` handles."
+                "Multipart uploads are how tools like `aws s3`, `rclone`, and "
+                "backup clients send 20 GiB disk images or 4K movies in 5 to "
+                "64 MiB pieces. A classic server-side mistake during "
+                "`CompleteMultipartUpload` is slurping every `.part` file into "
+                "one giant `Vec<u8>` before encrypting it, which instantly "
+                "OOM-kills a laptop or Raspberry Pi!"
             ),
             p(
-                "Then `HiveOrganism::complete_multipart_upload` (Listing 4-2) opens "
-                "each part file sequentially, streams bytes in bounded **`256 KiB`** "
-                "(`256 * 1024`) scratch chunks (`read_scratch`) into a single "
-                "reusable **`4 MiB`** (`stripe_len`) accumulation buffer (`buf`), "
-                "and—the instant `buf.len() == stripe_len`—swaps it out via "
-                "`std::mem::replace` and dispatches `encode_and_scatter_stripe`! "
-                "Peak RAM stays flat at **~4.25 MiB** whether the user is "
-                "completing a 25 MiB archive or a 250 GiB raw film project."
+                "S3-Hive never falls for that. First, "
+                "`MetadataStore::prepare_multipart_stream` checks that every "
+                "part exists, calculates the standard AWS multipart ETag "
+                "`md5(concat(raw_md5_of_parts))-{part_count}`, and hands back "
+                "only the ordered list of on-disk `PathBuf` handles."
+            ),
+            p(
+                "Next, `HiveOrganism::complete_multipart_upload` (Listing 4-2) "
+                "opens each part file in order, reads small **`256 KiB`** "
+                "(`256 * 1024`) gulps (`read_scratch`) into one reusable "
+                "**`4 MiB`** (`stripe_len`) buffer (`buf`), and swaps that "
+                "buffer out via `std::mem::replace` the instant "
+                "`buf.len() == stripe_len` to fire off "
+                "`encode_and_scatter_stripe`! Peak RAM stays rock-steady at "
+                "**~4.25 MiB** whether you're finishing a 25 MiB archive or a "
+                "250 GiB raw film project."
             ),
             code(
                 "rust",
@@ -2122,24 +2461,42 @@ for path in &part_paths {
 }""",
             ),
             h2("Hybrid Logical Clocks and O(1) Merkle Delta Gossip"),
+            h3("Plain-English Intuition: Two Friends Editing a Shared Notebook Mid-Flight"),
             p(
-                "Because S3-Hive rejects a centralized metadata leader, two peers "
-                "can edit or delete objects while temporarily partitioned (for "
-                "instance, editing notes on a MacBook mid-flight while a Mac Studio "
-                "at home receives new photos). When the laptop reconnects, how do "
-                "both peers deterministically agree on which version is latest—even "
-                "if the laptop's CMOS clock drifted five seconds ahead of NTP?"
+                "Remember from Chapter 1 that S3-Hive has no central boss. So "
+                "suppose you edit a document on your MacBook mid-flight while "
+                "your Mac Studio at home receives a batch of new photos. When "
+                "your laptop lands and reconnects, how do both devices agree on "
+                "which version wins, even if your laptop's internal clock "
+                "drifted five seconds fast while offline?"
             ),
             p(
-                "Relying on bare wall clocks (`Utc::now()`) causes silent lost "
-                "updates whenever a fast clock dominates causally newer writes. "
-                "Pure Lamport counters preserve causality but lose correlation with "
-                "human time. S3-Hive combines the best of both worlds with a "
-                "**Hybrid Logical Clock (`HlcTimestamp`)** in "
-                "`crates/s3-fly-core/src/types.rs` (Listing 4-3): a tuple "
-                "`(physical_ms, logical, node_id)` that tracks physical wall time "
-                "closely while guaranteeing strict monotonic causal progression on "
-                "every local `tick` and every remote gossip `observe`."
+                "Imagine two friends jotting updates into matching notebooks "
+                "and stamping each entry with three tiny tags: (1) their "
+                "wristwatch time (always nudged forward if they read an entry "
+                "from a faster watch so replies never look older than the "
+                "message they answered!), (2) a small tie-breaker counter "
+                "(`0, 1, 2...`) for events happening in the same millisecond, "
+                "and (3) their initials to break exact ties deterministically."
+            ),
+            p(
+                "And how do the two notebooks catch up without mailing ten "
+                "thousand unchanged pages back and forth every minute? Each "
+                "section (bucket) carries a single short fingerprint summarizing "
+                "everything inside it. When the two devices meet, they swap "
+                "fingerprints first: if the fingerprints match, they smile, "
+                "shake hands, and send **zero** catalog data!"
+            ),
+            p(
+                "In distributed systems, trusting raw wall clocks (`Utc::now()`) "
+                "silently drops updates whenever a fast clock overrides a "
+                "causally newer edit. Pure Lamport counters preserve cause and "
+                "effect, but lose any link to human clock time. S3-Hive gets "
+                "both with a **Hybrid Logical Clock (`HlcTimestamp`)** in "
+                "`crates/s3-fly-core/src/types.rs` (Listing 4-3): a clean tuple "
+                "`(physical_ms, logical, node_id)` that tracks real wall time "
+                "while enforcing strict monotonic causal order on every local "
+                "`tick` and every remote gossip `observe`."
             ),
             code(
                 "rust",
@@ -2186,54 +2543,57 @@ impl HlcTimestamp {
 }""",
             ),
             p(
-                "During gossip reconciliation, `MetadataStore::merge_snapshot` "
-                "executes a monotonic **Last-Write-Wins + Tombstone CRDT** merge: "
-                "new buckets are unioned, incoming versions (including "
-                "`is_delete_marker = true` tombstones!) advance the local HLC via "
-                "`observe_hlc`, healed or Youth-Migrated `assigned_nodes` lists on "
-                "existing versions merge whenever the remote HLC is newer, and each "
-                "key's version stack sorts deterministically on the total order "
-                "`(hlc.physical_ms, hlc.logical, created_at, hlc.node_id)` so every "
-                "peer in the hive selects the exact same `is_latest` winner—with "
-                "zero central coordinator!"
+                "When peers sync up, `MetadataStore::merge_snapshot` runs a "
+                "monotonic **Last-Write-Wins + Tombstone CRDT** merge. New "
+                "buckets union cleanly, incoming versions (including "
+                "`is_delete_marker = true` tombstones!) advance the local HLC "
+                "via `observe_hlc`, healed or Youth-Migrated `assigned_nodes` "
+                "lists merge whenever the remote HLC is newer, and each key's "
+                "version stack sorts by the total order "
+                "`(hlc.physical_ms, hlc.logical, created_at, hlc.node_id)`. "
+                "Every peer in the hive picks the exact same `is_latest` winner "
+                "without ever needing a boss!"
             ),
             p(
-                "To prevent periodic gossip heartbeats from wasting megabytes of "
-                "bandwidth re-sending unchanged catalogs, `MetadataStore::catalog_digest` "
-                "computes a compact **Merkle `CatalogDigest`** containing a 32-hex-"
-                "char BLAKE3 `root_hash` and one 32-hex-char digest per bucket "
-                "(hashing sorted keys, version IDs, BLAKE3 roots, HLCs, and shard "
-                "host assignments). On each gossip tick, peers exchange tiny "
-                "digests first and call `export_delta_for_digests(&remote_digests)`: "
-                "when two peers match, **zero catalog object bytes** cross the wire; "
-                "when one bucket changes, only that single dirty bucket transmits!"
+                "To keep background gossip whisper-quiet on your network, "
+                "`MetadataStore::catalog_digest` builds a tiny **Merkle "
+                "`CatalogDigest`**: one 32-hex-char BLAKE3 `root_hash` plus one "
+                "32-hex-char digest per bucket (hashing sorted keys, version "
+                "IDs, BLAKE3 roots, HLCs, and shard host lists). On every "
+                "gossip tick, peers compare those tiny digests and call "
+                "`export_delta_for_digests(&remote_digests)`. Identical peers "
+                "exchange **zero catalog object bytes**, and when one bucket "
+                "changes, only that single dirty bucket crosses the wire."
             ),
             h2("Inside HotCache and Safe Mark-and-Sweep Orphan GC"),
             p(
-                "Durable disk reads and network shard quorums are measured in "
-                "milliseconds; repeated fetches of active assets (thumbnails, "
-                "configuration blobs, hot documents) should finish in microseconds. "
-                "`HotCache` in `crates/s3-fly-storage/src/cache.rs` delivers an "
-                "in-memory L1 cache backed by `parking_lot::RwLock<CacheInner>` "
-                "holding a `HashMap<String, CacheEntry>` and a FIFO eviction queue "
-                "`VecDeque<String>`, paired with lock-free atomic telemetry "
-                "(`hits`, `misses`, `evictions`, `max_bytes`)."
+                "Disk reads and network shard quorums take milliseconds, but "
+                "repeated fetches of busy files (thumbnails, config JSONs, hot "
+                "docs) ought to finish in microseconds. `HotCache` in "
+                "`crates/s3-fly-storage/src/cache.rs` provides an in-memory L1 "
+                "cache built on `parking_lot::RwLock<CacheInner>` holding a "
+                "`HashMap<String, CacheEntry>` and a FIFO eviction queue "
+                "`VecDeque<String>`, plus lock-free atomic counters (`hits`, "
+                "`misses`, `evictions`, `max_bytes`)."
             ),
             p(
-                "Two subtle engineering touches make `HotCache` far smarter than "
-                "a textbook cache map. First, look at line 76 of Listing 4-4: "
-                "**`if data.len() > max_bytes / 2 { return; }`** (complemented by "
-                "the `<= 16 MiB` upload warming cap in `organism.rs`). Without this "
-                "admission guard, a single 40 MiB video read on a 64 MiB cache "
-                "would evict ten thousand tiny hot thumbnails in one brutal sweep—"
-                "classic cache thrashing! Second, `HotCache` is **wired directly "
-                "into S3-Hive's AI Cortex** via `set_max_bytes` (clamped between "
-                "`4 MiB` and `512 MiB`): when the Cortex observes poor hit rates "
-                "and high p99 latency, it dynamically expands the cache budget at "
-                "runtime without restarting the node, and if it shrinks the budget, "
-                "excess entries drain immediately. Meanwhile, `hot_keys(min_hits)` "
-                "surfaces frequently accessed objects from the last hour to feed "
-                "Viral Mitosis edge cloning."
+                "Two smart touches lift `HotCache` well above a plain hash map "
+                "(Listing 4-4). First, notice the admission guard right at the "
+                "top of `insert`: **`if data.len() > max_bytes / 2 { return; "
+                "}`** (backed up by the `<= 16 MiB` upload warming cap in "
+                "`organism.rs`). Without that bouncer at the door, reading one "
+                "40 MiB video on a 64 MiB cache would kick ten thousand tiny "
+                "hot thumbnails out of RAM in one sweep (classic cache "
+                "thrashing!)."
+            ),
+            p(
+                "Second, `HotCache` plugs straight into S3-Hive's AI Cortex via "
+                "`set_max_bytes` (clamped safely between `4 MiB` and `512 MiB`). "
+                "If the Cortex spots low hit rates and rising p99 latency, it "
+                "grows the cache budget live without restarting the node; if it "
+                "shrinks the budget, excess entries drain right away. Meanwhile, "
+                "`hot_keys(min_hits)` highlights busy files from the last hour "
+                "to trigger Viral Mitosis edge cloning."
             ),
             code(
                 "rust",
@@ -2283,48 +2643,52 @@ pub fn set_max_bytes(&self, new_max: usize) {
             ),
             h3("Zero-Waste Mark-and-Sweep Orphan Shard Garbage Collection"),
             p(
-                "Content-addressed shard stores decouple physical shard files from "
-                "logical S3 objects—which enables deduplication and lock-free "
-                "healing, but creates a classic reclamation problem. Whenever a "
-                "user deletes an object in a non-versioned bucket, overwrites a "
-                "key, expires an aged version via `apply_lifecycle_rules`, aborts "
-                "an upload, or drains an aging drive via Youth Migration, the old "
-                "`.shard` files become **orphans** occupying real disk space and "
-                "eating into the node's hard quota."
+                "Separating physical `.shard` files from logical S3 objects "
+                "gives us instant deduplication and lock-free healing, but it "
+                "also leaves behind a cleanup job. Whenever someone deletes a "
+                "file in a non-versioned bucket, overwrites a key, expires an "
+                "old version via `apply_lifecycle_rules`, cancels an upload, or "
+                "evacuates an aging SSD during Youth Migration, the leftover "
+                "`.shard` files turn into **orphans** quietly eating up your "
+                "disk quota."
             ),
             p(
-                "Yet deleting unreferenced shards naively harbors one of the most "
-                "notorious race conditions in distributed storage!"
+                "Wait: deleting unreferenced shards sounds trivial, right? "
+                "Watch out, because doing it naively hides one of the nastiest "
+                "race conditions in distributed storage!"
             ),
             warning(
                 "The Deadly Upload-vs.-GC Race Condition",
-                "Trace the exact ordering inside `PutObject`: Stage 4 persists all "
-                "ten `.shard` files onto disk *first*, and Stage 5 commits the "
-                "referencing `ObjectMetadata` row into `catalog.redb` several "
-                "milliseconds *later*.\n\n"
-                "Imagine what happens if a naive garbage collector snapshots "
-                "`all_referenced_shard_hashes()` during that 5-millisecond window "
-                "between Stage 4 and Stage 5: it walks `shards/`, spots the brand-"
-                "new `.shard` file, sees it absent from the catalog snapshot, and "
-                "unlinks the user's fresh upload right before `200 OK` returns!",
+                "Remember the exact order of steps inside `PutObject`: Stage 4 "
+                "writes all ten `.shard` files onto disk *first*, and Stage 5 "
+                "commits the pointing `ObjectMetadata` row into `catalog.redb` "
+                "a few milliseconds *later*.\n\n"
+                "Now picture a naive garbage collector taking a snapshot of "
+                "`all_referenced_shard_hashes()` during that tiny 5-millisecond "
+                "gap between Stage 4 and Stage 5. It scans `shards/`, spots the "
+                "brand-new `.shard` file, notices it isn't in the catalog "
+                "snapshot yet, and deletes the user's fresh upload right before "
+                "`200 OK` goes back to the client!",
             ),
             p(
-                "S3-Hive closes this race cleanly using a **two-phase Mark-and-Sweep "
-                "with a mandatory `min_age_secs` grace window**. During the Mark "
-                "phase (`HiveOrganism::gc_orphan_shards`), S3-Hive builds a "
-                "`HashSet<String>` containing every shard hash referenced by any "
-                "live *or retained noncurrent* version across all buckets "
-                "(`metadata.all_referenced_shard_hashes()`) **plus** every piece "
-                "hash pinned by any active Swarm Group `metadata_torrent`. During "
-                "the Sweep phase (`DiskShardStore::gc_orphans`, Listing 4-5), the "
-                "collector walks the 2-level hex tree and refuses to delete any "
-                "unreferenced shard whose filesystem modification timestamp "
-                "(`meta.modified()`) is younger than `min_age_secs`—set to **120 "
-                "seconds** in S3-Hive's background reaper loop! Any in-flight "
-                "upload finishes committing to `redb` thousands of times faster "
-                "than that two-minute grace window, while truly orphaned shards "
-                "are cleanly reclaimed and immediately reflected back into "
-                "`cached_bytes` and `cached_shards`."
+                "S3-Hive closes that race cleanly with **two-phase "
+                "Mark-and-Sweep plus a mandatory `min_age_secs` grace window**. "
+                "In the Mark phase (`HiveOrganism::gc_orphan_shards`), S3-Hive "
+                "collects a `HashSet<String>` of every shard hash referenced by "
+                "any live *or retained noncurrent* version across every bucket "
+                "(`metadata.all_referenced_shard_hashes()`) **plus** every "
+                "piece hash pinned by an active Swarm Group `metadata_torrent`."
+            ),
+            p(
+                "In the Sweep phase (`DiskShardStore::gc_orphans`, Listing "
+                "4-5), the collector walks the 2-level hex tree and refuses to "
+                "touch any unreferenced shard whose file modification time "
+                "(`meta.modified()`) is younger than `min_age_secs`, which "
+                "S3-Hive's background reaper sets to **120 seconds**. Every "
+                "in-flight upload finishes its `redb` commit thousands of times "
+                "faster than that two-minute safety window, while genuinely "
+                "orphaned shards get swept cleanly and credited straight back "
+                "to `cached_bytes` and `cached_shards`."
             ),
             code(
                 "rust",
@@ -2382,8 +2746,9 @@ pub fn set_max_bytes(&self, new_max: usize) {
 }""",
             ),
             p(
-                "Table 4-2 pulls together every local persistence and memory-safety "
-                "hazard engineered out of S3-Hive's storage layer."
+                "Table 4-2 gathers every local persistence, consistency, and "
+                "memory-safety hazard engineered out of S3-Hive's storage layer "
+                "into one quick reference."
             ),
             table(
                 "Table 4-2: Persistence, Consistency, and Memory-Safety Guarantees in s3-fly-storage",
@@ -2436,19 +2801,43 @@ pub fn set_max_bytes(&self, new_max: usize) {
                     ],
                 ],
             ),
+            h3("Quick Recap: What Just Happened?"),
             p(
-                "With Part I complete, we now possess the entire mathematical and "
+                "You just made it all the way through Part I! Here's what "
+                "Chapter 4 locked down on every local machine:"
+            ),
+            bullets(
+                [
+                    "**No torn files on blackout.** Every shard lands via "
+                    "same-volume `temp -> write_all -> sync_all -> rename` "
+                    "inside 65,536 hex folders, guarded by BLAKE3 checks and "
+                    "lock-free HTTP `507` disk quotas.",
+                    "**Fast ACID metadata and flat-RAM uploads.** Pure-Rust "
+                    "`redb` turns O(*N*) JSON rewrites into O(log *N*) CoW "
+                    "B-tree commits, while streaming multipart holds peak RAM "
+                    "at ~4.25 MiB even for 250 GiB videos.",
+                    "**Leaderless sync that survives drifted clocks.** "
+                    "`HlcTimestamp` CRDTs pick the same winning version on "
+                    "every peer, and Merkle `CatalogDigest` checks skip "
+                    "unchanged buckets completely.",
+                    "**Smart caching and race-free cleanup.** `HotCache` blocks "
+                    "giant videos from evicting tiny hot thumbnails, and a "
+                    "120-second grace window prevents orphan GC from ever "
+                    "deleting an upload in flight.",
+                ]
+            ),
+            p(
+                "With Part I under our belts, we have the full mathematical and "
                 "local-storage bedrock of a living storage organism: leaderless "
-                "colony roles, 4 MiB striped Reed-Solomon erasure coding over "
-                "GF(2⁸), brutally honest correlated-failure and Poisson-Binomial "
-                "durability math, crash-safe hex-sharded disks, ACID `redb` "
-                "catalogs, and zero-waste garbage collection. Next, in Part II, we "
-                "bring the colony to life across real networks—exploring how "
-                "S3-Hive punches through residential NATs with `iroh` QUIC v2, "
-                "routes around tail-latency stragglers with pheromone trails and "
-                "hedged reads, fights off ransomware and Byzantine peers with its "
-                "Adaptive Immune System, and evolves its own hyperparameters via "
-                "the Neuro-Endocrine AI Cortex."
+                "colony roles, 4 MiB striped Reed-Solomon over GF(2⁸), honest "
+                "correlated-failure and Poisson-Binomial durability math, "
+                "crash-safe hex-sharded disks, ACID `redb` catalogs, and "
+                "zero-waste garbage collection. Next, in Part II, we wake the "
+                "colony up across real networks: punching through home NAT "
+                "routers with `iroh` QUIC v2, dodging slow peers with pheromone "
+                "trails and hedged reads, locking out ransomware and Byzantine "
+                "nodes with the Adaptive Immune System, and letting the "
+                "Neuro-Endocrine AI Cortex tune live parameters on its own."
             ),
         ],
     }

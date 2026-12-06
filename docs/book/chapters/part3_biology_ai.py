@@ -1,6 +1,6 @@
 """
-Part III — Biological Intelligence, Hardware Empathy & Self-Healing
-Chapters 9–12 of "Designing Bio-Distributed Object Storage: Inside S3-Hive".
+Part III: Biological Intelligence, Hardware Empathy & Self-Healing
+Chapters 9 to 12 of "Designing Bio-Distributed Object Storage: Inside S3-Hive".
 """
 
 from book_schema import (
@@ -37,36 +37,43 @@ def _chapter_9() -> dict:
         ),
         "summary": (
             "Erasure coding gives a distributed storage cluster extraordinary durability, "
-            "but reading k shards in parallel exposes every request to the tyranny of the "
-            "slowest peer. This chapter examines how S3-Hive combines device-aware Weighted "
-            "Rendezvous (HRW) placement, ant-colony pheromone routing, speculative hedged "
-            "quorum reads, and Viral Mitosis edge cloning to crush p99 tail latency by more "
-            "than an order of magnitude without central coordination."
+            "but reading k shards in parallel puts every request at the mercy of whichever "
+            "peer happens to be slowest right now. In this chapter, we'll look at how S3-Hive "
+            "combines device-aware Weighted Rendezvous (HRW) placement, ant-colony pheromone "
+            "routing, speculative hedged quorum reads, and Viral Mitosis edge cloning to slash "
+            "p99 tail latency by more than an order of magnitude without any central boss."
         ),
         "blocks": [
-            h2("The Waggle Dance and the Tyranny of the Slowest Shard"),
+            h2("The Waggle Dance and the Slowest-Friend Problem"),
             p(
-                "When an application issues an S3 `GET` against a single local SSD, latency is "
-                "mostly a physics problem: NVMe queue depth, flash read time, and page-cache "
-                "hit rate. The moment you scatter an encrypted 4 MiB stripe across ten machines "
-                "with `RS(6, 4)` erasure coding, latency ceases to be a physics problem and "
-                "becomes an **order-statistics problem**. To reconstruct the stripe, the gateway "
-                "does not need the average peer to finish; it needs the *sixth* fastest peer in "
-                "whatever set it queried to finish. If you contact exactly `k = 6` peers, your "
-                "object read latency is governed entirely by the **maximum** of six independent "
-                "random variables."
+                "When your app reads a file off a single local SSD, speed is mostly a hardware "
+                "question: how fast the NVMe drive can pull bytes from flash and whether the file "
+                "is already sitting in RAM. Everything changes the moment you chop an encrypted "
+                "4 MiB stripe into ten shards with `RS(6, 4)` erasure coding and spread them "
+                "across ten machines."
             ),
             p(
-                "In their landmark 2013 paper *The Tail at Scale*, Jeff Dean and Luiz André "
-                "Barroso demonstrated why fan-out systems live and die by their 99th-percentile "
-                "stragglers rather than their median response times. In a hyperscale Google "
-                "datacenter, stragglers arise from background garbage collection, power-saving "
-                "CPU throttling, network microbursts, and shared-queue head-of-line blocking. In "
-                "a personal or hybrid S3-Hive cluster—an always-on Mac Studio, a 4-bay Linux NAS, "
-                "a couple of laptops drifting in and out of clamshell sleep, and an offsite Cloud "
-                "Witness across the wide-area internet—latency variability is dramatically harsher. "
-                "A Mac Studio on gigabit Ethernet answers in `1.8 ms`; a lid-closed MacBook waking "
-                "from DarkWake or renegotiating a 5 GHz Wi-Fi frame can stall for `420 ms`."
+                "Now speed stops being about the *average* machine and becomes a game of waiting "
+                "for stragglers. To rebuild your file, the gateway doesn't care how fast the "
+                "fastest peer is. If you only ask `k = 6` peers for their shards, you can't "
+                "finish until the **sixth** and slowest one answers. In statistics terms, your "
+                "read time is ruled by the **maximum** of six independent random delays."
+            ),
+            p(
+                "In their classic 2013 paper *The Tail at Scale*, Jeff Dean and Luiz André "
+                "Barroso explained why large distributed systems live and die by those rare "
+                "99th-percentile stalls (p99) rather than typical median speed. Even inside a "
+                "spotless Google datacenter, random pauses happen all the time: background "
+                "garbage collection, power-saving CPU dips, brief network bursts, and busy disk "
+                "queues."
+            ),
+            p(
+                "In a personal or hybrid S3-Hive cluster, those speed gaps are way bigger. You "
+                "might have an always-on Mac Studio on gigabit Ethernet, a 4-bay Linux NAS in a "
+                "closet, a couple of laptops drifting in and out of clamshell sleep, and an "
+                "offsite Cloud Witness across the internet. The Mac Studio answers in `1.8 ms`, "
+                "while a lid-closed MacBook waking from DarkWake or renegotiating a 5 GHz Wi-Fi "
+                "frame can freeze for `420 ms`."
             ),
             eq(
                 "<i>P</i>(at least one straggler in <i>k</i> unhedged peers) = 1 &minus; (1 &minus; <i>p</i><sub>slow</sub>)<sup><i>k</i></sup>",
@@ -74,60 +81,89 @@ def _chapter_9() -> dict:
                 "p_slow = 0.14 produces 1 − 0.86^6 = 59.5% slow reads across k = 6 shards.",
             ),
             p(
-                "Plug realistic home-cloud numbers into that equation and the math is sobering. "
-                "Suppose only 1% of shard reads on a clean LAN hit a momentary 150 ms stall "
-                "(`p_slow = 0.01`). Across `k = 6` unhedged peers, nearly `5.9%` of object reads "
-                "now suffer that stall—meaning your **p95** and **p99** latencies have completely "
-                "collapsed into straggler territory. Now introduce just two Wi-Fi or waking-disk "
-                "peers that stall 14% of the time (`p_slow = 0.14`, the exact workload modeled in "
-                "S3-Hive's benchmark suite): any unhedged 6-shard draw that touches even one of "
-                "those peers has a steep chance of stalling for hundreds of milliseconds, dragging "
-                "cluster p99 close to `400 ms` while the median sits at a deceptively calm `7.5 ms`."
+                "Try plugging everyday home-network numbers into that formula and you'll see why "
+                "naive reads feel sluggish. Imagine a clean wired LAN where each peer only hits a "
+                "brief 150 ms hiccup 1% of the time (`p_slow = 0.01`). Ask `k = 6` peers with no "
+                "backups, and almost `5.9%` of your reads get stuck waiting on a hiccup. That "
+                "means both your **p95** and **p99** latencies have completely fallen into "
+                "straggler territory."
+            ),
+            p(
+                "Now throw in just two Wi-Fi laptops or waking drives that stall 14% of the time "
+                "(`p_slow = 0.14`, the exact setup modeled in S3-Hive's benchmark suite). Any "
+                "unhedged 6-shard read that touches even one of them has a huge chance of stalling "
+                "for hundreds of milliseconds. Your median read still looks calm at `7.5 ms`, yet "
+                "your p99 spikes all the way toward `400 ms`."
             ),
             analogy(
                 "Foraging by Waggle Dance: Decentralized Quality Routing",
-                "A honeybee colony of 50,000 foragers faces the exact same distributed routing "
-                "problem without a central load balancer. When a scout returns from a rich patch "
-                "of clover two hundred meters east, she performs a figure-eight waggle dance on "
-                "the vertical comb: the angle relative to gravity encodes direction, the duration "
-                "of the waggle run encodes distance (latency), and the vigor of the dance encodes "
-                "nectar concentration (reliability and throughput).\n\n"
-                "Crucially, the colony never commits every bee to a single patch, nor does it "
-                "keep visiting a patch whose flowers have wilted. Positive reinforcement amplifies "
-                "fast, productive routes while rapid evaporation drains traffic away from degraded "
-                "ones. S3-Hive implements this exact feedback loop in two coupled layers: **Weighted "
-                "Rendezvous (HRW) placement** decides where shards should live over days and years, "
-                "while **ant-colony pheromone trails** and **hedged quorum races** decide which "
-                "peers to trust over the next three milliseconds.",
+                "A honeybee colony of 50,000 foragers runs into this exact routing problem every "
+                "morning without a central traffic controller. When a scout finds a rich patch of "
+                "clover two hundred meters east, she comes home and performs a figure-eight "
+                "waggle dance on the vertical comb. The angle relative to gravity gives direction, "
+                "the length of the waggle run tells distance (latency), and the energy of the "
+                "dance signals nectar quality (reliability and throughput).\n\n"
+                "Best of all, the colony never bets everything on a single patch, and it doesn't "
+                "keep flying back to flowers that have already wilted. Good routes attract more "
+                "bees quickly, while slow or dried-up routes fade out fast. S3-Hive builds this "
+                "same two-speed feedback loop: **Weighted Rendezvous (HRW) placement** chooses "
+                "where shards live over days and years, while **ant-colony pheromone trails** and "
+                "**hedged quorum races** pick which peers to trust over the next three milliseconds.",
             ),
             h2("Weighted Rendezvous (HRW) Placement: Steering Shards Without Re-Sharding Storms"),
+            h3("Plain-English Intuition: Dividing Up Chores Without a Master Spreadsheet"),
             p(
-                "Before a gateway can race peers to read a shard, it must place shards onto hosts "
-                "deterministically—so any node in a decentralized swarm can agree on where a stripe "
-                "belongs without querying a single bottleneck metadata master. The naive textbook "
-                "solution is modulo hashing: `node_index = hash(object_key) % N`. Modulo hashing "
-                "is fast, stateless, and disastrous in a living cluster. The moment a tenth laptop "
-                "joins a nine-node hive (`N: 9 → 10`), `hash(key) % 9 ≠ hash(key) % 10` for roughly "
-                "`(N − 1) / N = 90%` of all keys. Adding one fresh machine triggers a catastrophic "
-                "re-sharding storm that saturates every disk and Wi-Fi link in the building."
+                "Before we touch a single logarithm, picture ten roommates splitting up a thousand "
+                "household chores without keeping a central clipboard. Everyone needs a simple "
+                "rule so that if someone shouts \"Who handles chore #42?\", all ten roommates "
+                "point to the exact same person immediately."
             ),
             p(
-                "Classic Consistent Hashing (Karger et al., 1997) solved the re-sharding storm by "
-                "mapping both keys and nodes onto a unit hash ring, limiting key movement to `1/N`. "
-                "Yet ring-based placement still carries awkward operational baggage in heterogeneous "
-                "personal clusters: to achieve smooth load balance you must maintain hundreds of "
-                "virtual nodes (*vnodes*) per physical host; reflecting live changes in free disk "
-                "ratio, immune trust, or hardware wear requires constantly rebuilding ring tokens; "
-                "and walking clockwise around a ring to enforce failure-domain anti-affinity creates "
-                "subtle load skew on the node immediately following a large zone."
+                "The obvious shortcut is numbering the roommates 0 through 9 and using the "
+                "remainder (`chore_number % 10`). That works great until an eleventh roommate "
+                "moves in. Suddenly `chore_number % 11` gives a different answer for almost every "
+                "single chore, so nearly the whole apartment has to swap jobs overnight."
             ),
             p(
-                "S3-Hive therefore adopts **Device-Aware Weighted Highest Random Weight (HRW)**, "
-                "also known as Weighted Rendezvous Hashing, implemented in "
-                "`crates/s3-fly-core/src/placement.rs`. Rather than placing nodes on a ring, every "
-                "candidate host independently computes a deterministic score for `(object_key, node.id)` "
-                "using BLAKE3, modulated by the host's live health weight, free disk ratio, trust "
-                "score, and pheromone quality:"
+                "Now add one more real-world wrinkle: your roommates aren't equally available. "
+                "One roommate is a rock-solid night owl with tons of free time (your brand-new "
+                "Mac Studio), while another is buried in finals week (an aging 2018 PC). You want "
+                "the sturdy roommate to take way more chores, you want everyone to agree on who "
+                "owns each chore without holding a meeting, and you want adding a new roommate to "
+                "move only a tiny fraction of chores."
+            ),
+            p(
+                "Here's the clever trick S3-Hive uses. For every chore, each roommate starts a "
+                "deterministic secret countdown timer generated from the chore's name plus their "
+                "own name. Roommates with higher weight get faster clocks. Whoever's timer hits "
+                "zero first wins the chore! If a roommate moves out, their timer disappears, and "
+                "only the chores they actually held fall to whoever finished second. Nobody else's "
+                "chores budge an inch."
+            ),
+            h3("From Modulo Storms to Weighted Exponential HRW"),
+            p(
+                "In storage terms, that remainder trick is modulo hashing: `node_index = "
+                "hash(object_key) % N`. It's fast and stateless, yet brutal in a living cluster. "
+                "The instant a tenth laptop joins a nine-node hive (`N: 9 → 10`), `hash(key) % 9 "
+                "≠ hash(key) % 10` for roughly `(N − 1) / N = 90%` of all keys. Plugging in one "
+                "fresh machine kicks off a giant re-sharding storm that floods every disk and "
+                "Wi-Fi router in the building."
+            ),
+            p(
+                "Classic Consistent Hashing (Karger et al., 1997) cured the storm by putting keys "
+                "and nodes on a shared hash ring, keeping movement down to `1/N`. On a mixed "
+                "personal cluster, though, hash rings come with annoying housekeeping. You have "
+                "to juggle hundreds of virtual nodes (*vnodes*) per machine to stay balanced, "
+                "rebuild ring tokens whenever free disk space or hardware wear changes, and deal "
+                "with subtle hot spots whenever you walk clockwise around the ring to skip nodes "
+                "in the same failure zone."
+            ),
+            p(
+                "That's why S3-Hive uses **Device-Aware Weighted Highest Random Weight (HRW)**, "
+                "also called Weighted Rendezvous Hashing, in `crates/s3-fly-core/src/placement.rs`. "
+                "There's no ring to maintain at all. Every candidate host computes a deterministic "
+                "score for `(object_key, node.id)` with BLAKE3, weighted by its immune trust, free "
+                "disk ratio, pheromone quality, and hardware health:"
             ),
             eq(
                 "<i>u</i><sub><i>i</i></sub> = (uint64<sub>LE</sub>(BLAKE3(<i>k</i> || \"::\" || <i>id</i><sub><i>i</i></sub>)[0..8]) + 1) / (2<sup>64</sup>) &isin; (0, 1]<br/>"
@@ -137,15 +173,18 @@ def _chapter_9() -> dict:
                 "f_i is free_ratio(), P_i is pheromone_score, and H_i is DeviceProfile::health_weight().",
             ),
             p(
-                "Why the strange-looking logarithm `−w_i / ln(u_i)` instead of simply multiplying "
-                "`w_i * u_i`? The answer is one of the cleanest results in applied probability: the "
-                "**competing-exponentials theorem**. Because `u_i` is uniformly distributed on `(0, 1]`, "
-                "the transformed variable `E_i = −ln(u_i)` follows an exact unit exponential "
-                "distribution `Exp(1)`. Dividing by weight `w_i` yields `X_i = E_i / w_i ~ Exp(rate = w_i)`, "
-                "and maximizing `S_i = w_i / E_i = 1 / X_i` is mathematically identical to finding "
-                "the *minimum* of independent exponential clocks with rates `w_1, ..., w_N`. By a "
-                "standard property of exponential random variables, the probability that node `i` "
-                "achieves the highest score is **exactly** proportional to its weight:"
+                "Why write `−w_i / ln(u_i)` instead of just multiplying `w_i * u_i`? Don't let "
+                "the logarithm scare you; this is literally the roommate countdown timer written "
+                "in math, powered by the **competing-exponentials theorem**. Because `u_i` is a "
+                "uniform number on `(0, 1]`, taking `E_i = −ln(u_i)` turns it into a standard "
+                "exponential timer `Exp(1)`."
+            ),
+            p(
+                "Dividing that timer by the node's weight `w_i` speeds up the clock to `X_i = "
+                "E_i / w_i ~ Exp(rate = w_i)`. Picking the highest score `S_i = w_i / E_i = 1 / X_i` "
+                "is the exact same thing as picking the timer `X_i` that rings *first*. And a "
+                "lovely property of exponential clocks guarantees that each node's win rate is "
+                "**exactly** proportional to its weight:"
             ),
             eq(
                 "<i>P</i>(&thinsp;<i>S</i>(<i>k</i>, <i>i</i>) = max<sub><i>j</i></sub> <i>S</i>(<i>k</i>, <i>j</i>)&thinsp;) = <i>w</i><sub><i>i</i></sub> / &sum;<sub><i>j</i>=1..<i>N</i></sub> <i>w</i><sub><i>j</i></sub>",
@@ -154,53 +193,64 @@ def _chapter_9() -> dict:
                 "while preserving strict 1/N minimal movement on membership changes.",
             ),
             p(
-                "By contrast, the naive linear formula `w_i * u_i` fails badly: if Node A has "
-                "weight `1.0` and Node B has weight `0.1`, Node B can *never* win whenever Node A "
-                "rolls above `0.1`, giving Node B only `5%` of placements instead of `0.1 / 1.1 = 9.1%`—"
-                "and across ten nodes, lower-weight nodes collapse almost to zero. With `−w_i / ln(u_i)`, "
-                "weights compose cleanly, removing any node never alters the relative order of the "
-                "remaining `N − 1` hosts (guaranteeing minimal `1/N` key movement), and raising "
-                "`health_weight()` to the superlinear exponent `1.45` intentionally sharpens preference "
-                "for prime hardware without starving healthy secondary peers."
+                "Compare that with the tempting shortcut `w_i * u_i`. If Node A has weight `1.0` "
+                "and Node B has weight `0.1`, Node B can *never* win whenever Node A rolls above "
+                "`0.1`, leaving Node B with only `5%` of keys instead of the fair `0.1 / 1.1 = "
+                "9.1%`. Across ten nodes, lighter hosts get starved down near zero."
             ),
             p(
-                "Consider the concrete test case verified directly in `placement.rs` "
-                "(`device_aware_hrw_favors_newer_mac_over_aging_node`): pitting a brand-new "
-                "`Mac Studio M4` (`0.3 yr`, `MacDesktop`, `base_weight = 1.00`, `uptime = 0.99`, "
-                "`health_weight = 0.9900`) against an aging `Old PC 2018` (`7.2 yr`, `WindowsDesktop`, "
-                "`base_weight = 0.80`, `age_factor = 0.22`, `uptime = 0.88`, `health_weight = 0.1549`). "
-                "Raising both to the `1.45` power yields `device_weight = 0.9855` versus `0.0669`. "
-                "With default `trust = 1.0`, `free_ratio = 1.0`, and `pheromone = 0.95`, their "
-                "composite HRW weights are `W_mac = 0.9609` and `W_old = 0.0652`, so the Mac Studio "
-                "wins `0.9609 / (0.9609 + 0.0652) = 93.64%` of top-1 placements (~375 out of 400 "
-                "objects). Even against a mid-life 4.5-year Windows desktop (`health_weight = 0.461`, "
-                "`device_weight = 0.325`), the fresh Mac Studio still claims `75.2%` of primary "
-                "placements—quietly steering more than three-quarters of newly written shards onto "
-                "the cluster's most durable silicon."
+                "With `−w_i / ln(u_i)`, the weights behave cleanly and predictably. Removing any "
+                "machine never changes the relative order of the remaining `N − 1` hosts (so key "
+                "movement stays at the strict `1/N` minimum). Raising `health_weight()` to the "
+                "`1.45` exponent intentionally tilts new writes toward your freshest silicon without "
+                "starving healthy secondary machines."
+            ),
+            p(
+                "You can see those exact numbers in the unit test "
+                "`device_aware_hrw_favors_newer_mac_over_aging_node` inside `placement.rs`. Pit a "
+                "fresh `Mac Studio M4` (`0.3 yr`, `MacDesktop`, `base_weight = 1.00`, `uptime = "
+                "0.99`, `health_weight = 0.9900`) against an aging `Old PC 2018` (`7.2 yr`, "
+                "`WindowsDesktop`, `base_weight = 0.80`, `age_factor = 0.22`, `uptime = 0.88`, "
+                "`health_weight = 0.1549`). Raising both to the `1.45` power produces "
+                "`device_weight = 0.9855` versus `0.0669`."
+            ),
+            p(
+                "Plug in default `trust = 1.0`, `free_ratio = 1.0`, and `pheromone = 0.95`, and "
+                "you get composite HRW weights `W_mac = 0.9609` and `W_old = 0.0652`. The Mac "
+                "Studio wins `0.9609 / (0.9609 + 0.0652) = 93.64%` of top-1 placements (about 375 "
+                "out of 400 objects). Even against a mid-life 4.5-year Windows desktop "
+                "(`health_weight = 0.461`, `device_weight = 0.325`), the fresh Mac Studio still "
+                "claims `75.2%` of primary placements, quietly steering more than three-quarters "
+                "of new shards onto your most dependable hardware."
             ),
             h3("Two-Pass Failure-Domain Anti-Affinity"),
             p(
-                "Pure HRW hashing has one dangerous blind spot: if six of your ten machines live "
-                "in `zone-home` on the same circuit breaker and two live in `zone-office` plus two "
-                "in `zone-cloud-witness`, unweighted top-`k` selection could inadvertently place "
-                "multiple shards in the same rack or apartment before touching an offsite failure "
-                "domain. `select_placement_nodes` eliminates this failure mode with a crisp "
-                "**two-pass selection filter** over the HRW-sorted candidate list:"
+                "Weighted HRW alone still has one blind spot. Suppose six of your ten machines "
+                "sit in `zone-home` on the same circuit breaker, two sit in `zone-office`, and two "
+                "live in `zone-cloud-witness`. If you simply grab the top `k` HRW winners, you "
+                "could accidentally put too many shards in your apartment before touching an "
+                "offsite machine."
+            ),
+            p(
+                "`select_placement_nodes` fixes that with a tidy **two-pass filter** over the "
+                "HRW-sorted list:"
             ),
             bullets([
-                "**Pre-filter (`is_storage_eligible`)**: Excludes `Dead`, `Suspect`, and "
-                "`Quarantined` nodes, excludes `ClientOnly` mobile phones (`storage_eligible = false`), "
-                "and excludes hosts that have exhausted their hard disk quota (`bytes_stored >= storage_quota_bytes`). "
-                "Only if zero storage-eligible hosts exist does it fall back to `is_routable()`.",
-                "**Pass 1 (Maximum Zone Diversity)**: Walks the HRW-sorted list from highest score "
-                "to lowest, selecting a node only if `used_zones.insert(node.zone.clone())` returns "
-                "`true`. Every distinct failure domain claims at most one shard first, guaranteeing "
-                "that a single power outage, tripped breaker, or ISP cut can destroy at most one "
-                "shard whenever `distinct_zones >= k + m`.",
-                "**Pass 2 (Strict HRW Fill Across Distinct Hosts)**: If `count` (e.g., `10` shards "
-                "for `RS(6, 4)`) exceeds the number of distinct zones, a second pass fills the "
-                "remaining slots in strict descending HRW order while enforcing `used_ids.insert(node.id.clone())` "
-                "so no single host ever receives two shards of the same stripe.",
+                "**Pre-filter (`is_storage_eligible`)**: Skips `Dead`, `Suspect`, and "
+                "`Quarantined` nodes, skips `ClientOnly` mobile phones (`storage_eligible = false`), "
+                "and skips hosts that have hit their hard disk quota (`bytes_stored >= "
+                "storage_quota_bytes`). It only falls back to `is_routable()` if zero "
+                "storage-eligible hosts exist.",
+                "**Pass 1 (Maximum Zone Diversity)**: Walks the HRW-sorted list from top to "
+                "bottom, picking a node only when `used_zones.insert(node.zone.clone())` returns "
+                "`true`. Every failure domain gets at most one shard first, so a single power "
+                "outage, tripped breaker, or cut ISP cable can knock out at most one shard "
+                "whenever `distinct_zones >= k + m`.",
+                "**Pass 2 (Strict HRW Fill Across Distinct Hosts)**: Once every available zone "
+                "has a shard, if `count` (like `10` shards for `RS(6, 4)`) still needs more "
+                "slots, a second pass fills the rest in strict HRW order while checking "
+                "`used_ids.insert(node.id.clone())`. That guarantees no single machine ever gets "
+                "two shards from the same stripe.",
             ]),
             code(
                 "rust",
@@ -280,29 +330,39 @@ fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
             ),
             clever(
                 "Two Subtle Numerical Guardrails in hrw_score",
-                "Look closely at two tiny lines in Listing 9-1 that prevent rare production crashes. "
-                "First, `u = ((raw as f64) + 1.0) / ((u64::MAX as f64) + 1.0)` shifts the domain away "
-                "from zero so `0.0_f64.ln()` never evaluates to `-inf` (while `.clamp(0.01, 2.0)` "
-                "ensures `weight` is strictly positive, ruling out `NaN`). Second, sorting uses "
-                "IEEE-754 `f64::total_cmp` rather than `partial_cmp().unwrap()`, guaranteeing a "
-                "panic-free total order even at the extreme top of the 64-bit hash space where "
-                "double-precision rounding maps `raw` to `u = 1.0` (`ln(1.0) = 0.0`, producing an "
-                "infinite score that `total_cmp` still orders deterministically without panicking).",
+                "Look closely at two small lines in Listing 9-1 that quietly prevent nasty "
+                "production panics. First, `u = ((raw as f64) + 1.0) / ((u64::MAX as f64) + 1.0)` "
+                "nudges `u` strictly above zero so `0.0_f64.ln()` never turns into `-inf`, while "
+                "`.clamp(0.01, 2.0)` keeps `weight` strictly positive so `NaN` can never creep in.\n\n"
+                "Second, sorting uses IEEE-754 `f64::total_cmp` instead of `partial_cmp().unwrap()`. "
+                "At the very top edge of the 64-bit hash space, double-precision rounding can map "
+                "`raw` all the way to `u = 1.0`, making `ln(1.0) = 0.0` and yielding an infinite "
+                "score. With `total_cmp`, even infinity sorts cleanly and deterministically "
+                "without ever panicking.",
             ),
             h2("Pheromone Trails: EWMA RTT Smoothing and Read Affinity Scoring"),
             p(
-                "Placement determines which ten machines hold the shards of a stripe, but every "
-                "subsequent read faces a dynamic question: *right now*, which `k + h` of those ten "
-                "machines will respond fastest and cleanest? Network topology is fluid. A MacBook "
-                "Pro that was wired to Thunderbolt Ethernet at 2:00 PM may be sitting on a congested "
-                "living-room Wi-Fi repeater at 8:00 PM; a Cloud Witness across the country carries "
-                "a constant `48 ms` WAN round-trip time that makes it priceless for durability yet "
-                "the last peer you want to wait on for an interactive local read."
+                "HRW decides which ten machines store your shards over the long haul. Every read, "
+                "however, asks a much more immediate question: *right this second*, which `k + h` "
+                "of those ten machines will respond fastest?"
             ),
             p(
-                "S3-Hive solves dynamic peer selection with **ant-colony pheromone trails** updated "
-                "continuously inside `HiveOrganism::update_peer_rtt` (`crates/s3-fly-swarm/src/organism.rs`) "
-                "on every successful shard fetch, shard write, SWIM heartbeat ping, and timeout:"
+                "Home networks shift constantly. A MacBook Pro plugged into Thunderbolt Ethernet "
+                "at 2:00 PM might be sitting on a crowded living-room Wi-Fi repeater at 8:00 PM. "
+                "Meanwhile, an offsite Cloud Witness across the country has a steady `48 ms` WAN "
+                "round-trip time: priceless for disaster survival, yet the last peer you want to "
+                "wait on for an interactive local read."
+            ),
+            p(
+                "Think of how you pick a morning coffee shop. If your usual café pulls a great "
+                "latte in two minutes, your confidence in it builds steadily. If the espresso "
+                "machine breaks and leaves you waiting twenty minutes, you immediately switch "
+                "shops tomorrow and make them earn your trust back over several good mornings."
+            ),
+            p(
+                "S3-Hive works the same way with **ant-colony pheromone trails**, updated inside "
+                "`HiveOrganism::update_peer_rtt` (`crates/s3-fly-swarm/src/organism.rs`) after "
+                "every shard read, shard write, SWIM heartbeat ping, and timeout:"
             ),
             eq(
                 "RTT<sub>new</sub> = 0.7 &middot; RTT<sub>old</sub> + 0.3 &middot; rtt<sub>sample</sub><br/>"
@@ -312,20 +372,19 @@ fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
                 "in crates/s3-fly-swarm/src/organism.rs.",
             ),
             p(
-                "Notice the **asymmetry** engineered into those two constants. A single timeout or "
-                "failed shard read injects a punitive latency sample (`250.0 ms` on reads, `500.0 ms` "
-                "on writes) and slashes `pheromone_score` by **25%** immediately (`× 0.75`). Recovery "
-                "on success is steady and damped (`0.85 * old + 0.15`), requiring roughly ten "
-                "consecutive clean round-trips to climb back from `0.20` to `0.85`. Just like real "
-                "ant trails that evaporate quickly once a food source runs dry, flaky peers are "
-                "demoted within one or two stalls rather than lingering at the top of the read queue "
-                "while stale averages slowly drift down."
+                "Notice the deliberate **asymmetry** in those two rules. One timeout or failed "
+                "read injects a stiff latency penalty (`250.0 ms` on reads, `500.0 ms` on writes) "
+                "and cuts `pheromone_score` by **25%** on the spot (`× 0.75`). Climbing back up "
+                "takes patience (`0.85 * old + 0.15`): a peer needs roughly ten clean round-trips "
+                "in a row to recover from `0.20` back to `0.85`."
             ),
             p(
-                "To rank peers cleanly across both latency and trust, `s3-fly-core/src/placement.rs` "
-                "defines `read_affinity_score(node)`, while `decode_single_stripe` in `organism.rs` "
-                "evaluates the tight inner-loop variant over each shard's alive, non-quarantined "
-                "holders:"
+                "Just like real ant trails evaporating quickly once food runs out, a flaky peer "
+                "drops down the priority list within one or two stalls instead of lingering near "
+                "the top while stale averages slowly catch up. To rank peers across both speed "
+                "and trust, `s3-fly-core/src/placement.rs` defines `read_affinity_score(node)`, "
+                "while `decode_single_stripe` in `organism.rs` runs the tighter inner-loop "
+                "version across each shard's alive, non-quarantined holders:"
             ),
             eq(
                 "read_affinity(<i>i</i>) = <i>T</i><sub><i>i</i></sub> &middot; [1 / (1 + max(RTT<sub><i>i</i></sub>, 0.05) / 10.0)] &middot; (0.4 + 0.6 &middot; <i>P</i><sub><i>i</i></sub>) &middot; (0.65 + 0.35 &middot; <i>H</i><sub><i>i</i></sub>)",
@@ -334,12 +393,16 @@ fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
                 "fast healthy holder can win the microsecond race regardless of chassis age.",
             ),
             p(
-                "The latency kernel `1 / (1 + RTT / 10.0)` uses a `10 ms` half-life knee: peers "
-                "under `3 ms` on a local LAN score between `0.77` and `0.85`, whereas a `48 ms` "
-                "offsite Cloud Witness drops cleanly to `0.172` and a stalled `185 ms` waking laptop "
-                "collapses to `0.051`. Meanwhile, multiplying by `trust` ensures a peer that recently "
-                "served a bit-rotted shard (dropping `trust` from `1.00` to `0.65`) immediately "
-                "loses tie-breakers even before it crosses the Byzantine quarantine line."
+                "That latency term `1 / (1 + RTT / 10.0)` bends smoothly around a `10 ms` knee. "
+                "Peers answering under `3 ms` on a local LAN score between `0.77` and `0.85`. A "
+                "`48 ms` offsite Cloud Witness drops cleanly to `0.172`, and a `185 ms` waking "
+                "laptop sinks to `0.051`."
+            ),
+            p(
+                "Multiplying by `trust` adds an extra layer of protection. If a peer recently "
+                "handed back a bit-rotted shard (knocking its `trust` down from `1.00` to `0.65`), "
+                "it immediately loses tie-breakers even before it crosses the Byzantine quarantine "
+                "line."
             ),
             table(
                 "Table 9-1: Live Pheromone Read Affinity Ranking Across a Heterogeneous Home Cluster",
@@ -362,30 +425,45 @@ fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
                 ],
             ),
             p(
-                "Look at the separation in Table 9-1: the local Mac Studio outscores the waking "
-                "laptop by more than **50×** (`0.8394` vs `0.0161`) and outscores the offsite Cloud "
-                "Witness by **5×** (`0.8394` vs `0.1656`). Without a single static routing rule or "
-                "manually configured region preference, local LAN peers naturally dominate every "
-                "read while the Cloud Witness silently waits in reserve as a durability anchor."
+                "Check out the spread in Table 9-1: the local Mac Studio beats the waking laptop "
+                "by more than **50×** (`0.8394` vs `0.0161`) and beats the offsite Cloud Witness "
+                "by **5×** (`0.8394` vs `0.1656`). Without writing a single manual routing rule or "
+                "region preference, local LAN machines naturally handle everyday reads while the "
+                "Cloud Witness sits quietly on standby for durability."
             ),
             h2("Speculative Hedged Quorum Reads: Racing FuturesUnordered and Canceling Stragglers"),
+            h3("Plain-English Intuition: Asking Eight Friends for Six Slices of Pizza"),
             p(
-                "Pheromone scores eliminate *chronically* slow peers, because their EWMA RTT stays "
-                "high and they sink to the bottom of the candidate list. But what about a *normally "
-                "fast* peer that suffers an unpredictable one-off glitch—a macOS Time Machine snapshot "
-                "flushing APFS, a Linux RAID scrub spike, or a sudden 2.4 GHz microwave interference "
-                "burst? Its historical EWMA RTT is still `2.4 ms`, so pheromone routing picks it in "
-                "good faith. If the gateway only queried `k = 6` shards, that single surprise stall "
-                "would stall the entire HTTP response."
+                "Pheromone trails do a great job demoting peers that are *consistently* slow. "
+                "Still, even your fastest friend has a bad day. Maybe macOS Time Machine suddenly "
+                "flushes an APFS snapshot, your Linux NAS kicks off a RAID scrub, or somebody "
+                "turns on the microwave right next to your Wi-Fi router."
             ),
             p(
-                "S3-Hive defeats unpredictable transient stragglers with **Speculative Hedged Quorum "
-                "Reads**. Because Reed-Solomon is a Maximum Distance Separable (MDS) code, *any* `k` "
-                "valid shards out of `k + m` reconstruct the original stripe identically—parity shards "
-                "are mathematically interchangeable with data shards during recovery! When an object "
-                "misses the L1 `HotCache` (Fast Path 1, serving hot keys from RAM in microseconds), "
-                "`decode_single_stripe` reads `genome.hedged_read_fanout` (default `h = 2`, dynamically "
-                "evolved in `1..=4` by the AI Cortex) and computes:"
+                "Because that machine's recent average RTT is still `2.4 ms`, pheromone routing "
+                "picks it in good faith. If you only ask `k = 6` machines for shards, that one "
+                "unlucky surprise stall holds up your entire download."
+            ),
+            p(
+                "Now imagine hosting dinner where your guests need 6 slices of pizza to eat, and "
+                "you have 10 nearby friends willing to bring a slice. If you only call 6 friends "
+                "and one gets stuck behind a freight train, everyone sits around hungry for forty "
+                "minutes. Instead, you text **8** friends (`6 + 2` extras) and say, \"Bring a "
+                "slice!\" The instant the first 6 slices hit the kitchen table, everyone eats, and "
+                "you text the last two friends stuck in traffic: \"All set, don't worry about it!\""
+            ),
+            p(
+                "That's **Speculative Hedged Quorum Reading** in a nutshell. Because Reed-Solomon "
+                "is a Maximum Distance Separable (MDS) code, *any* `k` valid shards out of `k + m` "
+                "rebuild the original stripe identically. Parity shards are mathematically just as "
+                "good as data shards during recovery!"
+            ),
+            h3("Inside the Hedged Quorum Read Race"),
+            p(
+                "When an object isn't already sitting in the L1 `HotCache` (Fast Path 1, which "
+                "serves hot keys straight from RAM in microseconds), `decode_single_stripe` checks "
+                "`genome.hedged_read_fanout` (default `h = 2`, tuned dynamically in `1..=4` by the "
+                "AI Cortex) and calculates how many parallel fetches to fire:"
             ),
             eq(
                 "<i>desired_fanout</i> = min(&thinsp;<i>k</i> + <i>h</i>,&thinsp; <i>k</i> + <i>m</i>&thinsp;)",
@@ -393,32 +471,33 @@ fn hrw_score(object_key: &str, node: &NodeInfo) -> f64 {
                 "satisfy a quorum of 6, keeping 2 standby shards in reserve for mid-flight failover.",
             ),
             p(
-                "The execution mechanics inside `decode_single_stripe` (`crates/s3-fly-swarm/src/organism.rs`) "
-                "demonstrate why Rust's async concurrency primitives shine for tail-latency engineering. "
-                "After ranking every shard's best alive, non-quarantined holder and sorting the "
-                "candidates in descending score order, S3-Hive launches up to `desired_fanout` tasks "
-                "into a `futures::stream::FuturesUnordered` pool. As each future completes out of "
-                "order:"
+                "Look at `decode_single_stripe` (`crates/s3-fly-swarm/src/organism.rs`), and "
+                "you'll see why Rust's async tooling is such a great fit for tail-latency work. "
+                "After scoring each shard's best alive, non-quarantined holder and sorting the "
+                "list from highest to lowest, S3-Hive pushes `desired_fanout` tasks into a "
+                "`futures::stream::FuturesUnordered` pool. As answers race back out of order, "
+                "four things happen:"
             ),
             bullets([
-                "**Inline Cryptographic Verification**: The returned payload is immediately hashed "
-                "with `blake3_hex(&bytes)` and compared against `expected_hash` from the signed "
-                "stripe manifest. A peer cannot poison reconstruction with bit-rotted or Byzantine "
-                "bytes.",
-                "**Immediate Quorum Short-Circuit**: On a match, the gateway reinforces the peer's "
-                "immune trust (`+0.02`) and EWMA/pheromone score, stores the shard in `collected[idx]`, "
-                "and increments `valid_count`. The exact microsecond `valid_count >= profile.data_shards` "
-                "(`k = 6`), the `while` loop executes `break`, abandoning the remaining in-flight "
-                "stragglers without waiting another microsecond!",
-                "**Sliding-Window Standby Replenishment**: If a peer returns an error, times out, "
-                "or fails BLAKE3 verification, the gateway penalizes its RTT/trust and immediately "
+                "**Inline Cryptographic Verification**: Every returned payload is hashed on the "
+                "spot with `blake3_hex(&bytes)` and checked against `expected_hash` from the "
+                "signed stripe manifest. A corrupt or malicious peer can never sneak bad bytes "
+                "into reconstruction.",
+                "**Immediate Quorum Short-Circuit**: When the hash matches, the gateway bumps "
+                "the peer's immune trust (`+0.02`), refreshes its EWMA/pheromone score, stores "
+                "the shard in `collected[idx]`, and increments `valid_count`. The microsecond "
+                "`valid_count >= profile.data_shards` (`k = 6`), the `while` loop executes `break` "
+                "and walks away from the remaining stragglers!",
+                "**Sliding-Window Standby Replenishment**: If a peer errors out, times out, or "
+                "fails BLAKE3 verification, the gateway penalizes its RTT/trust and immediately "
                 "advances `cursor` to launch the next standby parity shard (`#9` or `#10`) into "
-                "`in_flight`—so corruption or a dead peer never reduces active parallelism below the "
-                "quorum threshold.",
-                "**Off-Executor Reconstruction & AEAD Decryption**: Once `k` verified shards are in "
-                "hand, Galois-field `erasure::decode` and `AES-256-GCM` decryption (with AAD bound to "
-                "`{bucket}/{key}/{version_id}#s={stripe_index}`) run inside `tokio::task::spawn_blocking`, "
-                "keeping the async I/O worker threads completely free to serve other clients.",
+                "`in_flight`. A dead drive or corrupt shard never drops active parallelism below "
+                "quorum.",
+                "**Off-Executor Reconstruction & AEAD Decryption**: Once `k` verified shards "
+                "arrive, Galois-field `erasure::decode` and `AES-256-GCM` decryption (with AAD "
+                "bound to `{bucket}/{key}/{version_id}#s={stripe_index}`) run inside "
+                "`tokio::task::spawn_blocking`, keeping the async I/O threads free for other "
+                "clients.",
             ]),
             code(
                 "rust",
@@ -473,7 +552,7 @@ while let Some(joined) = in_flight.next().await {
                 valid_count += 1;
             }
             if valid_count >= profile.data_shards {
-                break; // 6th valid shard arrived — abandon stragglers immediately!
+                break; // 6th valid shard arrived: abandon stragglers immediately!
             }
         } else {
             detected_corruption = true;
@@ -502,13 +581,16 @@ while let Some(joined) = in_flight.next().await {
                 "wide",
             ),
             p(
-                "Trace the race in Figure 9-1 millisecond by millisecond. The gateway launches 8 "
-                "parallel fetches (`k = 6, h = +2`). The Mac Studio answers at `1.8 ms`, the 4-Bay "
-                "NAS at `2.4 ms`, the MacBook M4 at `2.9 ms`, and peers #4, #5, and #6 by `3.4 ms`. "
-                "At `t = 3.4 ms`, `valid_count == 6` hits quorum: the stripe reconstructs, decrypts, "
-                "and streams to the S3 client while both the `48 ms` offsite Cloud Witness and the "
-                "`420 ms` lid-closed laptop are abandoned mid-flight—eliminating **99.2%** of the "
-                "tail stall that an unhedged read would have endured."
+                "Let's trace the race in Figure 9-1 millisecond by millisecond. The gateway fires "
+                "8 parallel shard requests (`k = 6, h = +2`). The Mac Studio replies at `1.8 ms`, "
+                "the 4-Bay NAS at `2.4 ms`, the MacBook M4 at `2.9 ms`, and peers #4, #5, and #6 "
+                "by `3.4 ms`."
+            ),
+            p(
+                "At `t = 3.4 ms`, `valid_count == 6` hits quorum. The gateway reconstructs and "
+                "decrypts the stripe and streams bytes back to the client while canceling both "
+                "the `48 ms` offsite Cloud Witness and the `420 ms` lid-closed laptop mid-flight. "
+                "That wipes out **99.2%** of the stall an unhedged read would have suffered."
             ),
             fig(
                 "assets/charts/chart_03_hedged_tail_latency.png",
@@ -516,9 +598,9 @@ while let Some(joined) = in_flight.next().await {
                 "wide",
             ),
             p(
-                "Figure 9-2 quantifies this effect across 4,000 simulated `RS(6, 4)` quorum draws "
-                "in a 10-node cluster where eight LAN nodes follow a `2.8–4.6 ms` lognormal "
-                "distribution and two nodes experience a 14% straggler spike (`80–420 ms`):"
+                "Figure 9-2 puts hard numbers on this across 4,000 simulated `RS(6, 4)` quorum "
+                "reads in a 10-node cluster. Eight LAN nodes follow a `2.8 to 4.6 ms` lognormal "
+                "distribution, while two nodes experience a 14% straggler spike (`80 to 420 ms`):"
             ),
             table(
                 "Table 9-2: Hedged Quorum Read Latency Distribution Across Fan-Out Settings (RS(6,4), 4,000 Trials)",
@@ -531,46 +613,58 @@ while let Some(joined) = in_flight.next().await {
                 ],
             ),
             p(
-                "Look at the dramatic knee in Table 9-2. Adding just **one** speculative parity "
-                "shard (`h = +1`, +16.7% network fan-out) collapses p99 from `399.3 ms` down to "
-                "`12.6 ms`—a **31.8×** reduction—because a single straggler can no longer block "
-                "quorum. Adding a second hedged shard (`h = +2`, S3-Hive's default) protects against "
-                "*two* simultaneous stragglers, dropping p99 further to `8.2 ms` (**48.6×** faster "
-                "than unhedged!). Going from `h = +2` to `h = +3` buys only another `1.4 ms` while "
-                "costing an extra 16.7% peer read load—classic diminishing marginal returns."
+                "Look at that sharp drop in Table 9-2. Asking just **one** extra parity shard "
+                "(`h = +1`, only +16.7% network fan-out) drops p99 from `399.3 ms` all the way to "
+                "`12.6 ms` (a **31.8×** speedup), because a single straggler can no longer hold "
+                "up quorum."
+            ),
+            p(
+                "Adding a second hedged shard (`h = +2`, S3-Hive's default) protects you even "
+                "when *two* peers stall at the exact same moment, bringing p99 down to `8.2 ms` "
+                "(**48.6×** faster than unhedged!). Jumping from `h = +2` to `h = +3` only shaves "
+                "off another `1.4 ms` while costing another 16.7% peer read load, which is classic "
+                "diminishing returns."
             ),
             warning(
                 "The Hedge Amplification Trap Under Global Saturation",
-                "Speculative hedging is magic against *independent* stragglers (one waking laptop, "
-                "one busy disk), but it carries a well-known distributed-systems hazard: if *every* "
-                "peer in the cluster is simultaneously CPU- or bandwidth-saturated, raising `h` from "
-                "`0` to `+4` adds 67% extra load onto already drowning servers, making tail latency "
-                "worse rather than better. That is why S3-Hive caps `hedged_read_fanout` at `4`, "
-                "imposes an explicit `hedge_cost = 0.015 * fanout` term inside `AiCortex::evaluate_fitness`, "
+                "Speculative hedging works wonders against *independent* stragglers like one "
+                "waking laptop or one busy disk. There's a famous catch, though: if *every* peer "
+                "in your cluster is already pegged at 100% CPU or network saturation, bumping `h` "
+                "from `0` to `+4` dumps 67% more traffic onto overloaded machines and makes tail "
+                "latency worse.\n\n"
+                "That's why S3-Hive caps `hedged_read_fanout` at `4`, charges an explicit "
+                "`hedge_cost = 0.015 * fanout` bandwidth tax inside `AiCortex::evaluate_fitness`, "
                 "and gives the UCB1 bandit both `IncreaseHedgeFanout` and `DecreaseHedgeFanout` "
-                "arms—plus automatic rollback if a fan-out bump ever hurts p99 (Chapter 12).",
+                "levers, backed by automatic rollback if a fan-out bump ever hurts p99 (Chapter 12).",
             ),
             h2("Viral Mitosis: Organic Edge Cloning for Hot Objects"),
             p(
-                "Hedged reads protect against slow peers, and the gateway's L1 `HotCache` (default "
-                "`64 MiB`, up to `256 MiB`, caching objects `≤ 16 MiB`) absorbs repeated reads hitting "
-                "the *same* gateway. Yet in a multi-device swarm—say, five family members browsing "
-                "a newly uploaded vacation album from different laptops, or a CI farm pulling the "
-                "same container layer from multiple nodes—different gateways can still hammer the "
-                "single primary host assigned to shard `#0`."
+                "Hedged reads keep slow peers from ruining your day, and the gateway's L1 "
+                "`HotCache` (default `64 MiB`, expandable up to `256 MiB`, caching objects "
+                "`≤ 16 MiB`) handles repeat reads on the *same* gateway in microseconds. What if "
+                "traffic spreads across *different* machines?"
             ),
             p(
-                "S3-Hive borrows one more biological trick to dissolve hot-key bottlenecks: "
-                "**Viral Mitosis** (`HiveOrganism::maybe_trigger_viral_mitosis`). Whenever an "
-                "object's recorded access count crosses a multiple of `genome.mitosis_access_threshold` "
-                "(default `5` reads, tightened down to `3` by the AI Cortex when cache hit rate dips), "
-                "the organism inspects shard `#0` of the object. As long as shard `#0` currently has "
-                "fewer than `3` holders (`shard.assigned_nodes.len() < 3`—preventing runaway "
-                "replication storms), S3-Hive filters all cluster peers not yet holding shard `#0`, "
-                "ranks them with `placement::rank_peers_for_read` (which fuses EWMA RTT, pheromone, "
-                "trust, *and* hardware `health_weight`), fetches and BLAKE3-verifies shard `#0` from "
-                "an existing healthy holder, writes the clone onto the top-ranked edge peer, and "
-                "appends that peer to `shard.assigned_nodes`."
+                "Picture five family members opening the same vacation album from different "
+                "laptops, or a CI build farm pulling one popular container layer from multiple "
+                "nodes at once. Think of a family reunion where everyone crowds around Grandpa's "
+                "chair to see one photo album: instead of forming a line, you hand two extra "
+                "copies to cousins sitting across the living room."
+            ),
+            p(
+                "S3-Hive calls that trick **Viral Mitosis** (`HiveOrganism::maybe_trigger_viral_mitosis`). "
+                "Whenever an object's hit count crosses a multiple of `genome.mitosis_access_threshold` "
+                "(default `5` reads, tightened down to `3` by the AI Cortex if cache hit rate dips), "
+                "the organism inspects shard `#0`. As long as shard `#0` has fewer than `3` holders "
+                "(`shard.assigned_nodes.len() < 3`, preventing runaway copy storms), S3-Hive "
+                "filters peers that don't hold shard `#0` yet and ranks them with "
+                "`placement::rank_peers_for_read` (blending EWMA RTT, pheromone, trust, and "
+                "hardware `health_weight`)."
+            ),
+            p(
+                "It then fetches shard `#0` from a healthy holder, checks its BLAKE3 hash, writes "
+                "the clone onto the top-ranked edge peer, and appends that peer to "
+                "`shard.assigned_nodes`."
             ),
             code(
                 "rust",
@@ -636,26 +730,45 @@ async fn maybe_trigger_viral_mitosis(&self, meta: &ObjectMetadata, hits: u64) {
                 """,
             ),
             p(
-                "Notice how Viral Mitosis and hedged reads amplify one another cleanly. The very "
-                "next time any gateway executes `decode_single_stripe`, the inner loop iterates "
-                "over *all* `nid in &shard.assigned_nodes` and picks whichever holder of shard `#0` "
-                "currently has the highest pheromone affinity score. Without changing a single byte "
-                "of the Reed-Solomon matrix or touching cold archive objects, viral content "
-                "organically spreads to the fastest, healthiest edge peers in the colony—and cold "
-                "archival backups pay zero extra storage overhead."
+                "Notice how neatly Viral Mitosis and hedged reads reinforce each other. The very "
+                "next time any gateway runs `decode_single_stripe`, its inner loop checks *every* "
+                "`nid in &shard.assigned_nodes` and automatically grabs shard `#0` from whichever "
+                "holder has the highest live pheromone score. Popular files naturally fan out to "
+                "your quickest edge machines without touching a single byte of the Reed-Solomon "
+                "matrix, and cold archive backups pay zero extra disk overhead."
             ),
+            h2("Quick Recap"),
+            p(
+                "Here's what we just built to keep erasure-coded reads snappy on messy real-world "
+                "networks:"
+            ),
+            bullets([
+                "**Weighted HRW (`−w_i / ln(u_i)`)** places shards deterministically without a "
+                "hash ring, steers writes toward strong hardware (`health_weight^1.45`), avoids "
+                "re-sharding storms (`1/N` movement), and spreads shards across failure zones first.",
+                "**Pheromone trails** smooth peer latency with EWMA (`α = 0.3`) and slash scores "
+                "by 25% on a single stall, so slow or distant peers like a `48 ms` Cloud Witness "
+                "drop out of the interactive read path automatically.",
+                "**Speculative hedged quorum reads** launch `k + h` fetches into `FuturesUnordered`, "
+                "verify BLAKE3 inline, and cancel stragglers the microsecond `k` valid shards "
+                "arrive, slashing benchmark p99 from `399.3 ms` down to `8.2 ms` (`48.6×` faster).",
+                "**Viral Mitosis** clones hot shard `#0` onto up to `3` fast edge peers once "
+                "accesses hit `mitosis_access_threshold`, taking pressure off busy primary hosts "
+                "without bloating cold data.",
+            ]),
             note(
                 "From Fast Routing to Hardware Empathy",
-                "Everything in this chapter relied on a single hidden variable: `device_profile.health_weight()`. "
-                "Weighted HRW raises it to the `1.45` power; `read_affinity_score` blends it into "
-                "Viral Mitosis target choice; and `is_storage_eligible()` filters out devices that "
-                "should never carry shards at all. In Chapter 10, we open up `crates/s3-fly-core/src/device.rs` "
-                "to see how S3-Hive probes live OS telemetry, models silicon mortality along a "
-                "bathtub wear-out curve, and proactively evacuates shards off aging drives before "
-                "they die.",
+                "Everything in this chapter leaned on one quiet superpower: "
+                "`device_profile.health_weight()`. Weighted HRW raises it to the `1.45` power, "
+                "`read_affinity_score` folds it into Viral Mitosis, and `is_storage_eligible()` "
+                "keeps unsuitable devices out of the shard pool. Next, in Chapter 10, we'll open "
+                "`crates/s3-fly-core/src/device.rs` to see how S3-Hive reads live OS vitals, "
+                "models hardware aging on a bathtub curve, and evacuates shards off tired drives "
+                "long before they fail.",
             ),
         ],
     }
+
 
 
 def _chapter_10() -> dict:
@@ -675,77 +788,82 @@ def _chapter_10() -> dict:
         ),
         "summary": (
             "Enterprise storage engines assume every server in a rack is an identical, always-on "
-            "commodity box—an assumption that breaks catastrophically when a cluster mixes Apple "
-            "Silicon desktops, 4-bay NAS boxes, aging laptops, iPhones, and offsite cloud witnesses. "
-            "This chapter dissects S3-Hive's seven DeviceClass tiers, bathtub wear-out curve, "
+            "commodity box, an assumption that breaks fast when a cluster mixes Apple Silicon "
+            "desktops, 4-bay NAS boxes, aging laptops, iPhones, and offsite cloud witnesses. "
+            "This chapter unpacks S3-Hive's seven DeviceClass tiers, bathtub wear-out curve, "
             "pure-std OS hardware probes, and autonomous Youth Migration engine."
         ),
         "blocks": [
             h2("The Uniform-Node Fallacy in Personal and Hybrid Clouds"),
             p(
-                "Classic distributed storage papers—Google GFS, Amazon Dynamo, Ceph RADOS, and "
-                "MinIO—share an unspoken architectural luxury: **hardware homogeneity**. Inside a "
-                "managed datacenter, a storage pool consists of hundreds of identical 2U rackmount "
-                "servers, all bolted to dual-redundant PDUs, wired to 25 GbE top-of-rack switches, "
-                "and retired together on a synchronized 4-year depreciation schedule. In that world, "
-                "treating every node as an interchangeable unit of equal weight is not merely "
-                "convenient; it is approximately true."
+                "Classic distributed storage papers (Google GFS, Amazon Dynamo, Ceph RADOS, and "
+                "MinIO) all enjoy an unspoken luxury: **hardware homogeneity**. Inside a giant "
+                "managed datacenter, a storage pool is made of hundreds of identical 2U rackmount "
+                "servers, bolted to dual-redundant power feeds, plugged into 25 GbE top-of-rack "
+                "switches, and retired together on a neat 4-year schedule. In that environment, "
+                "treating every server as an identical clone is both convenient and close to reality."
             ),
             p(
-                "Step outside the hyperscale datacenter into a real household, independent film "
-                "studio, research lab, or hybrid edge deployment, and the uniform-node assumption "
-                "turns into an active distributed-systems bug. Look at a typical S3-Hive colony: "
-                "an always-on M4 Mac Studio plugged into a UPS (`99%` uptime, `0.8%` AFR); a 4-bay "
-                "Linux NAS in a closet (`99%` uptime); a $5/month offsite S3 Cloud Witness holding "
-                "encrypted parity in another city (`99.9%` uptime, `0.5%` AFR); a MacBook Pro whose "
-                "lid closes every evening at 11 PM (`72%` uptime); an aging 2018 laptop with 82% "
-                "NVMe flash wear and a 93%-full disk; and three family iPhones whose operating "
-                "system freezes background sockets thirty seconds after the screen dims."
+                "Step outside a hyperscale datacenter into a real home, indie film studio, "
+                "university lab, or hybrid edge setup, and that identical-box assumption turns "
+                "into a serious bug. Look at what an actual S3-Hive colony looks like: an "
+                "always-on M4 Mac Studio plugged into a UPS (`99%` uptime, `0.8%` AFR), a 4-bay "
+                "Linux NAS humming in a closet (`99%` uptime), and a $5/month offsite S3 Cloud "
+                "Witness storing encrypted parity in another city (`99.9%` uptime, `0.5%` AFR)."
             ),
             p(
-                "If your placement engine treats those seven devices identically, three quiet "
-                "disasters unfold within the first week:"
+                "Now mix in the rest of everyday life: a MacBook Pro whose lid closes every night "
+                "at 11 PM (`72%` uptime), an aging 2018 laptop with 82% NVMe flash wear and a "
+                "93%-full disk, and three family iPhones whose operating systems freeze background "
+                "network sockets thirty seconds after the screen turns off."
+            ),
+            p(
+                "If your placement engine treats all seven of those devices as equal partners, "
+                "three ugly headaches show up within the first week:"
             ),
             bullets([
-                "**Mobile Repair Storms**: Placing Reed-Solomon shards on iPhones or Android "
-                "phones guarantees constant false-dead SWIM alerts every time a phone locks its "
-                "screen, triggering endless background Macrophage rebuilds, draining mobile "
-                "batteries, and thrashing flash cells.",
+                "**Mobile Repair Storms**: Putting Reed-Solomon shards on iPhones or Android "
+                "phones triggers endless false-dead SWIM alerts every time someone locks their "
+                "screen. The swarm burns battery and flash cells running constant background "
+                "Macrophage rebuilds for phones that weren't actually broken.",
                 "**Mortality Concentration**: A 7-year-old drive whose Annual Failure Rate has "
-                "climbed 4.5× above baseline continues receiving the exact same share of new "
-                "writes as a 3-month-old Mac Studio—maximizing the chance that an unhealed failure "
-                "strikes a heavily loaded stripe.",
-                "**Dishonest Durability Math**: Reporting \"15.9 nines of durability\" from a "
-                "textbook IID Markov formula while five of your nodes sit on the same apartment "
-                "power strip—or sleep eight hours a night—lulls users into a false sense of "
-                "invincibility right before a single surge or laptop theft wipes out quorum.",
+                "climbed 4.5× above baseline keeps taking the exact same share of new writes as "
+                "a 3-month-old Mac Studio. That maximizes the odds that an unhealed failure hits "
+                "a heavily loaded stripe.",
+                "**Dishonest Durability Math**: Telling a user they have \"15.9 nines of "
+                "durability\" from a textbook IID Markov formula while five of their nodes share "
+                "one apartment power strip (or sleep eight hours a night) creates a dangerous "
+                "illusion of safety right before a single surge or stolen laptop breaks quorum.",
             ]),
             analogy(
                 "Biological Triage: Protecting Fragile Limbs While Trusting the Spine",
-                "Warm-blooded organisms never treat every appendage as interchangeable tissue. "
-                "When temperatures drop, vasoconstriction pulls blood flow away from exposed "
-                "fingers and toes to keep the heart, lungs, and brain continuously supplied. "
-                "And as cells age and accumulate DNA wear, tissues proactively cycle fresh cells "
-                "into service long before an organ suffers necrotic failure.\n\n"
-                "S3-Hive calls this principle **Hardware Empathy**: every node continuously senses "
-                "its own physical reality—chassis class, chronological age, NVMe SMART flash wear, "
-                "free filesystem capacity, AC vs. battery power, and observed heartbeat duty cycle—"
-                "and encodes that reality directly into placement weights, quorum eligibility, and "
-                "proactive shard evacuation.",
+                "Warm-blooded bodies never treat every part as interchangeable tissue. When you "
+                "step out into freezing weather, blood vessels tighten in your fingers and toes "
+                "so your heart, lungs, and brain stay warm and well supplied. And as cells age "
+                "and pick up DNA wear, your body steadily rotates fresh cells into place long "
+                "before an organ fails.\n\n"
+                "S3-Hive calls this idea **Hardware Empathy**. Every node keeps tabs on its own "
+                "physical reality (chassis class, age in years, NVMe SMART flash wear, free disk "
+                "space, AC vs. battery power, and measured heartbeat uptime) and feeds those live "
+                "facts straight into placement weights, quorum eligibility, and proactive shard "
+                "evacuation.",
             ),
             fig(
                 "assets/plate_cortex_migration.jpg",
-                "Figure 10-1: Hardware Youth Migration — proactively evacuating luminous shards from a weathered aging laptop onto gleaming new hardware guided by telemetry.",
+                "Figure 10-1: Hardware Youth Migration, proactively evacuating luminous shards from a weathered aging laptop onto gleaming new hardware guided by telemetry.",
                 "plate",
             ),
             h2("The Seven DeviceClass Tiers and Why Phones Are ClientOnly"),
             p(
-                "Hardware Empathy begins in `crates/s3-fly-core/src/device.rs` with the `DeviceClass` "
-                "enum. Rather than forcing users to hand-tune cryptic numeric weights, S3-Hive "
-                "models seven real-world hardware archetypes, each anchored to empirical baseline "
-                "reliability (`base_weight`), new-hardware Annual Failure Rate (`base_afr`), "
-                "realistic sleep/availability duty cycle (`uptime_score`), and default shard "
-                "eligibility (`default_storage_eligible`):"
+                "You shouldn't have to guess cryptic floating-point weights just to add your "
+                "laptop or NAS to a storage swarm. Hardware Empathy starts in "
+                "`crates/s3-fly-core/src/device.rs` with the `DeviceClass` enum, which models "
+                "seven familiar real-world hardware profiles."
+            ),
+            p(
+                "Each tier comes wired with realistic baseline reliability (`base_weight`), "
+                "brand-new Annual Failure Rate (`base_afr`), typical sleep/availability duty "
+                "cycle (`uptime_score`), and default shard eligibility (`default_storage_eligible`):"
             ),
             table(
                 "Table 10-1: S3-Hive DeviceClass Hardware Reliability Tiers, Default Uptime, and Wear-Adjusted AFR",
@@ -771,32 +889,39 @@ def _chapter_10() -> dict:
             ),
             h3("Why Mobile Devices Default to StorageRole::ClientOnly"),
             p(
-                "Look closely at the `Phone` row in Table 10-1. Modern iPhones and flagship Android "
-                "phones actually contain fast, reliable flash storage (`base_weight = 0.72`), so "
-                "naive designers are tempted to recruit them as full storage nodes. In practice, "
-                "mobile operating systems aggressively suspend background network daemons roughly "
-                "30 seconds after the user locks the screen to preserve battery life—yielding a "
-                "realistic continuous server availability near `0.35` (and killing background TCP/QUIC "
-                "listeners unpredictably when switching between Wi-Fi and 5G)."
+                "Look at the `Phone` row in Table 10-1. Today's iPhones and flagship Android "
+                "devices actually pack fast, sturdy flash chips (`base_weight = 0.72`), which "
+                "tempts a lot of engineers into recruiting them as full storage nodes. Think of "
+                "it like asking a friend who takes twenty-minute naps every half hour to hold up "
+                "a load-bearing beam while you renovate the kitchen: their arms might be strong, "
+                "but they aren't staying awake!"
             ),
             p(
-                "S3-Hive therefore assigns `DeviceClass::Phone` to the **`StorageRole::ClientOnly`** "
-                "architectural tier—enforced directly in Rust via `DeviceClass::default_storage_eligible()` "
-                "returning `false` (`!matches!(self, Self::Phone)`), persisted on `DeviceProfile.storage_eligible`, "
-                "and surfaced in `lifecycle_badge()` as `\"Client Only\"`. Inside `NodeInfo::is_storage_eligible()` "
-                "(`crates/s3-fly-core/src/types.rs`), every placement, Macrophage healing, and Youth "
-                "Migration pass enforces two hard invariants simultaneously:"
+                "Mobile operating systems aggressively freeze background network apps about 30 "
+                "seconds after you lock the screen to save battery, leaving phones with a "
+                "realistic continuous server uptime near `0.35` and snapping background TCP/QUIC "
+                "sockets whenever you walk from Wi-Fi onto 5G."
+            ),
+            p(
+                "That's why S3-Hive places `DeviceClass::Phone` in the **`StorageRole::ClientOnly`** "
+                "tier. Rust enforces this rule directly: `DeviceClass::default_storage_eligible()` "
+                "returns `false` (`!matches!(self, Self::Phone)`), stores it on "
+                "`DeviceProfile.storage_eligible`, and displays `\"Client Only\"` via "
+                "`lifecycle_badge()`. Inside `NodeInfo::is_storage_eligible()` "
+                "(`crates/s3-fly-core/src/types.rs`), every placement, Macrophage heal, and Youth "
+                "Migration sweep enforces two hard safety guarantees:"
             ),
             bullets([
                 "**Zero Shard Churn on Mobile**: Because `device_profile.storage_eligible == false`, "
-                "`select_placement_nodes` and `heal_swarm` place **zero** durability-critical "
-                "Reed-Solomon shards on phones. Mobile devices still enjoy full upload, browse, "
-                "Common Space collaboration, and zero-knowledge Private Vault decryption—with zero "
-                "background repair drain and zero false-dead quorum churn.",
-                "**Hard Quota Protection**: Even on a storage-eligible desktop or NAS, if the user "
-                "configured `--storage-quota-mb` (`storage_quota_bytes > 0`) and `bytes_stored >= storage_quota_bytes`, "
-                "`is_storage_eligible()` flips to `false` automatically (while `DiskShardStore::put_shard` "
-                "independently guards the disk with HTTP `507 InsufficientStorage`).",
+                "`select_placement_nodes` and `heal_swarm` put **zero** durability-critical "
+                "Reed-Solomon shards on phones. Phones still get full upload, browse, Common "
+                "Space sharing, and zero-knowledge Private Vault decryption, with zero repair "
+                "battery drain and zero false-dead quorum alarms.",
+                "**Hard Quota Protection**: Even on an always-on desktop or NAS, if you passed "
+                "`--storage-quota-mb` (`storage_quota_bytes > 0`) and `bytes_stored >= "
+                "storage_quota_bytes`, `is_storage_eligible()` flips to `false` automatically "
+                "(while `DiskShardStore::put_shard` backs that up on disk with HTTP `507 "
+                "InsufficientStorage`).",
             ]),
             fig(
                 "../diagrams/07-cloud-witness-and-youth-migration.svg",
@@ -804,20 +929,42 @@ def _chapter_10() -> dict:
                 "wide",
             ),
             h2("The Bathtub Wear-Out Curve: Modeling Age, SMART Wear, Power, and Disk Pressure"),
+            h3("Plain-English Intuition: Moving Family Photo Albums Out of a Leaky Basement Box"),
             p(
-                "In reliability engineering, physical hardware lifetimes follow the classic **bathtub "
-                "curve**: early infant mortality (usually caught during burn-in or warranty), a long "
-                "flat prime period of low constant failure rate, and a steep wear-out climb as NAND "
-                "write-erase cycles deplete, thermal paste dries, capacitors age, and mechanical "
-                "bearings wear. Backblaze's multi-year drive-fleet studies and Google's datacenter "
-                "SSD reliability papers confirm the same sharp inflection around years 3–5—and show "
-                "that uncorrectable flash errors correlate even more tightly with NVMe SMART wear-level "
-                "percentage than with calendar age alone."
+                "Imagine you keep your family's irreplaceable photo albums in a sturdy cardboard "
+                "box down in the basement. For the first year or two, that box is crisp and dry; "
+                "you don't worry about it at all. By year four, the corners soften from basement "
+                "humidity. By year six or seven, the tape starts peeling and the bottom sags "
+                "whenever you lift it."
             ),
             p(
-                "S3-Hive encodes this physical mortality directly inside `DeviceProfile::age_factor()` "
-                "as a continuous piecewise-linear decay curve multiplied by a live NVMe SMART wear "
-                "derating factor, clamped to `[0.15, 1.0]`:"
+                "Now suppose a pipe starts dripping slowly right next to a *brand-new* one-year-old "
+                "box, soaking three-quarters of the cardboard. Would you wait until the wet bottom "
+                "splits open and dumps your photos onto the concrete floor before buying a fresh "
+                "plastic tub? Of course not! You'd spot the water damage early (that's NVMe SMART "
+                "wear!), stop stuffing new photos into the damp or nearly overflowing box, and "
+                "quietly carry the old albums over to a fresh, dry bin."
+            ),
+            p(
+                "That's the entire intuition behind S3-Hive's wear curve and Youth Migration. "
+                "Physical drives don't age in a flat straight line, and calendar age isn't the "
+                "only warning sign."
+            ),
+            h3("Turning Physical Wear Into Exact Math"),
+            p(
+                "In reliability engineering, hardware lifetimes follow the classic **bathtub "
+                "curve**: early defects (usually caught during factory burn-in or warranty), a "
+                "long flat prime stretch of low failure rates, and a steep wear-out climb as NAND "
+                "write-erase cycles run low, thermal paste dries out, capacitors drift, and drive "
+                "bearings wear down. Backblaze's multi-year drive-fleet studies and Google's "
+                "datacenter SSD reliability papers show the same sharp bend around years 3 to 5, "
+                "and they prove that uncorrectable flash errors track NVMe SMART wear-level "
+                "percentage even more closely than calendar age alone."
+            ),
+            p(
+                "S3-Hive encodes this physical mortality inside `DeviceProfile::age_factor()` as "
+                "a continuous piecewise-linear curve multiplied by a live NVMe SMART wear factor, "
+                "clamped to `[0.15, 1.0]`:"
             ),
             eq(
                 "<i>base</i>(<i>a</i>) = "
@@ -835,26 +982,29 @@ def _chapter_10() -> dict:
             ),
             fig(
                 "assets/charts/chart_02_hardware_wear_curve.png",
-                "Figure 10-3: Exact S3-Hive hardware age_factor() decay curve and escalating effective AFR across 0–8.5 years.",
+                "Figure 10-3: Exact S3-Hive hardware age_factor() decay curve and escalating effective AFR across 0 to 8.5 years.",
                 "wide",
             ),
             p(
-                "Figure 10-3 visualizes both sides of the curve. During the first `1.5 years`, a "
-                "healthy drive carries a full `1.00` multiplier (`Prime` tier). Between years `1.5` "
-                "and `3.0`, weight eases gently at `-6%/yr` down to `0.91`. Crossing year `3.0`, "
-                "the slope steepens nearly threefold to `-17%/yr`, hitting `0.74` at year `4.0` "
-                "(the shaded **Youth Migration Zone**) and `0.57` at year `5.0`, before continuing "
-                "down at `-14%/yr` to `0.29` at year `7.0` and flooring at `0.22` beyond year `7.0`. "
-                "Look at the dashed crimson curve in the left panel: if a drive reports `SMART ≥ 75%` "
-                "wear—even on a 1-year-old machine pounded by heavy video-editing scratch writes—"
-                "`wear_mult = 0.45` slashes its placement weight immediately, pushing it straight "
-                "into Youth Migration before catastrophic NAND block failure arrives."
+                "Figure 10-3 plots both halves of the story. For the first `1.5 years`, a healthy "
+                "drive enjoys a full `1.00` multiplier (`Prime` tier). Between years `1.5` and "
+                "`3.0`, weight eases gently at `-6%/yr` down to `0.91`. Once a drive crosses year "
+                "`3.0`, the slope steepens almost threefold to `-17%/yr`, hitting `0.74` at year "
+                "`4.0` (the shaded **Youth Migration Zone**) and `0.57` at year `5.0`, before "
+                "sliding at `-14%/yr` to `0.29` at year `7.0` and resting at a `0.22` floor "
+                "beyond year `7.0`."
+            ),
+            p(
+                "Check out the dashed crimson curve on the left panel too. Even if a machine is "
+                "only 1 year old, if heavy 4K video-editing scratch writes push its SSD to "
+                "`SMART ≥ 75%` wear, `wear_mult = 0.45` slashes its weight right away and flags "
+                "it for Youth Migration long before catastrophic NAND failure hits."
             ),
             table(
                 "Table 10-2: Exact DeviceProfile::age_factor() Across Chronological Age and NVMe SMART Wear",
-                ["Hardware Age", "Healthy SSD (<50%)", "Moderate Wear (50–74%)", "High Wear (75–89%)", "Critical Wear (≥90%)"],
+                ["Hardware Age", "Healthy SSD (<50%)", "Moderate Wear (50% to 74%)", "High Wear (75% to 89%)", "Critical Wear (≥90%)"],
                 [
-                    ["0.0 – 1.5 yr", "1.000", "0.780", "0.450 (Migrate)", "0.250 (Migrate)"],
+                    ["0.0 to 1.5 yr", "1.000", "0.780", "0.450 (Migrate)", "0.250 (Migrate)"],
                     ["2.0 yr", "0.970", "0.757", "0.436 (Migrate)", "0.242 (Migrate)"],
                     ["3.0 yr", "0.910", "0.710", "0.410 (Migrate)", "0.228 (Migrate)"],
                     ["4.0 yr (Threshold)", "0.740 (Migrate)", "0.577 (Migrate)", "0.333 (Migrate)", "0.185 (Migrate)"],
@@ -865,17 +1015,21 @@ def _chapter_10() -> dict:
                 ],
             ),
             p(
-                "Alongside age and SMART wear, three live operational signals modulate `health_weight()` "
-                "continuously in real time: (1) **Power state**, applying a `0.85×` multiplier "
-                "whenever a `battery_powered` laptop unplugs from AC power so new writes lean gently "
-                "toward plugged-in desktops and NAS boxes; (2) **Disk-full headroom**, applying `0.70×` "
-                "once OS filesystem utilization hits `≥ 85%` and a steep `0.35×` brake at `≥ 92%` so "
-                "a nearly full drive gracefully sheds write pressure before throwing `ENOSPC`; and "
-                "(3) **Rolling heartbeat uptime** (`record_heartbeat`), which after 10+ SWIM probes "
-                "organically blends observed availability (`0.8 * old + 0.2 * (heartbeat_ok / heartbeat_total)`, "
-                "clamped to `[0.25, 0.999]`) so a laptop that actually stays awake on a desk dock "
-                "24/7 automatically earns desktop-class uptime credit!"
+                "Age and SMART wear aren't the only inputs. Three live operational signals tune "
+                "`health_weight()` continuously while the swarm runs:"
             ),
+            bullets([
+                "**Power state (`M_power`)**: Applies a `0.85×` multiplier whenever a "
+                "`battery_powered` laptop unplugs from AC power, nudging new writes gently toward "
+                "plugged-in desktops and NAS boxes.",
+                "**Disk-full headroom (`M_disk`)**: Applies a `0.70×` brake once OS disk usage "
+                "hits `≥ 85%`, and a steep `0.35×` brake at `≥ 92%`, so a nearly full drive sheds "
+                "write traffic gracefully instead of crashing with `ENOSPC`.",
+                "**Rolling heartbeat uptime (`record_heartbeat`)**: After 10+ SWIM probes, blends "
+                "real observed availability (`0.8 * old + 0.2 * (heartbeat_ok / heartbeat_total)`, "
+                "clamped to `[0.25, 0.999]`). If you keep a laptop docked and awake on your desk "
+                "24/7, it automatically earns desktop-class uptime credit!",
+            ]),
             code(
                 "rust",
                 "Listing 10-1: Bathtub wear-out decay, composite health_weight(), and Youth Migration predicates in crates/s3-fly-core/src/device.rs",
@@ -942,31 +1096,39 @@ pub fn is_youth_target(&self) -> bool {
             ),
             h2("Zero-Unsafe, Pure-std OS Hardware Probes"),
             p(
-                "A common objection to hardware-aware storage systems is portability: calling "
-                "macOS `IOKit` C APIs, Linux `ioctl`/`libudev` bindings, and Windows WMI COM "
-                "interfaces pulls in brittle native build dependencies, cross-compilation headaches, "
-                "and hundreds of lines of `unsafe` pointer casting. S3-Hive deliberately takes a "
-                "radically simpler, **100% pure-`std`, zero-`unsafe`** engineering path inside "
-                "`DeviceProfile`—querying stable OS interfaces every 30 seconds (every sixth tick "
-                "of the 5-second background telemetry loop) and degrading gracefully to safe "
-                "defaults inside minimal Docker containers:"
+                "Whenever you suggest making a storage daemon hardware-aware, experienced systems "
+                "programmers wince at the thought of native bindings. Linking macOS `IOKit` C "
+                "headers, Linux `ioctl`/`libudev` libraries, and Windows WMI COM interfaces drags "
+                "in fragile cross-compilation pipelines and hundreds of lines of `unsafe` pointer "
+                "code."
+            ),
+            p(
+                "S3-Hive skips all that complexity. Think of glancing at your car's dashboard "
+                "gauges instead of unscrewing the engine block with a wrench. Inside "
+                "`DeviceProfile`, S3-Hive stays **100% pure-`std` with zero `unsafe` blocks**, "
+                "reading stable OS interfaces every 30 seconds (every sixth tick of the 5-second "
+                "background telemetry loop) and falling back cleanly to safe defaults inside tiny "
+                "Docker containers:"
             ),
             bullets([
-                "**Filesystem Capacity (`probe_disk_telemetry`)**: Executes `df -k <data_dir>` on "
-                "Unix hosts, parses the 1 KiB total and available columns from line 2, converts to "
-                "bytes via `saturating_mul(1024)`, and updates both `DeviceProfile` and `NodeInfo.capacity_bytes`.",
-                "**Power & Battery State (`probe_power_state`)**: On macOS, executes `pmset -g batt` "
-                "and checks for `\"AC Power\"` vs `\"Battery Power\"` while extracting the live "
-                "`%` token. On Linux, walks `/sys/class/power_supply/*`, reading `online` (`0`/`1`) "
-                "and `capacity` (`0..=100`) directly from `sysfs` without spawning a subprocess.",
+                "**Filesystem Capacity (`probe_disk_telemetry`)**: Runs `df -k <data_dir>` on Unix "
+                "hosts, reads the 1 KiB total and available columns from line 2, scales to bytes "
+                "with `saturating_mul(1024)`, and refreshes both `DeviceProfile` and "
+                "`NodeInfo.capacity_bytes`.",
+                "**Power & Battery State (`probe_power_state`)**: On macOS, runs `pmset -g batt` "
+                "to spot `\"AC Power\"` vs `\"Battery Power\"` and grab the live `%` battery "
+                "level. On Linux, walks `/sys/class/power_supply/*`, reading `online` (`0`/`1`) "
+                "and `capacity` (`0..=100`) directly from `sysfs` without even spawning a child "
+                "process.",
                 "**Continuous OS Uptime (`probe_os_uptime_hours`)**: On Linux, reads the leading "
-                "float from `/proc/uptime` and divides by `3600.0`. On macOS, runs `sysctl -n kern.boottime`, "
-                "parses `{ sec = <epoch>, usec = ... }`, and subtracts `boot_sec` from `Utc::now().timestamp()`.",
-                "**Automatic Hardware Identity (`detect_local`)**: At boot on macOS, queries "
-                "`sysctl -n hw.model` (e.g., `Mac15,10` or `MacBookPro18,3`), classifying `macbook` "
-                "identifiers into `DeviceClass::MacLaptop` and `mac`/`imac` desktops into "
-                "`DeviceClass::MacDesktop`, while external NVMe SMART monitors can push live wear "
-                "percentages at any time via `HiveOrganism::report_node_smart_wear(node_id, wear_percent)`.",
+                "float in `/proc/uptime` and divides by `3600.0`. On macOS, calls `sysctl -n "
+                "kern.boottime`, parses `{ sec = <epoch>, usec = ... }`, and subtracts `boot_sec` "
+                "from `Utc::now().timestamp()`.",
+                "**Automatic Hardware Identity (`detect_local`)**: At boot on macOS, runs "
+                "`sysctl -n hw.model` (such as `Mac15,10` or `MacBookPro18,3`), sorting `macbook` "
+                "models into `DeviceClass::MacLaptop` and `mac`/`imac` desktops into "
+                "`DeviceClass::MacDesktop`. External NVMe SMART monitors can also push live wear "
+                "numbers anytime via `HiveOrganism::report_node_smart_wear(node_id, wear_percent)`.",
             ]),
             code(
                 "rust",
@@ -1035,43 +1197,50 @@ pub fn probe_power_state() -> (bool, Option<u8>) {
             ),
             clever(
                 "Why Pure-std Probes Beat Native C FFI in Storage Daemons",
-                "Storage daemons must compile cleanly across macOS Apple Silicon, Linux x86_64/ARM64 "
-                "(including Raspberry Pi and Synology NAS containers), and Windows with minimal "
-                "supply-chain surface. Running `df -k` or reading `/proc/uptime` once every 30 "
-                "seconds costs well under `0.01%` CPU, adds zero `unsafe` blocks to the audit "
-                "boundary, never deadlocks inside a C driver, and fails closed to conservative "
-                "defaults (`on_ac_power = true`, `disk_total = 0`) if a container sandbox omits "
-                "a proc/sysfs mount.",
+                "A storage daemon needs to build effortlessly across macOS Apple Silicon, Linux "
+                "x86_64 and ARM64 (including Raspberry Pi and Synology NAS containers), and "
+                "Windows with a tiny dependency footprint. Calling `df -k` or reading "
+                "`/proc/uptime` once every 30 seconds uses well under `0.01%` CPU, keeps `unsafe` "
+                "blocks completely out of your audit scope, never hangs inside a quirky C driver, "
+                "and degrades cleanly to safe defaults (`on_ac_power = true`, `disk_total = 0`) "
+                "whenever a locked-down container hides `/proc` or `/sys`.",
             ),
             h2("Autonomous Youth Migration: Evacuating Shards Before Drives Die"),
             p(
-                "Weighted HRW prevents *new* writes from piling onto an old or nearly full disk, "
-                "but what about the terabytes of archival family photos and project backups that "
-                "were written onto your 2019 MacBook three years ago when it was still young? "
-                "Traditional storage clusters wait passively until that drive dies—entering an "
-                "emergency degraded state where losing one more peer could breach quorum. S3-Hive "
-                "refuses to wait for a funeral. Instead, background loop #6 invokes "
-                "`HiveOrganism::migrate_from_aging_devices` every `28 seconds` (also triggerable "
-                "immediately via `POST /_fly/nodes/migrate-youth`)."
+                "Weighted HRW keeps *new* files from landing on an aging or nearly full drive. "
+                "What about the terabytes of family photos and project backups written onto your "
+                "2019 MacBook three years ago back when it was fresh?"
             ),
             p(
-                "Youth Migration cleanly separates the fleet into **donors** (`is_aging()`—any "
-                "routable node with `age_years >= 4.0`, `smart_wear_percent >= 75`, "
-                "`disk_used_percent() >= 90.0`, or `health_weight() < 0.60`) and **youth targets** "
-                "(`is_youth_target()`—any `storage_eligible` node that is not aging, `age_years <= 2.5`, "
-                "`health_weight() >= 0.65`, and `disk_used_percent() < 85.0`), sorted in descending "
-                "order of `health_weight()`."
+                "Most storage clusters just wait around until that drive actually dies, dropping "
+                "into an emergency degraded state where one more failure could break quorum. "
+                "S3-Hive refuses to wait for the cardboard box to split open in the basement. "
+                "Instead, background loop #6 calls `HiveOrganism::migrate_from_aging_devices` "
+                "every `28 seconds` (and you can also trigger it on demand with `POST "
+                "/_fly/nodes/migrate-youth`)."
             ),
             p(
-                "The subtlety in migrating erasure-coded shards lies in **stripe anti-colocation**. "
-                "Suppose stripe `#4` of a 4K video has its ten `RS(6, 4)` shards spread across ten "
-                "hosts, including `old-macbook-2019` (holding shard `#3`) and `mac-studio-m4` "
-                "(already holding shard `#0`). If Youth Migration blindly copied shard `#3` onto "
-                "the highest-weight youth target (`mac-studio-m4`), the Mac Studio would now hold "
-                "*two* shards of stripe `#4`—quietly reducing the stripe's fault tolerance from 4 "
-                "hosts down to 3! `migrate_from_aging_devices` prevents this bug explicitly by "
-                "tracking `used_in_stripe: HashSet<String>` across every shard of the stripe and "
-                "selecting the highest-weight youth target *not yet present in `used_in_stripe`*:"
+                "Youth Migration splits your machines into two clear groups. **Donors** "
+                "(`is_aging()`) are routable nodes with `age_years >= 4.0`, `smart_wear_percent "
+                ">= 75`, `disk_used_percent() >= 90.0`, or `health_weight() < 0.60`. **Youth "
+                "targets** (`is_youth_target()`) are `storage_eligible` nodes that aren't aging, "
+                "have `age_years <= 2.5`, `health_weight() >= 0.65`, and `disk_used_percent() < "
+                "85.0`, ranked from highest `health_weight()` downward."
+            ),
+            p(
+                "There's one subtle trap when moving erasure-coded shards: **stripe "
+                "anti-colocation**. Suppose stripe `#4` of a 4K video has ten `RS(6, 4)` shards "
+                "across ten machines, with `old-macbook-2019` holding shard `#3` and "
+                "`mac-studio-m4` already holding shard `#0`. If Youth Migration blindly copied "
+                "shard `#3` onto the highest-weight youth target (`mac-studio-m4`), the Mac "
+                "Studio would suddenly hold *two* shards of stripe `#4`, quietly cutting your "
+                "fault tolerance from 4 dead hosts down to 3!"
+            ),
+            p(
+                "That's like packing two backup copies of the same photo album into the same "
+                "plastic tub. `migrate_from_aging_devices` stops that cold by tracking "
+                "`used_in_stripe: HashSet<String>` across every shard of the stripe and choosing "
+                "the highest-weight youth target *not already listed in `used_in_stripe`*:"
             ),
             code(
                 "rust",
@@ -1142,32 +1311,65 @@ pub async fn migrate_from_aging_devices(&self) -> Result<YouthMigrationReport> {
                 """,
             ),
             p(
-                "Look at the crash-safety ordering in Listing 10-3: **copy first, BLAKE3-verify "
-                "second, atomic `put_shard` (`temp → fsync → rename`) third, metadata pointer swap "
-                "fourth, and deferred garbage collection last**. S3-Hive never deletes the old shard "
-                "inline during migration. Instead, removing `old_id` from `assigned_nodes` leaves "
-                "the stale `.shard` file unreferenced on the aging disk until the safe orphan "
-                "garbage collector (`gc_orphan_shards(120)`, running every second migration cycle "
-                "with a `120 s` grace window) sweeps it away cleanly. If the power cord is yanked "
-                "at any microsecond during Youth Migration, zero bytes can ever be lost—and calling "
-                "`self.pace_repair_bytes(bytes.len()).await` after each migrated shard guarantees "
-                "that evacuating a worn-out laptop never starves foreground S3 reads or writes."
+                "Look at the strict crash-safety choreography in Listing 10-3: **copy first, "
+                "BLAKE3-verify second, atomic `put_shard` (`temp → fsync → rename`) third, "
+                "metadata pointer swap fourth, and deferred garbage collection last**. S3-Hive "
+                "never deletes the old copy inline during a move."
+            ),
+            p(
+                "Instead, dropping `old_id` from `assigned_nodes` leaves the stale `.shard` file "
+                "unreferenced on the aging drive until the safe orphan garbage collector "
+                "(`gc_orphan_shards(120)`, running every second migration cycle with a `120 s` "
+                "grace window) sweeps it up cleanly. Yank the power cord at any microsecond "
+                "mid-migration and not a single byte is lost. And calling "
+                "`self.pace_repair_bytes(bytes.len()).await` after every moved shard keeps "
+                "background evacuation polite so foreground S3 reads and writes stay fast."
             ),
             warning(
                 "Hardware Empathy Cannot Cure a Single Failure Domain Alone",
-                "Even if every machine in your living room is a gleaming 2-month-old M4 Mac Studio "
+                "Even if every computer in your living room is a shiny 2-month-old M4 Mac Studio "
                 "with `health_weight = 0.99`, `compute_realistic_durability_report` in "
-                "`crates/s3-fly-core/src/durability.rs` refuses to flatter you. When all storage-eligible "
-                "nodes share `distinct_failure_domains == 1`, a single house fire, theft, or surge "
-                "dominates the Markov chain, capping `effective_durability_nines` near `~2.0 nines` "
-                "and surfacing an explicit `quorum_warning`. Attaching a lightweight offsite "
-                "`DeviceClass::CloudWitness` (`base_weight = 0.99`, `base_afr = 0.5%`, "
-                "`uptime_score = 0.999`, storing only opaque AES-256-GCM ciphertext parity via "
-                "`--s3-witness`) plus peers in separate physical locations is what turns fresh "
-                "hardware into genuine multi-site durability and 24/7 read quorum.",
+                "`crates/s3-fly-core/src/durability.rs` won't flatter you with fake numbers. When "
+                "all storage-eligible nodes share `distinct_failure_domains == 1`, one house "
+                "fire, burglary, or power surge dominates the Markov chain, capping "
+                "`effective_durability_nines` near `~2.0 nines` and raising a clear "
+                "`quorum_warning`.\n\n"
+                "Attaching a lightweight offsite `DeviceClass::CloudWitness` (`base_weight = "
+                "0.99`, `base_afr = 0.5%`, `uptime_score = 0.999`, holding only opaque "
+                "AES-256-GCM ciphertext parity via `--s3-witness`) alongside peers in separate "
+                "physical locations is what turns fresh hardware into genuine multi-site "
+                "durability and 24/7 read quorum.",
+            ),
+            h2("Quick Recap"),
+            p(
+                "Here's how Hardware Empathy keeps a diverse home or studio swarm honest and "
+                "ahead of drive failures:"
+            ),
+            bullets([
+                "**Seven `DeviceClass` tiers** capture real-world hardware behavior right out of "
+                "the box, keeping mobile phones in `StorageRole::ClientOnly` so screen locks "
+                "never trigger shard rebuild storms.",
+                "**The bathtub wear-out curve** combines calendar age (`age_factor()`), NVMe "
+                "SMART wear (`≥50%`, `≥75%`, `≥90%`), battery state (`0.85×`), disk fullness "
+                "(`0.70×` / `0.35×`), and rolling SWIM heartbeat uptime into one live "
+                "`health_weight()`.",
+                "**Pure-`std`, zero-`unsafe` OS probes** read `df -k`, `pmset`, `sysfs`, "
+                "`/proc/uptime`, and `sysctl` every 30 seconds at under `0.01%` CPU without "
+                "fragile C FFI dependencies.",
+                "**Autonomous Youth Migration** evacuates shards off aging, worn, or 90%-full "
+                "drives onto fresh hardware every `28 seconds`, preserving stripe anti-colocation, "
+                "atomic crash safety, and LEDBAT bandwidth pacing.",
+            ]),
+            note(
+                "Next Up: Defending Against Silent Corruption and Active Attacks",
+                "Hardware Empathy steers data away from aging drives before they fail loudly. "
+                "What happens, though, when a healthy-looking drive quietly flips a bit in memory, "
+                "a buggy peer serves corrupted bytes, or ransomware tries to wipe your buckets? "
+                "In Chapter 11, we step inside S3-Hive's adaptive immune system.",
             ),
         ],
     }
+
 
 
 def _chapter_11() -> dict:
@@ -1185,80 +1387,110 @@ def _chapter_11() -> dict:
             "Werner Vogels, CTO of Amazon (2006)",
         ),
         "summary": (
-            "Whole-disk crashes are noisy and easy to spot; silent bit-rot, firmware phantom "
-            "writes, misbehaving peers, and ransomware delete storms destroy data quietly. "
-            "This chapter dissects S3-Hive's adaptive immune crate (s3-fly-immune), Byzantine "
-            "trust decay and quarantine, T-cell token-bucket throttling, real-time ransomware "
+            "Whole-disk crashes are loud and easy to spot; silent bit-rot, phantom firmware "
+            "writes, shady peers, and ransomware wipe storms destroy data quietly. This chapter "
+            "opens up S3-Hive's adaptive immune crate (s3-fly-immune), covering Byzantine trust "
+            "decay and quarantine, T-cell token-bucket throttling, real-time ransomware "
             "versioning shields, and LEDBAT-paced Macrophage self-healing."
         ),
         "blocks": [
             h2("The Silent Killer of Archival Data: UBER, Firmware Bugs, and Bit-Rot"),
             p(
-                "When a hard drive's spindle motor seizes or an SSD controller bricks itself, the "
-                "operating system screams `EIO` immediately. Fail-stop crashes are loud, dramatic, "
-                "and—paradoxically—the *easiest* failure mode in distributed storage. Far deadlier "
-                "is **silent data corruption**: a drive returns `HTTP 200 OK` and a full 683 KiB "
-                "buffer of bytes with zero kernel errors, yet a single bit inside that shard has "
-                "flipped due to cosmic-ray DRAM upset, NAND charge leakage on a cold laptop left in "
-                "a closet for six months, an unshielded SATA/USB cable glitch, or a storage controller "
-                "firmware bug that dropped a write silently."
+                "When a hard drive's motor seizes up or an SSD controller bricks itself, your "
+                "operating system immediately yells `EIO`. Strange as it sounds, loud crashes like "
+                "that are actually the *easiest* failures to handle in distributed storage. You "
+                "know the drive is dead right away, so you stop asking it for data and rebuild."
             ),
             p(
-                "Drive manufacturers publish this risk right on the datasheet as the **Uncorrectable "
-                "Bit Error Rate (UBER)**—typically `10⁻¹⁴` to `10⁻¹⁵` for consumer HDDs and SSDs. "
-                "`10⁻¹⁴` sounds infinitesimally small until you convert bits to terabytes: `10¹⁴` "
-                "bits is merely **12.5 TB**. Across a multi-device family archive or studio cluster "
-                "scrubbing tens of terabytes over five years, silent bit errors are not a theoretical "
-                "edge case—they are a statistical certainty. Worse, in traditional hardware RAID-5 "
-                "or filesystems lacking end-to-end cryptographic hashes (like ext4 or NTFS without "
-                "application-level integrity), a periodic RAID parity check cannot tell *which* "
-                "drive lied. It routinely recomputes parity from the corrupted data block, "
-                "permanently baking silent rot into the archive—or worse, lets a single flipped bit "
-                "cascade through a compressed archive or encrypted file until the entire asset fails "
-                "to open years later."
+                "Far scarier is **silent data corruption**. Picture a book falling off a shelf "
+                "with a loud bang versus a single page slowly fading while nobody is looking. "
+                "With silent corruption, a drive smiles, hands back `HTTP 200 OK`, and delivers "
+                "a full 683 KiB shard with zero kernel errors. Yet somewhere inside those bytes, "
+                "a bit quietly flipped from a cosmic-ray DRAM glitch, NAND charge leaking away on "
+                "a laptop stored in a closet for six months, an unshielded SATA or USB cable "
+                "hiccup, or a storage controller firmware bug that dropped a write without telling "
+                "anyone."
             ),
             p(
-                "In a decentralized multi-person swarm, storage engineers must also confront a "
-                "second class of corruption that datacenter RAID never faces: **Byzantine or "
-                "compromised peers**. A peer node might suffer a failing RAM stick that corrupts "
-                "every shard passing through memory, run an outdated disk driver, or fall under the "
-                "control of malware attempting to poison or wipe a shared bucket. Defending archival "
-                "data over decades therefore requires treating storage integrity not as a static "
-                "checksum check at write time, but as a living **adaptive immune system**."
+                "Drive makers actually print this risk right on their datasheets as the "
+                "**Uncorrectable Bit Error Rate (UBER)**, usually around `10⁻¹⁴` to `10⁻¹⁵` for "
+                "consumer HDDs and SSDs. `10⁻¹⁴` sounds microscopically tiny until you turn bits "
+                "into terabytes: `10¹⁴` bits is only **12.5 TB**! Across a multi-device family "
+                "archive or studio swarm reading tens of terabytes over five years, silent bit "
+                "flips aren't a rare freak accident; they're a mathematical certainty."
+            ),
+            p(
+                "Worse yet, classic hardware RAID-5 or everyday filesystems without end-to-end "
+                "cryptographic hashes (like plain ext4 or NTFS) can't tell *which* drive is lying "
+                "during a parity check. They can accidentally recompute parity from the corrupted "
+                "block, baking silent rot permanently into your archive, or let one flipped bit "
+                "ruin a whole compressed zip or encrypted file that won't open years later."
+            ),
+            p(
+                "In a shared multi-person swarm, there's a second danger datacenter RAID rarely "
+                "worries about: **Byzantine or compromised peers**. Maybe a neighbor's PC has a "
+                "bad stick of RAM scrambling every shard that passes through memory, runs a buggy "
+                "disk driver, or catches malware trying to poison or erase a shared bucket. "
+                "Protecting files for decades takes more than a one-time checksum when you save "
+                "them; it takes a living **adaptive immune system**."
             ),
             analogy(
                 "Innate vs. Adaptive Immunity in Biological Tissue",
-                "Vertebrate biology does not rely on a single castle wall around the skin. It "
-                "layers four distinct defenses: (1) every cell presents cryptographic surface "
-                "antigens (MHC molecules) that distinguish healthy self from mutated or infected "
-                "tissue; (2) **T-cells** patrol entry membranes to throttle runaway pathogens "
-                "before they overwhelm systemic resources; (3) infected or necrotic cells are "
-                "**quarantined and walled off** from healthy circulation; and (4) **Macrophages** "
-                "sweep continuously through tissue to digest damaged debris and trigger clean "
-                "cellular regeneration—without spiking a destructive fever.\n\n"
-                "S3-Hive maps every layer directly to executable Rust in `crates/s3-fly-immune/src/lib.rs` "
-                "and `crates/s3-fly-swarm/src/organism.rs`: BLAKE3 content hashes serve as "
-                "unforgeable cell antigens, the T-cell token bucket enforces adaptive `HTTP 429` "
-                "backpressure, Byzantine trust decay quarantines corrupted peers, the Ransomware "
-                "Shield preserves mass-deleted objects as soft `DeleteMarkers`, and LEDBAT-paced "
-                "Macrophages regenerate missing or rotted shards atomically.",
+                "Your body doesn't bet its survival on a single brick wall around the skin. It "
+                "layers four active defenses together: (1) every cell shows cryptographic-like "
+                "surface markers (MHC molecules) that separate healthy self from mutated or "
+                "infected cells; (2) **T-cells** guard entry points to throttle runaway invaders "
+                "before they overwhelm resources; (3) damaged or infected cells get **quarantined "
+                "and walled off** from healthy circulation; and (4) **Macrophages** patrol "
+                "continuously to clean up broken debris and trigger fresh regeneration without "
+                "spiking a lethal fever.\n\n"
+                "S3-Hive maps every one of those defenses straight into Rust inside "
+                "`crates/s3-fly-immune/src/lib.rs` and `crates/s3-fly-swarm/src/organism.rs`: "
+                "BLAKE3 content hashes act as unforgeable cell markers, the T-cell token bucket "
+                "enforces adaptive `HTTP 429` backpressure, Byzantine trust decay quarantines bad "
+                "peers, the Ransomware Shield saves mass-deleted files as soft `DeleteMarkers`, "
+                "and LEDBAT-paced Macrophages rebuild missing or rotted shards atomically.",
             ),
             h2("Inside s3-fly-immune: Cryptographic Trust Decay and Byzantine Quarantine"),
+            h3("Plain-English Intuition: A Bank Vault Guard Watching Every Sealed Cash Bag"),
             p(
-                "Open `crates/s3-fly-immune/src/lib.rs` and you will find `ImmuneSystem`—a "
-                "lock-free, contention-minimal security nucleus built on `DashMap` for concurrent "
-                "per-node trust (`node_trust`), strike counters (`node_strikes`), per-client rate "
-                "buckets (`rate_buckets`), and per-bucket delete windows (`delete_windows`), paired "
-                "with `parking_lot::RwLock` for the `quarantined` peer set and a bounded 50-entry "
-                "ring buffer of structured `ImmuneAlert` telemetry events."
+                "Before diving into the Rust code, picture a veteran bank vault guard watching "
+                "tellers hand out wax-sealed cash bags. Every single bag carries an unforgeable "
+                "seal (its BLAKE3 hash). When a teller hands over a clean bag with an intact "
+                "seal, the guard nods and their trust edges slightly higher."
             ),
             p(
-                "Crucially, `PeerHandle::get_shard_raw` (`crates/s3-fly-swarm/src/peer.rs`) "
-                "deliberately returns raw shard bytes from remote peers *without* hiding bit-rot "
-                "behind a silent retry. The caller (`decode_single_stripe` during reads, or "
-                "`heal_swarm` during Macrophage scrubs) computes `blake3_hex(&bytes)` and compares "
-                "it against the expected digest stored in the signed stripe manifest. Every outcome "
-                "feeds directly into `ImmuneSystem`'s asymmetric trust model:"
+                "Now suppose a teller hands over a bag with a broken seal. The guard immediately "
+                "rejects that bag, grabs a clean one from another teller so the customer isn't "
+                "delayed, and docks that teller's trust sharply so they get far fewer jobs. What "
+                "if that shady teller behaves nicely for twenty bags in a row to win their good "
+                "standing back, then slips in a second broken bag, behaves again, and slips in a "
+                "third?"
+            ),
+            p(
+                "A forgetful guard who only looks at current trust scores would get tricked every "
+                "time. A smart guard keeps a **lifetime strike tally** too. Three broken bags and "
+                "the guard freezes the teller's badge on the spot, locking them out of the vault "
+                "(`BYZANTINE_QUARANTINE`) until a human manager inspects them, fixes the problem, "
+                "and puts them back on probation."
+            ),
+            h3("How ImmuneSystem Tracks Trust, Strikes, and Probation"),
+            p(
+                "Open `crates/s3-fly-immune/src/lib.rs` and you'll find `ImmuneSystem`, a "
+                "lock-free, low-contention security nucleus built on `DashMap` for concurrent "
+                "per-node trust (`node_trust`), strike counters (`node_strikes`), per-client rate "
+                "buckets (`rate_buckets`), and per-bucket delete windows (`delete_windows`). It "
+                "pairs those maps with `parking_lot::RwLock` for the `quarantined` peer set and a "
+                "bounded 50-entry ring buffer of structured `ImmuneAlert` events."
+            ),
+            p(
+                "Here's a subtle but crucial design choice: `PeerHandle::get_shard_raw` "
+                "(`crates/s3-fly-swarm/src/peer.rs`) intentionally returns raw bytes from remote "
+                "peers *without* quietly hiding bit-rot behind a silent retry. The caller "
+                "(`decode_single_stripe` during reads, or `heal_swarm` during Macrophage scrubs) "
+                "hashes the bytes with `blake3_hex(&bytes)` and compares them to the expected "
+                "digest in the signed stripe manifest. Every check feeds `ImmuneSystem`'s "
+                "asymmetric trust model:"
             ),
             eq(
                 "<i>T</i><sub>new</sub> = min(1.00,&thinsp; <i>T</i><sub>old</sub> + 0.02) &nbsp;&nbsp;[valid BLAKE3 shard]<br/>"
@@ -1268,24 +1500,26 @@ def _chapter_11() -> dict:
                 "quarantine rule in crates/s3-fly-immune/src/lib.rs.",
             ),
             p(
-                "Examine why that **dual-condition** quarantine rule (`new_trust < 0.25 || strikes >= 3`) "
-                "is far stronger than a simple trust threshold alone. Starting from a pristine "
-                "`trust = 1.00`, three consecutive corrupted shards drop trust along `1.00 → 0.65 → 0.30 → 0.00`, "
-                "tripping *both* conditions on strike #3. Now imagine a subtler adversary or an "
-                "intermittently failing NVMe drive: it serves one corrupt shard (`trust = 0.65`, "
-                "`strikes = 1`), then serves twenty valid shards cleanly so trust climbs right back "
-                "to `1.00`, then corrupts a second shard (`trust = 0.65`, `strikes = 2`), recovers "
-                "again to `1.00`, and finally corrupts a third shard (`trust = 0.65`, `strikes = 3`). "
-                "A naive trust-only threshold would *never* quarantine that intermittently rotten "
-                "disk! Because `ImmuneSystem` checks `new_trust < 0.25 || strikes >= 3`, the third "
-                "corruption locks the node straight into **`BYZANTINE_QUARANTINE`** regardless of "
-                "how many innocent shards it served in between."
+                "See why that **dual-condition** rule (`new_trust < 0.25 || strikes >= 3`) beats "
+                "a simple trust threshold alone. Starting from a clean `trust = 1.00`, three "
+                "corrupted shards in a row send trust sliding `1.00 → 0.65 → 0.30 → 0.00`, "
+                "tripping *both* guards on strike #3."
+            ),
+            p(
+                "Now test it against an intermittently failing NVMe drive or a sneaky attacker: "
+                "it serves one bad shard (`trust = 0.65`, `strikes = 1`), then behaves cleanly "
+                "for twenty reads so trust climbs right back to `1.00`, corrupts a second shard "
+                "(`trust = 0.65`, `strikes = 2`), climbs back to `1.00` again, and corrupts a "
+                "third (`trust = 0.65`, `strikes = 3`). A trust-only rule would *never* catch it! "
+                "Because `ImmuneSystem` checks `new_trust < 0.25 || strikes >= 3`, that third bad "
+                "shard locks the node straight into **`BYZANTINE_QUARANTINE`** no matter how many "
+                "good shards it served in between."
             ),
             table(
                 "Table 11-1: Byzantine Trust Trajectory From Healthy Peer to Quarantine and Rehabilitation",
                 ["Event", "Trust Score", "Strikes", "NodeState", "Alert Kind", "Placement / Read Routing"],
                 [
-                    ["Initial healthy peer", "1.00", "0", "`Alive`", "—", "Full weight in HRW & reads"],
+                    ["Initial healthy peer", "1.00", "0", "`Alive`", "None", "Full weight in HRW & reads"],
                     ["Corrupt shard #1", "0.65", "1", "`Alive`", "`BIT_ROT_DETECTED`", "Demoted (−35% HRW & read score)"],
                     ["Corrupt shard #2", "0.30", "2", "`Alive`", "`BIT_ROT_DETECTED`", "Severely demoted; avoided on reads"],
                     ["Corrupt shard #3 (consecutive)", "0.00", "3", "`Quarantined`", "`BYZANTINE_QUARANTINE`", "Excluded (`is_routable() == false`)"],
@@ -1295,15 +1529,17 @@ def _chapter_11() -> dict:
             ),
             p(
                 "The instant `record_corrupted_shard` returns `newly_quarantined = true`, "
-                "`HiveOrganism::update_peer_trust` flips `NodeInfo.state = NodeState::Quarantined`. "
-                "From that microsecond onward, `NodeInfo::is_routable()` (`state == NodeState::Alive && trust_score >= 0.25`) "
-                "returns `false`: the quarantined host receives **zero** new shard placements, is "
-                "bypassed by every hedged read race, and is rejected as an in-place heal target "
-                "during Macrophage reconstruction. Quarantine is strictly sticky until explicit "
-                "recovery (`revive_node` → `immune.rehabilitate_node`), which clears the quarantine "
-                "flag, zeros `node_strikes`, and restores trust to **`0.85`** rather than `1.00`—"
-                "putting the repaired machine on probation so it must prove itself with eight "
-                "consecutive BLAKE3-verified reads before regaining top HRW standing."
+                "`HiveOrganism::update_peer_trust` sets `NodeInfo.state = NodeState::Quarantined`. "
+                "Right away, `NodeInfo::is_routable()` (`state == NodeState::Alive && trust_score "
+                ">= 0.25`) turns `false`. The quarantined machine gets **zero** new shards, sits "
+                "out every hedged read race, and can't receive in-place Macrophage repairs."
+            ),
+            p(
+                "Quarantine stays locked until you explicitly clear it (`revive_node` → "
+                "`immune.rehabilitate_node`). Rehabilitation removes the quarantine flag, resets "
+                "`node_strikes` to `0`, and restores trust to **`0.85`** instead of `1.00`. That "
+                "puts the repaired machine on probation so it has to prove itself with eight "
+                "consecutive BLAKE3-verified reads before earning top HRW standing again."
             ),
             code(
                 "rust",
@@ -1367,66 +1603,81 @@ pub fn rehabilitate_node(&self, node_id: &str) {
                 """,
             ),
             h2("Perimeter T-Cells and the Ransomware Mass-Delete Shield"),
+            h3("Plain-English Intuition: Locking the Paper Shredder During a Heist"),
             p(
-                "Cryptographic shard verification protects data against hardware decay and corrupt "
-                "storage peers, yet two of the nastiest outages in real-world S3 deployments arrive "
-                "through the *front door* using completely valid credentials: runaway client loops "
-                "(retry storms or misconfigured sync bots) and ransomware mass-deletion attacks."
+                "Wax seals protect you from bad hardware and dishonest peers, yet two of the "
+                "worst outages in real storage clusters walk right through the *front door* with "
+                "100% valid keys: a misbehaving sync app hammering your API in an infinite loop, "
+                "or ransomware on an infected laptop trying to wipe your backups."
+            ),
+            p(
+                "Go back to our bank vault for a second. Imagine someone strolls in wearing a "
+                "real employee badge (stolen laptop credentials) and starts shoving folders of "
+                "family records into the paper shredder as fast as their arms can move. A clever "
+                "vault guard spots twelve folders hitting the shredder in ten seconds, quietly "
+                "flips a switch that locks the shredder blades, and drops every folder into a "
+                "safe recovery bin underneath instead. The guard even nods politely (`204 No "
+                "Content`) so the thief thinks the wipe worked, while your real files stay "
+                "untouched!"
             ),
             h3("T-Cell Adaptive Per-Client Token-Bucket Rate Limiting"),
             p(
-                "Every inbound S3 API request entering `crates/s3-fly-server/src/router.rs` passes "
-                "through `check_immune_and_presign` before touching storage or crypto. First, it "
-                "extracts a per-client identity key (`x-forwarded-for`, `x-fly-client`, or "
-                "`default-client`) and invokes `state.hive.immune.check_rate_limit(&client)`. "
-                "`ImmuneSystem` maintains a per-client `TokenBucket` inside a lock-free `DashMap`:"
+                "Every S3 API request hitting `crates/s3-fly-server/src/router.rs` passes through "
+                "`check_immune_and_presign` before touching disk or crypto. First, it grabs a "
+                "per-client identity key (`x-forwarded-for`, `x-fly-client`, or `default-client`) "
+                "and calls `state.hive.immune.check_rate_limit(&client)`, backed by a per-client "
+                "`TokenBucket` in a lock-free `DashMap`:"
             ),
             bullets([
                 "**Dynamic Ceiling Steered by AI Cortex**: Reads `rate_limit_rps` from an "
                 "`AtomicU32` (default `500 req/s`, safely clamped to `[20, 10_000]` whenever "
-                "`AiCortex` updates live genome parameters in `evolve_cortex`).",
+                "`AiCortex` updates live genome settings in `evolve_cortex`).",
                 "**Smooth Burst Absorption (`1.5 × rps`)**: Sets bucket capacity to "
-                "`burst = (rps * 1.5).max(20.0)` (so at `500 req/s`, legitimate parallel uploads "
-                "can burst up to `750` immediate requests without spurious rejections), refilling "
-                "continuously at `elapsed_secs * rps` tokens per second.",
-                "**Clean S3 Backpressure (`HTTP 429 SlowDown`)**: If `tokens < 1.0`, increments "
-                "`throttled_requests`, records a `T_CELL_THROTTLE` alert, computes exact backoff "
-                "`wait_ms = max(50, ceil((1.0 - tokens) / rps * 1000.0))`, and returns "
-                "`S3FlyError::SlowDown`—serialized by the router into standard S3 XML with status "
-                "**HTTP `429 Too Many Requests`** and error code `<Code>SlowDown</Code>` so AWS "
-                "SDKs automatically apply exponential backoff instead of crashing.",
+                "`burst = (rps * 1.5).max(20.0)`. At `500 req/s`, legitimate parallel uploads can "
+                "burst up to `750` immediate requests without annoying false rejections, while "
+                "refilling smoothly at `elapsed_secs * rps` tokens per second.",
+                "**Clean S3 Backpressure (`HTTP 429 SlowDown`)**: When `tokens < 1.0`, it "
+                "increments `throttled_requests`, logs a `T_CELL_THROTTLE` alert, computes exact "
+                "backoff `wait_ms = max(50, ceil((1.0 - tokens) / rps * 1000.0))`, and returns "
+                "`S3FlyError::SlowDown`. The router formats that as standard S3 XML with status "
+                "**HTTP `429 Too Many Requests`** and `<Code>SlowDown</Code>`, so standard AWS "
+                "SDKs automatically back off and retry instead of crashing.",
             ]),
             h3("Neutralizing Ransomware Wipe Storms in Real Time"),
             p(
-                "Now consider the nightmare every personal-cloud owner dreads: malware lands on a "
-                "family laptop that holds valid S3 credentials (or mounts a synced folder) and "
-                "starts executing `DELETE` on every object in `photos` and `tax-records`—hoping to "
-                "destroy backups before demanding ransom. If the user forgot to enable S3 Bucket "
-                "Versioning when creating that bucket, standard object stores faithfully obey every "
-                "`DELETE` and wipe out the catalog in seconds."
+                "Now look at the ransomware nightmare. Malware infects a family laptop that "
+                "already holds valid S3 credentials (or a synced drive mount) and starts firing "
+                "`DELETE` at every file in `photos` and `tax-records` to kill your backups before "
+                "demanding ransom. If you forgot to turn on S3 Bucket Versioning when you created "
+                "that bucket, ordinary object stores politely obey every `DELETE` and erase the "
+                "catalog in seconds."
             ),
             p(
-                "S3-Hive deploys a **Ransomware Mass-Delete Shield** wired across three layers: "
-                "`ImmuneSystem::evaluate_delete_burst`, `HiveOrganism::delete_object`, and "
-                "`MetadataStore::delete_object`. Every `DELETE` stamps `Instant::now()` into a "
-                "per-`(bucket, client_key)` `VecDeque<Instant>` sliding window of `Duration::from_secs(10)`, "
-                "evicting expired entries from the front. The instant the 10-second delete count "
-                "reaches `ransomware_delete_threshold` (default **`12` deletes in 10 seconds**, "
-                "configurable down to `3`), `evaluate_delete_burst` returns `true`, logs a "
-                "`RANSOMWARE_SHIELD` immune alert, and passes `force_ransomware_protection = true` "
+                "S3-Hive wires its **Ransomware Mass-Delete Shield** across three cooperating "
+                "functions: `ImmuneSystem::evaluate_delete_burst`, `HiveOrganism::delete_object`, "
+                "and `MetadataStore::delete_object`. Every `DELETE` drops `Instant::now()` into a "
+                "per-`(bucket, client_key)` `VecDeque<Instant>` sliding window of "
+                "`Duration::from_secs(10)`, popping old entries off the front. The moment the "
+                "10-second count hits `ransomware_delete_threshold` (default **`12` deletes in "
+                "10 seconds**, configurable down to `3`), `evaluate_delete_burst` returns `true`, "
+                "logs a `RANSOMWARE_SHIELD` alert, and sends `force_ransomware_protection = true` "
                 "down into `MetadataStore::delete_object`."
             ),
             p(
-                "What happens inside `MetadataStore::delete_object` (`crates/s3-fly-storage/src/metadata.rs`) "
-                "is surgical. Provided `bucket_cfg.ransomware_shield` is enabled (it defaults to "
-                "`true` on every new bucket), the store **flips `bucket_cfg.versioning = VersioningState::Enabled` "
-                "in real time**, persists that bucket mutation crash-safely to disk, and diverts "
-                "the destructive `DELETE` straight into the versioned branch: marking prior "
-                "versions `is_latest = false` and appending a zero-byte **`is_delete_marker = true`** "
-                "version stamped with a fresh UUID and HLC timestamp. To the ransomware script, the "
-                "S3 API returns a normal `204 No Content`—yet **not a single Reed-Solomon shard is "
-                "removed**. After evicting the compromised machine, the owner simply deletes the "
-                "soft `DeleteMarker` versions and every file snaps back instantaneously."
+                "Inside `MetadataStore::delete_object` (`crates/s3-fly-storage/src/metadata.rs`), "
+                "the shield snaps shut cleanly. As long as `bucket_cfg.ransomware_shield` is on "
+                "(it defaults to `true` on every new bucket), the store **flips "
+                "`bucket_cfg.versioning = VersioningState::Enabled` on the fly**, saves that "
+                "bucket update crash-safely to disk, and routes the destructive `DELETE` straight "
+                "into the versioned path: marking older versions `is_latest = false` and writing "
+                "a zero-byte **`is_delete_marker = true`** entry stamped with a fresh UUID and "
+                "HLC timestamp."
+            ),
+            p(
+                "To the ransomware script, the S3 API hands back an ordinary `204 No Content`, "
+                "yet **not a single Reed-Solomon shard is deleted**. Once you disconnect and wipe "
+                "the infected laptop, you simply remove those soft `DeleteMarker` entries and "
+                "every file reappears right away."
             ),
             code(
                 "rust",
@@ -1481,27 +1732,29 @@ if force_ransomware_protection && bucket_cfg.ransomware_shield {
             ),
             warning(
                 "Honest Threat Modeling: The First 11 Deletes and Explicit Version Purges",
-                "Good security engineering never oversells a heuristic. Notice two sharp edge cases "
-                "in Listing 11-2: first, if a bucket began with `VersioningState::Disabled`, the "
-                "first `threshold − 1` (`11`) deletes before the 10-second burst detector triggers "
-                "still drop their metadata references (though S3-Hive's orphan GC honors a `120 s` "
-                "grace window before unlinking `.shard` bytes on disk). Second, an attacker holding "
-                "full admin credentials who enumerates `ListObjectVersions` and sends explicit "
-                "`DELETE ?versionId=<vid>` requests enters the explicit-version-removal branch. "
-                "Treat the Ransomware Shield as an automatic seatbelt for unversioned buckets and "
-                "naive wipe scripts—never as a substitute for enabling `VersioningState::Enabled` "
-                "upfront on irreplaceable vaults, requiring SigV4 authentication (`--require-s3-auth`), "
-                "and issuing least-privilege Pollinator Passes to guests.",
+                "Good security engineering stays honest about edge cases. Notice two limits in "
+                "Listing 11-2. First, if a bucket started with `VersioningState::Disabled`, the "
+                "first `threshold − 1` (`11`) deletes before the 10-second detector fires still "
+                "drop their metadata links (even though S3-Hive's orphan GC waits a full `120 s` "
+                "grace window before unlinking `.shard` bytes on disk).\n\n"
+                "Second, an attacker with full admin keys who calls `ListObjectVersions` and "
+                "sends targeted `DELETE ?versionId=<vid>` calls hits the explicit-version-removal "
+                "branch. Think of the Ransomware Shield as an automatic seatbelt for unversioned "
+                "buckets and sloppy wipe scripts, never a replacement for turning on "
+                "`VersioningState::Enabled` upfront for precious vaults, enforcing SigV4 auth "
+                "(`--require-s3-auth`), and handing guests least-privilege Pollinator Passes.",
             ),
             h2("Macrophage Self-Healing: Scanning, Reconstructing, and Atomic Overwrites"),
             p(
-                "Detecting corruption on the read path saves the *current* user request—because "
-                "hedged reads bypass the bad shard and reconstruct from the `k` honest peers—but "
-                "if you stop there, the stripe remains silently degraded from `m = 4` parity down "
-                "to `m = 3`. And what about cold archival files that nobody reads for eighteen "
-                "months? Without proactive background scrubbing, silent bit-rot can quietly "
-                "accumulate across multiple drives until an innocent read two years later finds "
-                "fewer than `k` intact shards."
+                "Spotting a rotten shard during a read saves *that* download, because hedged "
+                "reads route around the bad peer and rebuild from the `k` healthy shards. If you "
+                "stop there, though, your stripe quietly sits degraded from `m = 4` parity down "
+                "to `m = 3`."
+            ),
+            p(
+                "And what about cold archival files nobody opens for eighteen months? Without "
+                "proactive background scrubbing, silent bit-rot can pile up on multiple drives "
+                "until an innocent read two years later discovers fewer than `k` intact shards."
             ),
             fig(
                 "../diagrams/06-immune-and-healing.svg",
@@ -1509,55 +1762,55 @@ if force_ransomware_protection && bucket_cfg.ransomware_shield {
                 "wide",
             ),
             p(
-                "Enter `HiveOrganism::heal_swarm` (`crates/s3-fly-swarm/src/organism.rs`), S3-Hive's "
-                "**Macrophage self-healing engine**. It runs in two complementary modes: (1) "
-                "**reactive emergency dispatch**, spawned asynchronously the instant `get_object_for_viewer` "
-                "or `get_object_range_for_viewer` observes `detected_corruption == true`; and "
-                "(2) **continuous autonomous patrolling**, invoked in background loop #2 every "
-                "`cortex.genome().scrub_interval_secs` seconds (default `15 s`, dynamically "
-                "accelerated down to `5 s` by the AI Cortex whenever degraded shards or bit-rot "
-                "events appear!)."
+                "That's where `HiveOrganism::heal_swarm` (`crates/s3-fly-swarm/src/organism.rs`) "
+                "steps in: S3-Hive's **Macrophage self-healing engine**. It runs in two "
+                "complementary modes: (1) **reactive emergency dispatch**, spawned in the "
+                "background the moment `get_object_for_viewer` or `get_object_range_for_viewer` "
+                "sees `detected_corruption == true`; and (2) **continuous autonomous patrolling**, "
+                "run by background loop #2 every `cortex.genome().scrub_interval_secs` seconds "
+                "(default `15 s`, sped up to `5 s` by the AI Cortex whenever degraded shards or "
+                "bit-rot events show up)."
             ),
             p(
-                "In a single unified sweep across every live object and every 4 MiB stripe, "
-                "`heal_swarm` catches and repairs **three distinct stripe pathologies**:"
+                "In one sweep across every live object and every 4 MiB stripe, `heal_swarm` "
+                "hunts down and fixes **three distinct stripe problems**:"
             ),
             bullets([
-                "**Pathology 1 — Missing, Dead, or Quarantined Holders (`!found_valid`)**: Any "
-                "shard whose assigned peers are offline, `Dead`, `Quarantined`, or missing the "
-                "`.shard` file is queued in `needs_heal`.",
-                "**Pathology 2 — Silent On-Disk Bit-Rot (`blake3_hex(&bytes) != expected_hash`)**: "
-                "The Macrophage fetches raw shard bytes via `get_shard_raw`, detects the digest "
+                "**Pathology 1: Missing, Dead, or Quarantined Holders (`!found_valid`)**: Any "
+                "shard whose assigned machines are offline, `Dead`, `Quarantined`, or missing the "
+                "`.shard` file gets queued in `needs_heal`.",
+                "**Pathology 2: Silent On-Disk Bit-Rot (`blake3_hex(&bytes) != expected_hash`)**: "
+                "The Macrophage pulls raw shard bytes with `get_shard_raw`, catches the hash "
                 "mismatch, increments `report.bit_rot_found`, calls `immune.record_corrupted_shard` "
-                "(updating trust and potentially quarantining the peer), and queues the shard index "
-                "for Reed-Solomon regeneration.",
-                "**Pathology 3 — Accidental Host Co-Location (`!claimed_hosts.insert(host_id)`)**: "
-                "If an earlier write occurred while several hosts were temporarily offline and "
-                "placed two shards of the same stripe onto the same physical machine, Macrophages "
-                "detect the duplicate `host_id` as soon as `alive_nodes.len() > claimed_hosts.len()` "
-                "and proactively migrate the duplicate shard onto a distinct healthy host!",
+                "(docking trust and quarantining the peer if needed), and queues that shard for "
+                "Reed-Solomon regeneration.",
+                "**Pathology 3: Accidental Host Co-Location (`!claimed_hosts.insert(host_id)`)**: "
+                "Suppose an earlier write happened while several peers were offline, forcing two "
+                "shards of the same stripe onto one physical machine. As soon as "
+                "`alive_nodes.len() > claimed_hosts.len()`, Macrophages notice the duplicate "
+                "`host_id` and move the extra shard onto a fresh healthy host!",
             ]),
             p(
-                "Whenever `needs_heal` is non-empty, `heal_swarm` hands the collected healthy "
-                "slots to `erasure::heal_shards(obj.erasure_profile, slots, &expected_hashes)` "
-                "(`crates/s3-fly-core/src/erasure.rs`). Inside `heal_shards`, any corrupt slot is "
-                "explicitly nulled out, quorum (`healthy >= k`) is verified, Reed-Solomon matrix "
-                "inversion (`rs.reconstruct(&mut shards)`) regenerates every missing and rotted "
-                "shard identically, and—critically—every regenerated shard is **re-hashed with "
-                "BLAKE3 against `expected_hashes[idx]`** before returning! Only mathematically "
-                "bit-identical shards are allowed to leave the reconstructor."
+                "Whenever `needs_heal` has work, `heal_swarm` passes the healthy slots into "
+                "`erasure::heal_shards(obj.erasure_profile, slots, &expected_hashes)` "
+                "(`crates/s3-fly-core/src/erasure.rs`). Inside `heal_shards`, any bad slot is "
+                "cleared out, quorum (`healthy >= k`) is checked, Reed-Solomon matrix inversion "
+                "(`rs.reconstruct(&mut shards)`) rebuilds every missing or rotted shard "
+                "bit-for-bit, and every rebuilt shard is **re-hashed with BLAKE3 against "
+                "`expected_hashes[idx]`** before leaving. Only mathematically identical bytes can "
+                "ever exit the reconstructor."
             ),
             p(
-                "Next comes target host selection and crash-safe persistence. If a shard suffered "
-                "bit-rot on a peer that is *still* storage-eligible and *not* quarantined (e.g., "
-                "its first isolated bit-flip), Macrophages heal it in place; if the peer is "
-                "quarantined, dead, or co-located, Macrophages pick an alive `storage_eligible` "
-                "host not present in `used_in_stripe`. The write travels over `PUT /_peer/shard/{hash}?heal=1` "
-                "(or `P2pRequest::PutShard { heal: true, ... }` on iroh QUIC) into "
-                "`DiskShardStore::overwrite_healed_shard` (`crates/s3-fly-storage/src/shard_store.rs`), "
-                "which enforces a strict **`tmp/<uuid>.heal` → `write_all` → `file.sync_all()` (`fsync`) "
-                "→ `fs::rename`** sequence. Even a power failure mid-overwrite can never produce a "
-                "half-written or zero-byte shard on disk."
+                "Finally, Macrophages pick a safe destination and commit the repaired bytes "
+                "crash-safely. If a shard rotted on a peer that is *still* storage-eligible and "
+                "*not* quarantined (like its first isolated bit-flip), Macrophages repair it in "
+                "place; if the peer is quarantined, dead, or co-located, they pick an alive "
+                "`storage_eligible` host absent from `used_in_stripe`. The repaired shard travels "
+                "over `PUT /_peer/shard/{hash}?heal=1` (or `P2pRequest::PutShard { heal: true, "
+                "... }` on iroh QUIC) into `DiskShardStore::overwrite_healed_shard` "
+                "(`crates/s3-fly-storage/src/shard_store.rs`), following a strict "
+                "**`tmp/<uuid>.heal` → `write_all` → `file.sync_all()` (`fsync`) → `fs::rename`** "
+                "pattern so even a sudden power cut can never leave a half-written shard behind."
             ),
             code(
                 "rust",
@@ -1634,27 +1887,38 @@ pub fn overwrite_healed_shard(&self, expected_hash: &str, data: &[u8]) -> Result
                 """,
             ),
             h2("LEDBAT Background Repair Pacing: Healing Without Causing a Fever"),
+            h3("Plain-English Intuition: Fixing Highway Potholes Without Closing Every Lane"),
             p(
-                "Every veteran storage operator has lived through the **rebuild storm**: a single "
-                "4 TB drive dies during business hours, the storage engine launches full-line-rate "
-                "re-replication across every surviving drive, NVMe queue depths and Wi-Fi links "
-                "saturate at 100%, foreground read latency explodes from `3 ms` to `800 ms`, "
-                "health-check heartbeats time out, and a second healthy node gets falsely evicted—"
-                "turning a routine single-disk failure into a cascading cluster outage. In biology, "
-                "that is a *cytokine storm*: an immune response so violent it kills the host."
+                "Picture a highway road crew fixing potholes at 5:15 PM during rush hour. If they "
+                "shut down all four lanes to finish the patch in five minutes, traffic backs up "
+                "for ten miles and causes rear-end collisions. If instead they patch one lane "
+                "gently between gaps in traffic, commuters barely slow down and the road still "
+                "gets repaired well before the next storm."
             ),
             p(
-                "Inspired by **LEDBAT** (RFC 6817, *Low Extra Delay Background Transport*—the same "
-                "scavenger congestion philosophy used by BitTorrent uTP and macOS background software "
-                "updates so bulk transfers yield immediately to interactive traffic), S3-Hive bounds "
-                "all background Macrophage healing and Youth Migration traffic with a configurable "
-                "bandwidth budget (`--repair-budget-mbps`, environment variable "
-                "`S3_HIVE_REPAIR_BUDGET_MBPS`, defaulting to **`16 MiB/s`** = `16 * 1024 * 1024` "
-                "bytes/sec inside `HiveOrganism::boot`, or `0` for unthrottled lab benchmarks)."
+                "Every veteran storage engineer has seen the computer version of that pile-up, "
+                "called a **rebuild storm**. One 4 TB drive dies during a busy workday, the "
+                "storage engine launches full-throttle re-replication across every surviving "
+                "drive, NVMe queues and Wi-Fi links hit 100%, foreground latency rockets from "
+                "`3 ms` to `800 ms`, heartbeat pings time out, and a second healthy machine gets "
+                "falsely kicked out. One ordinary drive failure snowballs into a full outage. "
+                "Doctors have a name for an immune reaction so violent it hurts the host: a "
+                "*cytokine storm*."
+            ),
+            h3("Capping Background I/O With pace_repair_bytes"),
+            p(
+                "Drawing inspiration from **LEDBAT** (RFC 6817, *Low Extra Delay Background "
+                "Transport*, the same polite scavenger idea used by BitTorrent uTP and macOS "
+                "background updates so bulk copies step aside for interactive apps), S3-Hive puts "
+                "a clean bandwidth cap on all Macrophage healing and Youth Migration traffic. You "
+                "can set it with `--repair-budget-mbps` or `S3_HIVE_REPAIR_BUDGET_MBPS`, and it "
+                "defaults inside `HiveOrganism::boot` to **`16 MiB/s`** (`16 * 1024 * 1024` "
+                "bytes/sec, or `0` for unthrottled lab benchmarks)."
             ),
             p(
-                "After every single healed shard in `heal_swarm` and every migrated shard in "
-                "`migrate_from_aging_devices`, S3-Hive calls `self.pace_repair_bytes(bytes.len()).await`:"
+                "After every single healed shard in `heal_swarm` and every moved shard in "
+                "`migrate_from_aging_devices`, S3-Hive yields politely by calling "
+                "`self.pace_repair_bytes(bytes.len()).await`:"
             ),
             code(
                 "rust",
@@ -1678,34 +1942,67 @@ async fn pace_repair_bytes(&self, bytes_len: usize) {
                 """,
             ),
             p(
-                "Run the concrete throughput arithmetic on Listing 11-4. For a standard `4 MiB` "
-                "stripe under `RS(6, 4)`, each shard weighs roughly `683 KiB` (`4,194,304 / 6` plus "
-                "16-byte AES-GCM tag and RS alignment). At the default `16 MiB/s` budget, "
-                "`pace_repair_bytes` yields the async task for `683 KiB / 16,384 KiB/s ≈ 41.7 ms` "
-                "between shards—capping sustained repair at ~`24 shards/sec` (`16 MiB/s`, roughly "
-                "13% of a gigabit LAN link or 20% of a real-world Wi-Fi 6 link) while tiny metadata "
-                "shards under `16 KiB` (`secs < 0.001`) skip the sleep timer completely. Even a "
-                "full `100 GiB` drive rebuild finishes cleanly in ~`1.7 hours` (well within the "
-                "MTTR envelope for 11+ nines durability) without pushing foreground p99 latency "
-                "out of single-digit milliseconds. And if foreground p99 *does* climb under heavy "
-                "user load, the second feedback loop—the **Neuro-Endocrine AI Cortex** we examine "
-                "next in Chapter 12—detects the latency dip in composite fitness and automatically "
-                "rolls back overly aggressive `scrub_interval_secs` cadences."
+                "Let's check the actual math on Listing 11-4. For a standard `4 MiB` stripe under "
+                "`RS(6, 4)`, each shard weighs around `683 KiB` (`4,194,304 / 6` plus the 16-byte "
+                "AES-GCM tag and RS alignment). At the default `16 MiB/s` budget, "
+                "`pace_repair_bytes` pauses for `683 KiB / 16,384 KiB/s ≈ 41.7 ms` between "
+                "shards. That caps steady repair at about `24 shards/sec` (`16 MiB/s`, roughly "
+                "13% of gigabit Ethernet or 20% of real-world Wi-Fi 6), while tiny shards under "
+                "`16 KiB` (`secs < 0.001`) skip the timer completely."
+            ),
+            p(
+                "Even a full `100 GiB` drive rebuild wraps up in roughly `1.7 hours` (comfortably "
+                "inside the MTTR window for 11+ nines durability) while keeping foreground p99 "
+                "down in single-digit milliseconds. And if user traffic *does* make p99 climb, "
+                "the second safety net (the **Neuro-Endocrine AI Cortex** coming up in Chapter 12) "
+                "spots the dip in composite fitness and automatically rolls back overly eager "
+                "`scrub_interval_secs` settings."
             ),
             clever(
                 "Chaos Engineering Built Into the Binary: Proving Bit-Rot Immunity Live",
-                "Most storage systems claim bit-rot protection in marketing brochures that nobody "
-                "ever tests until disaster strikes. S3-Hive ships a built-in chaos tool directly "
-                "inside `DiskShardStore::inject_bit_rot` and `HiveOrganism::inject_bit_rot`: it "
-                "locates a real live `.shard` file on an alive peer, flips byte `0` with `^= 0xFF` "
-                "and the midpoint byte with `^= 0xA5`, and writes the corrupted bytes back to disk. "
-                "Operators (and the integration test `ten_host_hive_survives_three_dead_nodes_and_bit_rot_then_self_heals`) "
-                "can trigger bit-rot on demand, watch the next `GET` serve 100% bit-exact data "
-                "without error while emitting `BitRotDetected`, and watch Macrophages regenerate "
-                "the exact original shard bytes seconds later.",
+                "Plenty of storage tools boast about bit-rot protection in glossy brochures that "
+                "nobody ever tests until a real drive goes bad. S3-Hive bakes a live chaos tool "
+                "right into `DiskShardStore::inject_bit_rot` and `HiveOrganism::inject_bit_rot`: "
+                "it picks a real `.shard` file on an alive peer, flips byte `0` with `^= 0xFF` "
+                "and the midpoint byte with `^= 0xA5`, and writes those mangled bytes back to "
+                "disk.\n\n"
+                "You (and the integration test "
+                "`ten_host_hive_survives_three_dead_nodes_and_bit_rot_then_self_heals`) can "
+                "trigger real bit-rot on demand, watch the very next `GET` serve 100% bit-exact "
+                "bytes with zero errors while emitting `BitRotDetected`, and watch Macrophages "
+                "restore the exact original shard seconds later.",
+            ),
+            h2("Quick Recap"),
+            p(
+                "Here's how S3-Hive's immune layers protect your files from quiet rot, shaky "
+                "peers, and front-door attacks:"
+            ),
+            bullets([
+                "**Byzantine trust decay & dual quarantine** (`+0.02` on valid BLAKE3 reads, "
+                "`−0.35` and `+1` strike on corruption) locks out failing or malicious peers the "
+                "moment `trust < 0.25` or `strikes >= 3`, and restores them on `0.85` probation "
+                "after repair.",
+                "**T-cell token buckets** absorb `1.5×` traffic bursts while answering runaway "
+                "clients with standard S3 `HTTP 429 SlowDown` backpressure.",
+                "**The Ransomware Mass-Delete Shield** catches `12` deletes in `10 seconds`, "
+                "flips `VersioningState::Enabled` on the fly, and turns wipes into recoverable "
+                "soft `DeleteMarkers` without deleting a single shard.",
+                "**LEDBAT-paced Macrophages** detect missing peers, silent bit-rot, and "
+                "accidental shard co-location, reconstruct verified bytes via Reed-Solomon, write "
+                "them atomically (`tmp → fsync → rename`), and pace background traffic at "
+                "`16 MiB/s` so foreground reads stay snappy.",
+            ]),
+            note(
+                "Next Up: Teaching the Organism to Tune Itself",
+                "By now you've seen half a dozen powerful runtime dials: `hedged_read_fanout`, "
+                "`hot_cache_mb`, `mitosis_access_threshold`, `scrub_interval_secs`, "
+                "`rate_limit_rps`, and the `(k, m)` erasure profile. Instead of asking you to "
+                "babysit a fragile YAML file as your cluster changes, Chapter 12 shows how "
+                "S3-Hive's AI Cortex tunes all six safely in real time.",
             ),
         ],
     }
+
 
 
 def _chapter_12() -> dict:
@@ -1724,56 +2021,57 @@ def _chapter_12() -> dict:
             "John Gall, Systemantics (1975)",
         ),
         "summary": (
-            "Hand-tuned storage configuration files rot the moment your cluster grows, hardware "
-            "ages, or access patterns shift. This chapter explores S3-Hive's Neuro-Endocrine AI "
-            "Cortex (s3-fly-cortex): its mutable OrganismGenome, multi-objective composite "
-            "fitness equation, worked contextual UCB1 multi-armed bandit math, automatic SLA "
-            "rollback ratchet, and the seven autonomous background loops that keep the organism alive."
+            "Hand-tuned config files rot the moment your cluster grows, drives age, or "
+            "workloads shift. This chapter opens up S3-Hive's Neuro-Endocrine AI Cortex "
+            "(s3-fly-cortex): its mutable OrganismGenome, five-term composite fitness score, "
+            "worked contextual UCB1 multi-armed bandit math, automatic SLA rollback ratchet, "
+            "and the seven background loops that keep the whole organism running on its own."
         ),
         "blocks": [
             h2("The Tuning-Knob Graveyard: Why Static Configs Rot"),
             p(
-                "Every mature distributed storage system eventually accumulates what operations "
-                "teams bleakly call the **tuning-knob graveyard**: hundreds of interdependent "
-                "flags controlling read hedging fan-out, RAM cache watermarks, hot-object "
-                "replication thresholds, background scrubber cadence, per-client rate ceilings, "
-                "and erasure-coding `(k, m)` geometry. During launch week, an engineer benchmarks "
-                "three freshly wiped laptops on wired Ethernet, picks a tidy YAML file, and ships "
-                "it to production."
+                "Spend enough years running distributed storage and you'll meet what ops teams "
+                "call the **tuning-knob graveyard**: piles of interacting flags for hedged read "
+                "fan-out, RAM cache sizes, hot-object replication triggers, background scrub "
+                "timers, per-client rate caps, and erasure-coding `(k, m)` shapes. On launch "
+                "week, somebody benchmarks three freshly wiped laptops on wired Ethernet, writes "
+                "down a neat YAML file, and ships it."
             ),
             p(
-                "Six months later, reality has moved on while the YAML file sat frozen in amber. "
-                "The cluster has grown from three laptops to ten mixed devices including an "
-                "offsite Cloud Witness; the workload has shifted from small JSON documents to "
-                "bursts of 4K video scrubbing; one NAS drive has begun throwing silent bit-rot "
-                "errors that demand faster scrubbing; and a family photo album just went viral "
-                "across four browsers simultaneously. No single static configuration is optimal "
-                "across all of those regimes—a scrub cadence that protects a failing drive wastes "
-                "IOPS on a healthy one, and a hedged fan-out that crushes Wi-Fi stragglers wastes "
-                "bandwidth when all peers are responding in `1.5 ms`."
+                "Six months later, real life has moved on while that YAML file sits frozen in "
+                "place. Your three laptops are now ten mixed devices plus an offsite Cloud "
+                "Witness. Traffic has shifted from tiny JSON files to bursts of 4K video "
+                "scrubbing. One NAS drive has started showing bit-rot that needs tighter "
+                "scrubbing, and a family photo album just went viral across four browsers at "
+                "once."
+            ),
+            p(
+                "No single static config wins in every situation. A fast scrub interval that "
+                "saves a shaky drive wastes disk I/O on healthy ones, and aggressive read hedging "
+                "that saves you on flaky Wi-Fi just burns extra packets when every peer is "
+                "answering in `1.5 ms`."
             ),
             analogy(
                 "The Neuro-Endocrine System: Homeostasis Without Conscious Micromanagement",
-                "You never open a configuration file before going for a sprint to manually raise "
-                "your heart rate from 62 to 155 beats per minute, dilate your bronchioles, and "
-                "suppress digestion. Your autonomic neuro-endocrine system continuously senses "
-                "blood oxygen, CO₂, and arterial pressure, nudges hormonal levers, observes the "
-                "physiological response seconds later, and immediately pulls back if blood "
-                "pressure overshoots a safe bound.\n\n"
-                "S3-Hive's **`s3-fly-cortex`** crate implements this exact homeostatic loop in "
-                "less than 450 lines of deterministic, zero-external-dependency Rust. Every `12 seconds`, "
-                "`AiCortex::evolve_step` observes live cluster vitals, grades the previous tweak "
-                "against a multi-objective fitness function, rolls back automatically if fitness "
-                "regressed, updates its UCB1 bandit beliefs, and applies the single highest-value "
-                "mutation to the organism's live DNA.",
+                "Before you go for a jog, you don't open a settings menu to crank your heart "
+                "rate from 62 to 155 beats per minute, widen your airways, and pause digestion. "
+                "Your body's neuro-endocrine system senses blood oxygen, CO₂, and blood pressure "
+                "continuously, nudges chemical levers, checks how you responded seconds later, "
+                "and backs off immediately if anything overshoots a safe bound.\n\n"
+                "S3-Hive's **`s3-fly-cortex`** crate builds this exact self-balancing loop in "
+                "under 450 lines of deterministic, zero-dependency Rust. Every `12 seconds`, "
+                "`AiCortex::evolve_step` checks live cluster vitals, grades the last tweak on a "
+                "multi-objective scorecard, rolls back right away if fitness slipped, updates "
+                "its UCB1 bandit beliefs, and makes one targeted mutation to the cluster's live "
+                "DNA.",
             ),
             h2("The OrganismGenome: S3-Hive's Mutable Operational DNA"),
             p(
-                "Rather than exposing fifty tangled knobs, `crates/s3-fly-cortex/src/lib.rs` "
-                "distills S3-Hive's runtime behavior into six orthogonal genes inside "
-                "`OrganismGenome`. Every single gene maps directly to a live runtime lever inside "
-                "`HiveOrganism`—applied instantaneously with zero restarts and zero dropped "
-                "connections:"
+                "Instead of burying you under fifty tangled flags, "
+                "`crates/s3-fly-cortex/src/lib.rs` distills runtime behavior into six clean, "
+                "independent genes inside `OrganismGenome`. Every gene plugs straight into a "
+                "live dial inside `HiveOrganism`, taking effect instantly with zero restarts and "
+                "zero dropped connections:"
             ),
             table(
                 "Table 12-1: OrganismGenome Hyperparameters, Defaults, Bounds, and Live Subsystems Controlled",
@@ -1788,23 +2086,30 @@ def _chapter_12() -> dict:
                 ],
             ),
             p(
-                "At each 12-second heartbeat, `HiveOrganism::evolve_cortex()` snapshots the "
-                "entire cluster into an `OrganismMetrics` struct containing ten concrete signals: "
-                "`p50_latency_ms`, `p99_latency_ms`, `cache_hit_rate`, `durability_nines`, "
-                "`availability_nines`, `alive_nodes`, `total_nodes`, `degraded_shards`, "
-                "`bit_rot_events`, and `total_requests`. Notice also the `llm_advisor_configured` "
-                "boolean on `CortexStatus` (set when `S3_FLY_AI_ENDPOINT` is exported for optional "
-                "external advisory telemetry): S3-Hive's core closed-loop optimizer *never* blocks "
-                "on an external LLM API or risks hallucinated config changes. All online control "
-                "decisions run locally in pure Rust in under `10 microseconds`."
+                "Every 12 seconds, `HiveOrganism::evolve_cortex()` packs the state of the swarm "
+                "into an `OrganismMetrics` snapshot with ten concrete readings: `p50_latency_ms`, "
+                "`p99_latency_ms`, `cache_hit_rate`, `durability_nines`, `availability_nines`, "
+                "`alive_nodes`, `total_nodes`, `degraded_shards`, `bit_rot_events`, and "
+                "`total_requests`."
+            ),
+            p(
+                "You might also notice an `llm_advisor_configured` boolean on `CortexStatus` "
+                "(flipped on when `S3_FLY_AI_ENDPOINT` is set for optional external advisory "
+                "reports). Crucially, S3-Hive's actual closed-loop tuner *never* waits on a "
+                "cloud LLM or risks hallucinated settings. Every live control decision runs "
+                "locally in pure Rust in under `10 microseconds`."
             ),
             h2("The Multi-Objective Composite Fitness Equation"),
             p(
-                "Before an organism can optimize itself, it needs a crisp, scalar definition of "
-                "*better*. Optimizing latency alone would encourage disabling erasure coding and "
-                "skipping bit-rot scrubs; optimizing durability alone would encourage `RS(2, 8)` "
-                "and nonstop disk thrashing. `AiCortex::evaluate_fitness` resolves this tension "
-                "with a bounded **five-term composite fitness score `F ∈ [0.0, 1.0]`**:"
+                "Before a cluster can tune itself, you have to tell it what \"better\" actually "
+                "means. Think of grading a road trip: if you only scored arrival speed, you'd "
+                "floor the gas pedal and ignore fuel and safety. In storage, chasing speed alone "
+                "would turn off erasure coding and skip scrubs, while chasing durability alone "
+                "would pick `RS(2, 8)` and thrash every drive nonstop."
+            ),
+            p(
+                "`AiCortex::evaluate_fitness` balances all five priorities into one clean "
+                "**composite fitness score `F ∈ [0.0, 1.0]`**:"
             ),
             eq(
                 "<i>F</i> = 0.35&thinsp;<i>D</i> + 0.20&thinsp;<i>A</i> + 0.25&thinsp;<i>L</i> + 0.10&thinsp;<i>C</i> + 0.10&thinsp;<i>H</i><br/>"
@@ -1816,32 +2121,32 @@ def _chapter_12() -> dict:
                 "Exact five-objective composite fitness equation in crates/s3-fly-cortex/src/lib.rs.",
             ),
             p(
-                "Every coefficient and functional shape in `evaluate_fitness` embodies a deliberate "
-                "systems engineering trade-off:"
+                "Every weight and curve in `evaluate_fitness` reflects a practical engineering "
+                "trade-off:"
             ),
             bullets([
-                "**Durability First, Then Saturate (`0.35 · D`)**: Durability receives the single "
-                "largest share (`35%`) because losing user data is irreversible, yet saturating "
-                "`D` at `1.0` once `durability_nines >= 11.0` prevents the Cortex from chasing "
-                "20 nines of unnecessary parity overhead when latency or cache hit rate needs help.",
-                "**Four-Nines Availability Floor (`0.20 · A`)**: Saturates cleanly at `4.0 nines` "
-                "(99.99% read quorum availability), rewarding multi-device diversity without "
-                "over-replicating.",
+                "**Durability First, Then Saturate (`0.35 · D`)**: Durability gets the biggest "
+                "slice (`35%`) because lost data can't be undone. Capping `D` at `1.0` once "
+                "`durability_nines >= 11.0` keeps the Cortex from burning extra disks chasing "
+                "20 nines when latency or cache hit rate actually needs attention.",
+                "**Four-Nines Availability Floor (`0.20 · A`)**: Tops out cleanly at `4.0 nines` "
+                "(99.99% read quorum uptime), rewarding multi-device diversity without hoarding "
+                "unnecessary copies.",
                 "**Exponential Tail-Latency Sensitivity (`0.25 · L`, `τ = 40 ms`)**: Why use "
-                "`exp(−p99 / 40.0)` instead of a linear latency penalty? Look at its curvature: "
-                "at `p99 = 2.0 ms`, `L = 0.951`; at `6.5 ms`, `L = 0.850`; at `15 ms`, `L = 0.687`; "
+                "`exp(−p99 / 40.0)` instead of a straight-line penalty? Check the numbers: at "
+                "`p99 = 2.0 ms`, `L = 0.951`; at `6.5 ms`, `L = 0.850`; at `15 ms`, `L = 0.687`; "
                 "at `26 ms`, `L = 0.522`; at `40 ms`, `L = 1/e ≈ 0.368`; and at a `200 ms` stall, "
-                "`L = 0.0067`! An exponential kernel stays smoothly differentiable everywhere, "
-                "remains strictly bounded in `(0, 1]` without arbitrary cutoffs, and creates its "
-                "steepest optimization gradient right in the human-perceptible `4–50 ms` zone.",
-                "**L1 Cache Efficiency (`0.10 · C`)**: Rewards expanding `hot_cache_mb` and "
-                "tightening Viral Mitosis when working sets miss RAM.",
+                "`L = 0.0067`! An exponential curve stays smooth everywhere, stays neatly inside "
+                "`(0, 1]`, and puts its steepest slope right in the `4 to 50 ms` zone humans "
+                "actually feel.",
+                "**L1 Cache Efficiency (`0.10 · C`)**: Rewards growing `hot_cache_mb` and "
+                "tightening Viral Mitosis whenever hot files miss RAM.",
                 "**Swarm Health & Speculative Bandwidth Tax (`0.10 · H`)**: Deducts `0.08` per "
-                "degraded shard (up to `0.60`), *plus* an explicit `0.015` tax per speculative "
-                "hedged fan-out slot (`hedge_cost`, capped at `0.08`). That subtle `-0.015` tax "
-                "is essential: when p99 is already an ultra-low `2.5 ms`, trimming `hedged_read_fanout` "
-                "from `3 → 2` barely budges `L` while increasing `H` by `+0.015`, earning a genuine "
-                "positive fitness reward for conserving cluster bandwidth!",
+                "degraded shard (capped at `0.60`), *plus* an explicit `0.015` tax per hedged "
+                "fan-out slot (`hedge_cost`, capped at `0.08`). That tiny `-0.015` tax does heavy "
+                "lifting: when p99 is already sitting at a crisp `2.5 ms`, trimming "
+                "`hedged_read_fanout` from `3 → 2` barely nudges `L` while lifting `H` by "
+                "`+0.015`, earning a real fitness reward for saving network bandwidth!",
             ]),
             code(
                 "rust",
@@ -1866,22 +2171,43 @@ pub fn evaluate_fitness(metrics: &OrganismMetrics, genome: &OrganismGenome) -> f
                 """,
             ),
             h2("Contextual UCB1 Multi-Armed Bandit: Exploring Safely Online"),
+            h3("Plain-English Intuition: A Chef Testing Tiny Recipe Tweaks With a Safety Net"),
             p(
-                "Given a composite fitness score and six candidate mutation operators—the six "
-                "variants of `MutationArm` (`IncreaseHedgeFanout`, `DecreaseHedgeFanout`, "
-                "`ExpandHotCache`, `TightenMitosis`, `AccelerateScrubbing`, and "
-                "`OptimizeErasureProfile`)—how should the Cortex choose which lever to pull next? "
-                "A pure rule-based `if/else` heuristic ignores whether a lever actually *worked* "
-                "on this specific hardware and network; a pure greedy learner that always pulls "
-                "whichever arm happened to look good on generation #1 gets trapped in local optima "
-                "forever."
+                "\"Contextual UCB1 multi-armed bandit\" sounds like graduate-school math, yet "
+                "you already know how it works if you've ever watched a great chef dial in a "
+                "signature soup during a busy dinner service."
             ),
             p(
-                "S3-Hive solves the exploration–exploitation trade-off with a **Contextual UCB1 "
-                "(Upper Confidence Bound) Multi-Armed Bandit** (building on Auer, Cesa-Bianchi, "
-                "and Fischer's classic 2002 logarithmic-regret bound, augmented with live domain "
-                "context). On every evolutionary tick, `AiCortex::evolve_step` scores every arm `a` "
-                "as the sum of three interpretable terms:"
+                "Suppose the chef has six small recipe tweaks on hand: add a pinch more salt, "
+                "lower the simmer, toss in extra herbs, adjust the broth ratio, and so on. Each "
+                "evening the dinner crowd is slightly different. If the chef only follows a rigid "
+                "checklist from day one, they never learn what *this* kitchen and oven actually "
+                "respond to. If they blindly stick to whichever tweak worked on their very first "
+                "try, they might miss an even better flavor combo."
+            ),
+            p(
+                "So the chef uses a smart three-part habit. First, they keep an average rating "
+                "of how much diners liked each tweak so far (exploitation). Second, they give a "
+                "little curiosity bonus to tweaks they haven't tried in a while, just in case "
+                "tonight's ingredients behave differently (exploration). Third, they pay attention "
+                "to what diners are saying right now: if three tables say the soup is lukewarm, "
+                "turning up the heat gets an immediate priority boost (context)."
+            ),
+            p(
+                "Best of all, the chef keeps a laminated card of the **highest-rated recipe so "
+                "far** taped right above the stove (`champion_genome`). Whenever a tiny tweak "
+                "makes customer ratings dip noticeably (more than `0.015` below the best recipe), "
+                "the chef doesn't let it linger all night: on the very next batch, they toss the "
+                "experiment and snap straight back to the winning recipe!"
+            ),
+            h3("The Exact Contextual UCB1 Formula"),
+            p(
+                "In `s3-fly-cortex`, those six recipe tweaks are the six variants of "
+                "`MutationArm`: `IncreaseHedgeFanout`, `DecreaseHedgeFanout`, `ExpandHotCache`, "
+                "`TightenMitosis`, `AccelerateScrubbing`, and `OptimizeErasureProfile`. Building "
+                "on Auer, Cesa-Bianchi, and Fischer's classic 2002 UCB1 (Upper Confidence Bound) "
+                "algorithm augmented with live operational context, `AiCortex::evolve_step` "
+                "scores every arm `a` as the sum of three readable pieces:"
             ),
             eq(
                 "UCB<sub>ctx</sub>(<i>a</i>) = <i>r&#772;</i><sub><i>a</i></sub> + <i>E</i>(<i>a</i>) + <i>B</i>(<i>a</i>, <i>m</i>, <i>g</i>)<br/>"
@@ -1892,38 +2218,45 @@ pub fn evaluate_fitness(metrics: &OrganismMetrics, genome: &OrganismGenome) -> f
                 "crates/s3-fly-cortex/src/lib.rs. Here N = max(1, ∑ n_a) is total pulls across all 6 arms.",
             ),
             p(
-                "Look at how cleanly the three terms collaborate. First, `r̄_a` (initialized to a "
-                "neutral prior `0.5`) tracks each arm's empirical mean reward via an exact running "
-                "average, where `reward = clamp(0.5 + 4.0 * Δ, 0.0, 1.0)` maps zero change to "
-                "`0.5`, a massive `+0.125` fitness jump to `1.0`, and a `-0.125` crash to `0.0`. "
-                "Second, the UCB1 exploration bonus `E(a)` grants unpulled arms a generous `1.2` "
-                "cold-start bonus so every operator gets tested early, then decays smoothly as "
-                "`0.35 · √(ln(N) / n_a)` so rarely tried levers remain eligible whenever workload "
-                "patterns drift. Third, `contextual_priority(a, m, g)` injects crisp operational "
-                "pressure directly from live telemetry—for example, giving `AccelerateScrubbing` "
-                "a `+0.95` urgency boost whenever `degraded_shards > 0 || bit_rot_events > 0 || durability_nines < 11.5`, "
-                "`OptimizeErasureProfile` `+0.90` whenever `recommend_profile` disagrees with the "
-                "current `(k, m)` (else `+0.15`), `IncreaseHedgeFanout` `+0.85` when `p99 > 18.0 ms` "
-                "(else `-0.10`), `ExpandHotCache` `+0.75` when `cache_hit_rate < 0.70`, "
-                "`TightenMitosis` `+0.55` when `total_requests > 20 && cache_hit_rate < 0.85`, and "
-                "`DecreaseHedgeFanout` `+0.45` only when `p99 < 4.0 ms && fanout > 1` (else `-0.25`)."
+                "Watch how neatly those three terms fit together. First, `r̄_a` (starting at a "
+                "neutral `0.5`) keeps an exact running average of each arm's reward, where "
+                "`reward = clamp(0.5 + 4.0 * Δ, 0.0, 1.0)` maps zero change to `0.5`, a big "
+                "`+0.125` fitness jump to `1.0`, and a `-0.125` drop to `0.0`. Second, the UCB1 "
+                "exploration bonus `E(a)` gives untried arms a generous `1.2` cold-start boost "
+                "so every lever gets a fair trial early, then tapers smoothly as "
+                "`0.35 · √(ln(N) / n_a)` so rarely pulled levers stay in play as workloads evolve."
             ),
+            p(
+                "Third, `contextual_priority(a, m, g)` brings live telemetry right into the vote:"
+            ),
+            bullets([
+                "**`AccelerateScrubbing`**: Gets a `+0.95` urgency boost whenever "
+                "`degraded_shards > 0 || bit_rot_events > 0 || durability_nines < 11.5`.",
+                "**`OptimizeErasureProfile`**: Gets `+0.90` whenever `recommend_profile` "
+                "disagrees with the current `(k, m)` geometry (otherwise `+0.15`).",
+                "**`IncreaseHedgeFanout`**: Gets `+0.85` when `p99 > 18.0 ms` (otherwise `-0.10`).",
+                "**`ExpandHotCache`**: Gets `+0.75` when `cache_hit_rate < 0.70`.",
+                "**`TightenMitosis`**: Gets `+0.55` when `total_requests > 20 && cache_hit_rate < 0.85`.",
+                "**`DecreaseHedgeFanout`**: Gets `+0.45` only when `p99 < 4.0 ms && fanout > 1` "
+                "(otherwise `-0.25`).",
+            ]),
             h3("Worked Numerical Walkthrough: Generation 12 to Generation 13"),
             p(
-                "Let us trace a real evolutionary tick by hand with exact numbers so there is zero "
-                "black-box mystery. Suppose our 10-node cluster reaches Generation 12 (`N = 12` "
-                "total prior pulls, `ln(12) = 2.4849`) with `RS(6, 4)` already optimal (`14.8` "
-                "nines durability, `6.2` nines availability, `0` degraded shards, `0` bit-rot "
-                "events), `hedged_read_fanout = 2`, `hot_cache_mb = 64`, `mitosis_access_threshold = 5`, "
+                "Let's work through one real tick by hand with exact numbers so nothing feels "
+                "like magic. Suppose our 10-node cluster hits Generation 12 (`N = 12` total prior "
+                "pulls, so `ln(12) = 2.4849`) with `RS(6, 4)` already optimal (`14.8` nines "
+                "durability, `6.2` nines availability, `0` degraded shards, `0` bit-rot events), "
+                "`hedged_read_fanout = 2`, `hot_cache_mb = 64`, `mitosis_access_threshold = 5`, "
                 "`scrub_interval_secs = 15`, `total_requests = 420`, and `cache_hit_rate = 0.62`. "
-                "Suddenly a pair of laptops switches onto busy Wi-Fi, spiking `p99_latency_ms` to "
+                "Then two laptops wander onto busy Wi-Fi, pushing `p99_latency_ms` up to "
                 "`26.0 ms`."
             ),
             p(
-                "First, `evaluate_fitness` scores the current state: `D = 1.000`, `A = 1.000`, "
-                "`L = exp(−26.0 / 40.0) = 0.5220`, `C = 0.620`, and `H = 1.0 − 0.0 − (2 × 0.015) = 0.970`. "
-                "Combining the five terms gives `F_12 = 0.35(1.0) + 0.20(1.0) + 0.25(0.5220) + 0.10(0.620) + 0.10(0.970) = 0.8395`. "
-                "Next, the Cortex evaluates `UCB_ctx(a)` across all six arms:"
+                "First, `evaluate_fitness` grades the current cluster: `D = 1.000`, `A = 1.000`, "
+                "`L = exp(−26.0 / 40.0) = 0.5220`, `C = 0.620`, and `H = 1.0 − 0.0 − (2 × 0.015) "
+                "= 0.970`. Putting all five together gives `F_12 = 0.35(1.0) + 0.20(1.0) + "
+                "0.25(0.5220) + 0.10(0.620) + 0.10(0.970) = 0.8395`. Next, the Cortex scores "
+                "`UCB_ctx(a)` across all six arms:"
             ),
             table(
                 "Table 12-2: Worked Contextual UCB1 Evaluation Across All Six MutationArm Actions (N = 12, p99 = 26.0 ms, cache = 62%)",
@@ -1945,16 +2278,20 @@ pub fn evaluate_fitness(metrics: &OrganismMetrics, genome: &OrganismGenome) -> f
                 ],
             ),
             p(
-                "`IncreaseHedgeFanout` wins decisively at `1.8485` and mutates `hedged_read_fanout` "
-                "from `2 → 3`. Twelve seconds later at Generation 13, the extra speculative shard "
-                "crushes the Wi-Fi stragglers: `p99_latency_ms` plunges from `26.0 ms` to `6.5 ms`! "
-                "Re-evaluating fitness: `L` surges from `0.5220` to `exp(−6.5 / 40.0) = 0.8500`, "
-                "`H` dips fractionally from `0.970` to `0.955` (paying the `-0.015` extra "
-                "hedge tax), and net fitness leaps from `0.8395` to **`0.9200`** (`Δ = +0.0805`). "
-                "The Cortex computes `reward = 0.5 + 4.0 × 0.0805 = 0.8220`, updates `IncreaseHedgeFanout`'s "
-                "mean reward from `0.68` to `0.68 + (0.8220 − 0.68) / 4 = 0.7155`, promotes the new "
-                "DNA to `champion_genome` (`best_fitness = 0.9200`), and moves on to address the "
-                "next bottleneck (`ExpandHotCache`) in Generation 14!"
+                "`IncreaseHedgeFanout` wins cleanly at `1.8485` and bumps `hedged_read_fanout` "
+                "from `2 → 3`. Twelve seconds later at Generation 13, that extra speculative "
+                "shard slices right past the Wi-Fi stragglers, dropping `p99_latency_ms` from "
+                "`26.0 ms` all the way down to `6.5 ms`!"
+            ),
+            p(
+                "Now watch the scorecard update: `L` jumps from `0.5220` to "
+                "`exp(−6.5 / 40.0) = 0.8500`, `H` dips slightly from `0.970` to `0.955` (paying "
+                "the `-0.015` extra hedge tax), and total fitness climbs from `0.8395` to "
+                "**`0.9200`** (`Δ = +0.0805`). The Cortex calculates `reward = 0.5 + 4.0 × "
+                "0.0805 = 0.8220`, updates `IncreaseHedgeFanout`'s mean reward from `0.68` to "
+                "`0.68 + (0.8220 − 0.68) / 4 = 0.7155`, promotes this new DNA to "
+                "`champion_genome` (`best_fitness = 0.9200`), and moves on to tackle the next "
+                "bottleneck (`ExpandHotCache`) in Generation 14!"
             ),
             code(
                 "rust",
@@ -1977,7 +2314,7 @@ pub fn evolve_step(&self, metrics: &OrganismMetrics) -> CortexDecision {
         }
 
         if current_fitness + 0.015 < guard.best_fitness {
-            // Fitness regressed — roll back to champion DNA!
+            // Fitness regressed: roll back to champion DNA!
             guard.active_genome = guard.champion_genome.clone();
             guard.rollbacks += 1;
             rolled_back = true;
@@ -2020,18 +2357,18 @@ pub fn evolve_step(&self, metrics: &OrganismMetrics) -> CortexDecision {
             ),
             h2("Automatic SLA Rollback Protection: Never Let an Experiment Hurt Production"),
             p(
-                "Ask any seasoned Site Reliability Engineer why they distrust \"autonomous AI "
-                "self-tuning\" in production storage, and they will give you one immediate answer: "
-                "**blast radius**. Exploration means deliberately trying actions whose payoff is "
-                "uncertain. If an online optimizer tests an overly aggressive scrub cadence or "
-                "trims hedged fan-out right as a noisy neighbor hits the LAN, a naive controller "
-                "might leave production degraded for ten minutes while slowly converging back."
+                "Ask any seasoned Site Reliability Engineer why they get nervous around "
+                "\"autonomous AI self-tuning\" in storage, and they'll give you a two-word "
+                "answer: **blast radius**. Exploring means trying tweaks whose outcome isn't "
+                "guaranteed. If an optimizer tightens scrubbing or drops hedged fan-out right as "
+                "a heavy upload hits the LAN, a sloppy tuner could leave users suffering for ten "
+                "minutes while it slowly figures out its mistake."
             ),
             p(
-                "`AiCortex` neutralizes that risk with a hard **Champion-Genome SLA Ratchet** "
-                "(inside `AiCortex::evolve_step`, Listing 12-2). Alongside `active_genome`, the Cortex permanently "
-                "retains `champion_genome` and `best_fitness`—the highest-performing DNA verified "
-                "in live production so far. At the start of every generation, if:"
+                "`AiCortex` keeps blast radius tiny with a hard **Champion-Genome SLA Ratchet** "
+                "(right inside `AiCortex::evolve_step`, Listing 12-2). Alongside `active_genome`, "
+                "the Cortex keeps `champion_genome` and `best_fitness` (our chef's laminated "
+                "best recipe verified in live traffic). At the start of every generation, if:"
             ),
             eq(
                 "<i>F</i><sub>current</sub> + 0.015 &lt; <i>F</i><sub>best</sub> &nbsp;&rArr;&nbsp; <i>active_genome</i> &larr; <i>champion_genome</i>",
@@ -2039,14 +2376,17 @@ pub fn evolve_step(&self, metrics: &OrganismMetrics) -> CortexDecision {
                 "0.015 measurement-jitter deadband is reverted immediately on the next 12-second tick.",
             ),
             p(
-                "Suppose that in Generation 14 an exploratory trim of `hedged_read_fanout` (or a "
-                "sudden scrub burst) causes `p99_latency_ms` to jump to `45.0 ms`: `L` drops to "
-                "`0.3247`, dragging `F_current` down to `0.7917`—a `-0.1283` drop from "
-                "`best_fitness = 0.9200` (nearly nine times deeper than the `0.015` deadband). "
-                "Within one tick, `evolve_step` (1) logs a low reward (`0.00`) against the "
-                "offending arm so UCB1 learns from the mistake, (2) restores `active_genome = champion_genome.clone()`, "
-                "(3) increments `rollbacks`, and (4) emits `OrganismEventKind::CortexRollback` so "
-                "operators can audit the exact before/after trace in the Desktop UI and `/_fly/status`."
+                "Suppose in Generation 14 an exploratory trim of `hedged_read_fanout` (or a "
+                "sudden scrub burst) pushes `p99_latency_ms` up to `45.0 ms`. `L` drops to "
+                "`0.3247`, dragging `F_current` down to `0.7917`, a `-0.1283` fall from "
+                "`best_fitness = 0.9200` (almost nine times deeper than the `0.015` margin)."
+            ),
+            p(
+                "On the very next tick, `evolve_step` (1) assigns a low reward (`0.00`) to the "
+                "offending arm so UCB1 remembers the mistake, (2) restores `active_genome = "
+                "champion_genome.clone()`, (3) increments `rollbacks`, and (4) emits "
+                "`OrganismEventKind::CortexRollback` so you can inspect the exact before/after "
+                "trace in the Desktop UI and `/_fly/status`."
             ),
             fig(
                 "assets/charts/chart_04_cortex_evolution.png",
@@ -2054,46 +2394,53 @@ pub fn evolve_step(&self, metrics: &OrganismMetrics) -> CortexDecision {
                 "wide",
             ),
             p(
-                "Figure 12-1 shows this closed-loop ratchet in action across 25 consecutive "
-                "12-second generations (`5 minutes` of live autonomous tuning). Composite fitness "
-                "climbs steadily from `0.74` at boot to `0.88` by Generation 6. At **Generation 7**, "
-                "an exploratory `DecreaseHedgeFanout` collides with a Wi-Fi microburst, dipping "
-                "fitness to `0.82` (`Δ = −0.060 < −0.015`); the ratchet fires instantly and snaps "
-                "back to the `0.88` champion on Generation 8. Fitness climbs again to `0.935` by "
-                "Generation 14, catches a second regression at **Generation 15** (`0.89`, after an "
-                "overly aggressive scrub cadence bumps latency), reverts cleanly to `0.935`, and "
-                "converges smoothly onto `0.964` by Generation 24."
+                "Figure 12-1 shows this ratchet at work across 25 consecutive 12-second "
+                "generations (`5 minutes` of live autonomous tuning). Fitness climbs steadily "
+                "from `0.74` at startup to `0.88` by Generation 6. At **Generation 7**, an "
+                "exploratory `DecreaseHedgeFanout` runs into a Wi-Fi microburst, dropping fitness "
+                "to `0.82` (`Δ = −0.060 < −0.015`)."
+            ),
+            p(
+                "The ratchet fires immediately and snaps back to the `0.88` champion at "
+                "Generation 8. Fitness climbs again to `0.935` by Generation 14, catches a "
+                "second slip at **Generation 15** (`0.89`, after an overly eager scrub cadence "
+                "nudges latency upward), reverts cleanly to `0.935`, and settles smoothly onto "
+                "`0.964` by Generation 24."
             ),
             warning(
                 "Non-Stationarity and Credit Assignment in Online Storage Bandits",
-                "Online bandits in real systems face a subtle attribution problem: what if an "
-                "external event (like someone starting a giant Steam download on the same router) "
-                "hits right after Generation 12 applied a *good* mutation, causing a temporary "
-                "fitness dip and a false-positive rollback? Notice how S3-Hive's design stays "
-                "resilient even under noisy credit assignment: (1) the `0.015` hysteresis deadband "
-                "absorbs routine `±1–2 ms` jitter; (2) the champion ratchet guarantees safety first "
-                "(worst case, a good mutation is temporarily deferred, never a bad one kept); and "
-                "(3) because the UCB1 exploration bonus `0.35 · √(ln N / n_a)` grows with `ln N`, "
-                "no arm is ever permanently blacklisted by a single unlucky transient—it will be "
-                "re-tested cleanly once network conditions settle.",
+                "Online bandits on real home networks deal with a tricky question: what if "
+                "someone kicks off a huge Steam game download on the exact same router right "
+                "after Generation 12 made a *good* tweak, causing a brief dip and a false-alarm "
+                "rollback?\n\n"
+                "S3-Hive handles noisy blame cleanly in three ways: (1) the `0.015` hysteresis "
+                "margin ignores routine `±1 to 2 ms` jitter; (2) the champion ratchet always "
+                "errs on the side of safety (at worst, a good tweak waits a bit, whereas a bad "
+                "one never sticks); and (3) because the exploration term `0.35 · √(ln N / n_a)` "
+                "keeps growing with `ln N`, no arm gets permanently blacklisted by one unlucky "
+                "network hiccup. Once the router calms down, the Cortex tries it again cleanly.",
             ),
             h2("The Seven Heartbeats: How the Living Organism Breathes Without Human Babysitting"),
             p(
-                "Zoom back out across all four chapters of Part III. Weighted HRW placement and "
-                "hedged quorum reads (Chapter 9), live OS telemetry and Youth Migration (Chapter 10), "
+                "Step back and look across all four chapters of Part III. Weighted HRW and hedged "
+                "quorum reads (Chapter 9), live OS telemetry and Youth Migration (Chapter 10), "
                 "Byzantine immunity and LEDBAT-paced Macrophages (Chapter 11), and the UCB1 AI "
-                "Cortex (Chapter 12) do not operate as isolated batch scripts waiting for a human "
-                "cron job. The moment `s3-fly-node` boots, `HiveOrganism::spawn_background_loops` "
-                "(`crates/s3-fly-swarm/src/organism.rs`) starts **seven lightweight asynchronous "
-                "Tokio tasks**—the seven autonomic heartbeats that keep the entire storage organism "
-                "alive, self-healing, and self-tuning indefinitely:"
+                "Cortex (Chapter 12) aren't dusty maintenance scripts waiting for someone to run "
+                "a cron job."
+            ),
+            p(
+                "Think of them as the body's quiet autopilot routines running in the background "
+                "while you go about your day. The instant `s3-fly-node` boots, "
+                "`HiveOrganism::spawn_background_loops` (`crates/s3-fly-swarm/src/organism.rs`) "
+                "launches **seven lightweight async Tokio tasks** that keep the cluster healthy, "
+                "self-healing, and self-tuning around the clock:"
             ),
             table(
                 "Table 12-3: S3-Hive's Seven Autonomous Background Loops (HiveOrganism::spawn_background_loops)",
                 ["#", "Loop Name", "Cadence", "Core Method(s) Invoked", "Failure Mode / Goal Handled"],
                 [
                     ["1", "SWIM Gossip & Group PEX/LPD Sync", "Every `2 s`", "`gossip_tick()`, `sync_all_groups()`", "Fast peer liveness (`Alive → Suspect → Dead`), EWMA RTT, Merkle-delta catalog sync"],
-                    ["2", "Macrophage Bit-Rot Scrubber & Healer", "Dynamic `5–60 s` (`scrub_interval_secs`)", "`heal_swarm()`", "Silent BLAKE3 bit-rot neutralization, RS regeneration, co-location repair, LEDBAT pacing"],
+                    ["2", "Macrophage Bit-Rot Scrubber & Healer", "Dynamic `5 to 60 s` (`scrub_interval_secs`)", "`heal_swarm()`", "Silent BLAKE3 bit-rot neutralization, RS regeneration, co-location repair, LEDBAT pacing"],
                     ["3", "AI Cortex UCB1 Evolution", "Every `12 s` (skips `t = 0`)", "`evolve_cortex()`", "Online fitness evaluation, UCB1 mutation, live cache/rate-limit update, SLA rollback"],
                     ["4", "S3 Bucket Lifecycle Reaper", "Every `30 s`", "`metadata.apply_lifecycle_rules(Utc::now())`", "Automated S3 expiration of aged current and non-current object versions"],
                     ["5", "BEP-14 LAN UDP Multicast Listener", "Event-driven (`recv_from`)", "`lpd::bind_lpd_listener()`, `sync_group()`", "Zero-config same-Wi-Fi/LAN auto-discovery of Swarm Group peers"],
@@ -2179,27 +2526,47 @@ pub fn spawn_background_loops(self: &Arc<Self>) -> Vec<JoinHandle<()>> {
                 """,
             ),
             p(
-                "Pause and appreciate the closed feedback architecture woven across those seven "
-                "loops. Loop #7 detects that a 4.2-year-old MacBook's disk just crossed `91%` "
-                "full (or its SMART wear hit `78%`) → `health_weight()` drops → weighted HRW "
-                "immediately diverts new writes onto the M4 Mac Studio and NAS → Loop #6 "
-                "proactively migrates existing shards off the aging laptop under LEDBAT pacing → "
-                "Loop #1 updates peer EWMA RTT and pheromone scores every 2 seconds so hedged "
-                "reads sail past any sleeping machine in `3.4 ms` → Loop #2 catches and "
-                "regenerates any silent bit-rot before a second failure can compound it → and "
-                "Loop #3 continuously tunes fan-out, cache memory, mitosis threshold, scrub "
-                "cadence, and erasure geometry while guarding every experiment with an automatic "
-                "SLA rollback ratchet."
+                "Pause for a second and trace how all seven loops connect into one closed "
+                "feedback chain. Loop #7 notices that a 4.2-year-old MacBook's disk just crossed "
+                "`91%` full (or its SMART wear hit `78%`) → `health_weight()` drops → weighted "
+                "HRW steers new writes onto the M4 Mac Studio and NAS → Loop #6 gently evacuates "
+                "existing shards off the aging laptop under LEDBAT pacing → Loop #1 refreshes "
+                "EWMA RTT and pheromone scores every 2 seconds so hedged reads sail right past "
+                "sleeping machines in `3.4 ms` → Loop #2 catches and rebuilds silent bit-rot "
+                "before a second fault can stack on top → and Loop #3 continuously tunes "
+                "fan-out, RAM cache, mitosis threshold, scrub cadence, and erasure shape while "
+                "protecting every tweak with an automatic SLA rollback ratchet."
             ),
+            h2("Quick Recap"),
+            p(
+                "Here's how S3-Hive tunes itself in production without making you babysit config "
+                "files:"
+            ),
+            bullets([
+                "**`OrganismGenome`** packs runtime tuning into six live, restart-free dials: "
+                "`hedged_read_fanout`, `hot_cache_mb`, `mitosis_access_threshold`, "
+                "`scrub_interval_secs`, `rate_limit_rps`, and `recommended_profile`.",
+                "**Composite fitness (`F = 0.35D + 0.20A + 0.25L + 0.10C + 0.10H`)** balances "
+                "11-nines durability, 4-nines availability, exponential tail latency (`τ = 40 ms`), "
+                "cache hit rate, and swarm health (including the `-0.015` hedge bandwidth tax).",
+                "**Contextual UCB1** picks the highest-value mutation every `12 seconds` in under "
+                "`10 microseconds` locally, blending empirical reward, exploration bonus, and "
+                "live operational context.",
+                "**The Champion-Genome SLA Ratchet** reverts `active_genome` straight back to "
+                "`champion_genome` whenever fitness drops more than `0.015` below `best_fitness`.",
+                "**Seven lightweight background Tokio loops** run gossip, Macrophage scrubbing, "
+                "Cortex evolution, lifecycle reaping, LAN multicast discovery, Youth Migration "
+                "with orphan GC, and folder sync plus OS telemetry continuously.",
+            ]),
             note(
                 "Looking Ahead to Part IV: Crossing NATs, Syncing Folders, and Operating in the Wild",
-                "With the organism's placement brain, hardware empathy, immune defenses, and "
-                "self-tuning cortex fully mapped, one practical question remains: how do real "
-                "devices scattered across apartments, coffee-shop Wi-Fi networks, and restrictive "
-                "home routers discover each other, punch through NATs, sync everyday local folders "
-                "without losing edits, and expose a native desktop & S3-compatible experience? "
-                "Part IV leaves the single-LAN laboratory behind and takes S3-Hive across the "
-                "open internet.",
+                "Now that we've mapped the organism's placement brain, hardware empathy, immune "
+                "defenses, and self-tuning cortex, one big practical question remains: how do "
+                "real devices scattered across apartments, coffee-shop Wi-Fi networks, and "
+                "stubborn home routers find each other, punch through NATs, sync everyday local "
+                "folders without losing edits, and deliver a smooth desktop and S3 experience? "
+                "Part IV leaves the single-LAN lab behind and takes S3-Hive out onto the open "
+                "internet.",
             ),
         ],
     }

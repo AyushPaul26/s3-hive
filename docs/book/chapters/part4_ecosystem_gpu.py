@@ -1,5 +1,5 @@
 """
-Part IV (Chapters 13–14) & Part V Appendices (A–D) for:
+Part IV (Chapters 13 to 14) & Part V Appendices (A to D) for:
 "Designing Bio-Distributed Object Storage: Inside S3-Hive"
 """
 
@@ -37,95 +37,131 @@ def chapter_13() -> dict:
             "S3-Hive Engineering Notes",
         ),
         "summary": (
-            "Object storage APIs excel for backups and applications, yet everyday "
-            "people live inside Finder and local directories. This chapter dissects "
-            "S3-Hive's bidirectional local folder sync engine (`FolderSyncManager`), "
-            "explaining why naive two-way timestamp sync silently destroys work, how "
-            "a three-way BLAKE3 ledger resolves every edit, deletion, and offline "
-            "conflict without losing a single byte, and how atomic file swaps and "
-            "filesystem hygiene guards tame real-world OS hazards."
+            "Object storage APIs are great for backups and server code, but most "
+            "people spend their real day inside Finder and ordinary folders on "
+            "their laptop. This chapter walks through S3-Hive's bidirectional "
+            "folder sync engine (`FolderSyncManager`), starting with an everyday "
+            "airplane-editing story, showing why simple timestamp comparison "
+            "quietly destroys work, and explaining how a three-way BLAKE3 ledger, "
+            "atomic file swaps, and filesystem safety filters keep every device "
+            "in sync without losing a single byte."
         ),
         "blocks": [
+            h2("The Airplane Budget Story: Why File Sync Breaks So Easily"),
+            p(
+                "Picture an ordinary Friday afternoon. You and your partner share a "
+                "synced family folder containing a spreadsheet called `budget.xlsx` "
+                "for an upcoming trip. Before you grab your bag and head to the "
+                "airport, both your MacBook and the iMac at home hold the exact same "
+                "copy of that file."
+            ),
+            p(
+                "Once you're in the air, you flip on Airplane Mode, open `budget.xlsx`, "
+                "and spend two quiet hours pricing out train tickets and hotel rooms. "
+                "You hit Save and close the lid. Meanwhile, back at home, your partner "
+                "sits down at the kitchen iMac, opens the same `budget.xlsx`, adds the "
+                "car rental quote and dinner budget, and hits Save too. Their computer "
+                "is online, so it happily uploads that updated spreadsheet to the hive."
+            ),
+            p(
+                "Five hours later, your plane lands. You check into your hotel, join "
+                "the Wi-Fi, and open your laptop. At that exact second, two genuinely "
+                "different versions of `budget.xlsx` exist in the world: your airplane "
+                "edits sitting on your laptop's SSD, and your partner's home edits "
+                "sitting inside the swarm. What should the sync app do?"
+            ),
+            p(
+                "If it blindly picks whichever file has the newer clock time, one of "
+                "you just lost two hours of real work with zero warning. If it picks "
+                "the cloud copy unconditionally, your whole flight was wasted. And it "
+                "gets even trickier if one of you didn't edit a file at all, but "
+                "intentionally *deleted* an old draft while the other device was "
+                "asleep. Getting these everyday moments right is what separates a "
+                "weekend toy from a folder sync engine you can actually trust with "
+                "your family's files."
+            ),
             h2("The Timestamp Trap: Why Naive Two-Way Sync Destroys Data"),
             p(
-                "Ask a hundred software engineers to sketch a Dropbox clone on a "
-                "whiteboard and ninety of them will draw the same deceptively simple "
-                "algorithm: scan the local folder, list the remote bucket, compare each "
-                "file's `mtime` (last-modified timestamp), and copy whichever side looks "
-                "newer over the older side. For the first ten minutes of a demo, that "
-                "two-way comparison appears magical. On day two in the real world, it "
-                "quietly shreds user data."
+                "Ask a hundred engineers to sketch a Dropbox clone on a whiteboard and "
+                "ninety of them will draw the same tempting shortcut: scan the local "
+                "folder, list the remote bucket, compare each file's `mtime` "
+                "(last-modified timestamp), and copy whichever side looks newer over "
+                "the older side. For the first ten minutes of a demo, that two-way "
+                "check looks awesome. On day two in the real world, it quietly ruins "
+                "people's files."
             ),
             p(
-                "Consider the simplest possible failure: you delete `old-tax-draft.pdf` "
+                "Look at the simplest possible failure: you delete `old-tax-draft.pdf` "
                 "from your MacBook at breakfast. Five seconds later, a naive two-way "
-                "syncer compares the local directory (file absent) against the remote "
-                "bucket (file present). Without memory of what *used* to exist, absence "
-                "is mathematically indistinguishable from a brand-new remote upload! "
-                "The syncer dutifully downloads `old-tax-draft.pdf` right back onto your "
-                "desktop like a haunted boomerang. Flip the heuristic so absence wins, "
-                "and the moment you attach a fresh laptop with an empty folder, the "
-                "syncer helpfully deletes your entire family archive from the cloud."
+                "syncer compares your local folder (file missing) against the remote "
+                "bucket (file present). Because it has no memory of what *used* to "
+                "exist, a deleted local file looks 100% identical to a brand-new "
+                "remote upload! So the syncer dutifully downloads `old-tax-draft.pdf` "
+                "right back onto your desktop like a haunted boomerang. Flip the rule "
+                "around so \"missing always wins,\" and the very first time you hook "
+                "up a brand-new laptop with an empty folder, the syncer wipes your "
+                "entire family archive from the cloud."
             ),
             p(
-                "Timestamps themselves are equally treacherous across heterogeneous "
-                "consumer hardware. macOS APFS stores nanosecond timestamps; external "
-                "exFAT or FAT32 drives quantize timestamps to two-second boundaries; "
-                "Linux containers and dual-boot Windows PCs regularly drift by seconds "
-                "or hours before NTP steps the clock backward; and extracting a `.zip` "
-                "archive restores historical `mtime` values from years earlier, causing "
-                "a newly unpacked edit to look 'older' than the cloud copy it was meant "
-                "to replace. Worse still, when two family members edit `trip-budget.xlsx` "
-                "offline on separate flights, 'newest timestamp wins' silently incinerates "
-                "the slower typist's entire afternoon of work."
+                "Filesystem clocks themselves are just as unreliable across mixed "
+                "consumer hardware. macOS APFS records timestamps down to the "
+                "nanosecond. External exFAT and FAT32 USB drives round every timestamp "
+                "to rough two-second steps. Linux containers and dual-boot Windows PCs "
+                "routinely drift by seconds or whole hours until NTP snaps the clock "
+                "backward. Even unzipping a `.zip` archive restores historical `mtime` "
+                "stamps from years ago, making a fresh unpacked edit look \"older\" "
+                "than the cloud copy it was meant to replace. And remember our "
+                "`budget.xlsx` airplane story: \"newest timestamp wins\" silently "
+                "erases whoever stopped typing first."
             ),
             analogy(
                 "The Three-Way Detective",
-                "Imagine walking into a museum gallery and seeing an empty hook on the "
-                "wall while the curator's inventory book still lists a painting in the "
-                "vault. A **two-way** observer staring only at the hook and the vault "
-                "cannot tell whether the painting was newly acquired for the vault "
-                "(meaning you should hang it on the hook) or whether someone took it off "
-                "the hook to retire it (meaning you should remove it from the vault).\n\n"
-                "Now hand a **Three-Way Detective** one extra piece of evidence: a "
-                "Polaroid photograph taken the last time the gallery and vault agreed. "
-                "If the painting was *not* in the Polaroid, it must be a brand-new "
-                "acquisition—hang it immediately. If the painting *was* in the Polaroid "
-                "and the vault's copy has not changed since the photo was taken, the "
-                "missing hook is an intentional removal—retire the vault copy. And if "
-                "the painting was in the Polaroid, vanished from the hook, *and* was "
-                "repainted in the vault after the photo was snapped, we have a conflict "
-                "where caution wins—restore the repainted canvas instead of destroying "
-                "new artwork. In S3-Hive, that Polaroid is `folder_sync.json`: a "
-                "cryptographic BLAKE3 ledger of the last synchronized ground truth.",
+                "Imagine walking into a museum gallery and spotting an empty hook on "
+                "the wall while the curator's inventory book still lists a painting "
+                "sitting in the vault. A **two-way** observer staring only at the "
+                "empty hook and the vault has no way to tell what happened. Did the "
+                "museum just buy a new painting for the vault (meaning you should hang "
+                "it on the hook)? Or did someone take it off the hook to retire it "
+                "(meaning you should remove it from the vault)?\n\n"
+                "Now hand a **Three-Way Detective** one extra clue: a Polaroid photo "
+                "snapped the last time the gallery and the vault agreed. If the "
+                "painting wasn't in the Polaroid, it must be a brand-new acquisition, "
+                "so hang it right away. If the painting *was* in the Polaroid and the "
+                "vault's copy hasn't changed since the photo was taken, the empty hook "
+                "is an intentional removal, so retire the vault copy. And if the "
+                "painting was in the Polaroid, vanished from the hook, *and* got "
+                "repainted in the vault afterward, we have a conflict where safety "
+                "wins: put the repainted canvas back on the wall instead of throwing "
+                "away new work. In S3-Hive, that Polaroid is `folder_sync.json`, a "
+                "cryptographic BLAKE3 ledger of the last time both sides matched.",
             ),
             p(
-                "By discarding filesystem modification clocks from its decision logic "
-                "and comparing cryptographic content hashes across three states—"
-                "**Local Now (`L`)**, **Remote Now (`R`)**, and **Last Known Ledger "
-                "(`B`, the base state)**—S3-Hive transforms folder synchronization from "
-                "a fragile heuristic into a deterministic state machine with zero silent "
-                "data loss."
+                "By ignoring file modification clocks completely and comparing "
+                "cryptographic content fingerprints across three states, **Local Now "
+                "(`L`)**, **Remote Now (`R`)**, and **Last Known Ledger (`B`, the base "
+                "state)**, S3-Hive turns folder synchronization from shaky guesswork "
+                "into a predictable state machine that never silently drops data."
             ),
             h2("Inside FolderSyncManager: Persistent Rules and the Three-Way Ledger"),
             p(
-                "The entire local synchronization daemon lives in a single crisp, "
-                "auditable module: `crates/s3-fly-swarm/src/folder_sync.rs`. Rather than "
-                "relying on brittle platform-specific kernel file-watcher APIs that drop "
-                "events during sleep/wake cycles, Docker bind-mount transitions, or "
-                "massive `git checkout` bursts, `FolderSyncManager` maintains a durable "
-                "rule registry and per-file cryptographic ledger on disk at "
-                "`<data_dir>/folder_sync.json`, guarded in memory by a `parking_lot::RwLock`."
+                "The entire local sync daemon lives inside one readable, self-contained "
+                "module: `crates/s3-fly-swarm/src/folder_sync.rs`. You might expect a "
+                "sync engine to rely on OS kernel file-watcher APIs, and many tools "
+                "do, right up until macOS sleep/wake cycles, Docker bind mounts, or "
+                "giant `git checkout` bursts silently drop kernel events. Instead, "
+                "`FolderSyncManager` keeps a durable rule registry and a per-file "
+                "cryptographic ledger on disk at `<data_dir>/folder_sync.json`, "
+                "guarded in memory by a `parking_lot::RwLock`."
             ),
             p(
-                "Each synchronized directory is described by a `FolderSyncRule` binding "
-                "an absolute OS path (`local_path`) to a target S3-Hive `bucket`, an "
-                "optional key `prefix` (normalized to strip leading and trailing slashes), "
-                "and a strict `StorageVisibility` privacy lane (`Common`, `PrivateVault`, "
-                "or `LocalOnly`). Alongside the rules map, `SyncPersistedState` stores "
-                "the three-way base ledger: a nested `BTreeMap` keyed by `rule_id` and "
-                "normalized POSIX relative path (`rel_path`), pointing to a "
-                "`SyncedFileRecord`."
+                "Each synced folder is defined by a `FolderSyncRule` that binds an "
+                "absolute OS directory (`local_path`) to a target S3-Hive `bucket`, "
+                "an optional key `prefix` (cleaned up to strip leading and trailing "
+                "slashes), and a strict `StorageVisibility` privacy lane (`Common`, "
+                "`PrivateVault`, or `LocalOnly`). Right beside the rules map, "
+                "`SyncPersistedState` holds the three-way base ledger: a nested "
+                "`BTreeMap` keyed by `rule_id` and normalized POSIX relative path "
+                "(`rel_path`), pointing to a `SyncedFileRecord`."
             ),
             code(
                 "rust",
@@ -180,60 +216,65 @@ fn persist_locked(&self, st: &SyncPersistedState) -> Result<()> {
             ),
             clever(
                 "Why SyncedFileRecord Tracks Both local_blake3 and remote_blake3_root",
-                "A subtle trap awaits anyone syncing an encrypted, erasure-coded object "
-                "store: the hash of the plaintext file on your MacBook (`local_blake3`) "
-                "is *never* equal to the encrypted shard Merkle root stored in the "
-                "catalog (`remote_blake3_root`), because every `PUT` generates a fresh "
-                "96-bit AES-256-GCM nonce per stripe! Two identical plaintexts uploaded "
-                "at different times produce completely different ciphertexts and Merkle "
-                "roots.\n\n"
-                "By recording `local_blake3` (plaintext digest), `remote_blake3_root` "
-                "(encrypted shard Merkle root), and `remote_version_id` together in "
-                "`SyncedFileRecord`, `FolderSyncManager` can answer 'did local change?' "
-                "purely by hashing disk bytes, and 'did remote change?' purely from the "
-                "cheap metadata listing (`list_objects_v2`) without downloading a single "
-                "remote shard! Remote payload bytes are only fetched when the remote "
-                "catalog actually changed—or when both sides diverged and we need to "
-                "check whether concurrent edits converged to identical plaintext.",
+                "Here's a sneaky catch when you sync an encrypted, erasure-coded "
+                "object store: the hash of the plain file sitting on your MacBook "
+                "(`local_blake3`) will *never* match the encrypted shard Merkle root "
+                "stored in the cluster catalog (`remote_blake3_root`). Why? Because "
+                "every `PUT` generates a brand-new random 96-bit AES-256-GCM nonce for "
+                "each stripe! Upload the exact same `budget.xlsx` twice in a row, and "
+                "you get two completely different ciphertexts and Merkle roots.\n\n"
+                "By saving `local_blake3` (the plaintext fingerprint), "
+                "`remote_blake3_root` (the encrypted shard Merkle root), and "
+                "`remote_version_id` together in `SyncedFileRecord`, "
+                "`FolderSyncManager` can answer \"did my laptop change?\" purely by "
+                "hashing local disk bytes, and \"did the swarm change?\" purely from a "
+                "cheap metadata listing (`list_objects_v2`), without downloading a "
+                "single remote shard! We only download actual file bytes when the "
+                "remote catalog really moved, or when both sides edited offline and "
+                "we want to check whether they happened to make the exact same change.",
             ),
             h3("The 5-Second Autonomous Background Loop"),
             p(
-                "When `HiveOrganism::spawn_background_loops()` boots (in "
-                "`crates/s3-fly-swarm/src/organism.rs`), loop #7 wakes every **5 seconds** "
-                "on the Tokio runtime and executes `folder_sync.sync_all_enabled(&org7)`. "
-                "Every 6th tick (30 seconds), the same lightweight scheduler piggybacks "
-                "`refresh_local_telemetry()` to update live OS disk free space and uptime "
-                "metrics. Operators and automated tests can also trigger an immediate "
-                "synchronization pass on demand via `POST /_fly/sync-folders/{id}/run` or "
-                "pause a rule temporarily without discarding its ledger via "
-                "`POST /_fly/sync-folders/{id}/toggle`."
+                "When `HiveOrganism::spawn_background_loops()` starts up (in "
+                "`crates/s3-fly-swarm/src/organism.rs`), loop #7 wakes up every "
+                "**5 seconds** on the Tokio runtime and runs "
+                "`folder_sync.sync_all_enabled(&org7)`. Every 6th tick (30 seconds), "
+                "that same lightweight timer piggybacks `refresh_local_telemetry()` to "
+                "update live OS free disk space and uptime stats. You don't have to "
+                "wait 5 seconds during testing or manual runs either: calling "
+                "`POST /_fly/sync-folders/{id}/run` triggers an immediate pass, and "
+                "`POST /_fly/sync-folders/{id}/toggle` pauses a rule cleanly without "
+                "wiping its ledger."
             ),
             p(
-                "Notice a vital async-engineering detail inside `sync_rule_once`: reading "
-                "and BLAKE3-hashing every local file is synchronous disk and CPU I/O. "
-                "Running `scan_local_dir` directly on a Tokio worker thread would starve "
-                "concurrent S3 HTTP handlers and SWIM gossip heartbeats. Therefore, step 1 "
-                "offloads the entire recursive directory walk onto Tokio's dedicated "
-                "blocking thread pool via `tokio::task::spawn_blocking(move || scan_local_dir(&local_root)).await`, "
-                "returning a deterministic `BTreeMap<String, (String, u64)>` mapping "
-                "relative paths to `(blake3_hex, size_bytes)`."
+                "There's an important async-programming detail hidden inside "
+                "`sync_rule_once`. Walking a folder tree and computing BLAKE3 hashes "
+                "across gigabytes of files is synchronous disk and CPU work. If you "
+                "ran `scan_local_dir` directly on a Tokio worker thread, it would clog "
+                "the runtime and stall incoming S3 HTTP requests and SWIM gossip "
+                "heartbeats. So step 1 pushes the entire recursive scan onto Tokio's "
+                "dedicated blocking thread pool with "
+                "`tokio::task::spawn_blocking(move || scan_local_dir(&local_root)).await`, "
+                "returning a clean, sorted `BTreeMap<String, (String, u64)>` that maps "
+                "each relative path to `(blake3_hex, size_bytes)`."
             ),
             p(
-                "Step 2 snapshots the remote state from `hive.list_objects_v2(&rule.bucket, \"\", None, 1000, None)`, "
-                "skipping `is_delete_marker` tombstones and `.s3fly_folder` directory "
-                "placeholders, filtering strictly to `obj.storage_scope == rule.scope` "
-                "and `viewer.can_view_object(&obj)`, and stripping any configured "
-                "`rule.prefix`. Step 3 forms the sorted union of every path known to any "
-                "of the three worlds and evaluates the reconciliation algebra."
+                "Step 2 grabs the current remote snapshot from "
+                "`hive.list_objects_v2(&rule.bucket, \"\", None, 1000, None)`. It "
+                "skips `is_delete_marker` tombstones and `.s3fly_folder` directory "
+                "placeholders, filters strictly to `obj.storage_scope == rule.scope` "
+                "and `viewer.can_view_object(&obj)`, and strips any configured "
+                "`rule.prefix`. Step 3 builds the sorted union of every path known to "
+                "any of the three snapshots and runs the reconciliation rules."
             ),
             h2("The Six-Case, Eight-Scenario Reconciliation Algebra"),
             p(
-                "Let `L` denote the current local filesystem snapshot, `R` denote the "
-                "current remote S3-Hive catalog snapshot for `(bucket, scope, prefix)`, "
-                "and `B` denote the previous synchronized ledger persisted in "
-                "`folder_sync.json`. For every relative path `p` in the universe of "
-                "candidate paths, the reconciler evaluates a pure total function over "
-                "the triple `(L[p], R[p], B[p])`:"
+                "Don't let the word \"algebra\" scare you off. For any relative path "
+                "`p` (like `budget.xlsx`), the reconciler just asks three plain "
+                "questions: Is it on my laptop right now (`L`)? Is it in the hive "
+                "right now (`R`)? And was it in our Polaroid ledger last time (`B`)? "
+                "Evaluating the triple `(L[p], R[p], B[p])` gives a single exact "
+                "answer every time:"
             ),
             eq(
                 "P = keys(L) &cup; keys(R) &cup; keys(B) &nbsp;&nbsp;&rArr;&nbsp;&nbsp; "
@@ -248,12 +289,11 @@ fn persist_locked(&self, st: &SyncPersistedState) -> Result<()> {
                 "wide",
             ),
             p(
-                "Because each element of the triple `(local_opt, remote_opt, prev_opt)` "
-                "is an `Option`, Rust's exhaustive `match` compiler enforces that every "
-                "combinatorial state is explicitly handled. Expanding `Case C`, `Case D`, "
-                "and `Case E` by their `local_changed` and `remote_changed` predicates "
-                "yields the complete six-case, eight-scenario truth table codified in "
-                "Table 13-1."
+                "Because each slot in `(local_opt, remote_opt, prev_opt)` is a Rust "
+                "`Option`, the compiler's exhaustive `match` check makes it impossible "
+                "to forget an edge case. Expanding `Case C`, `Case D`, and `Case E` "
+                "with `local_changed` and `remote_changed` gives the complete six-case, "
+                "eight-scenario decision matrix shown in Table 13-1."
             ),
             table(
                 "Table 13-1: Complete Three-Way Reconciliation Decision Matrix (`FolderSyncManager::sync_rule_once`)",
@@ -319,7 +359,7 @@ fn persist_locked(&self, st: &SyncPersistedState) -> Result<()> {
                         "Present",
                         "Present",
                         "Present",
-                        "`(local_changed=false, remote_changed=false)` — Steady state.",
+                        "`(local_changed=false, remote_changed=false)`: steady state.",
                         "Zero I/O, zero network traffic (`unchanged += 1`).",
                     ],
                     [
@@ -327,7 +367,7 @@ fn persist_locked(&self, st: &SyncPersistedState) -> Result<()> {
                         "Present",
                         "Present",
                         "Present",
-                        "`(local_changed=true, remote_changed=false)` — Unilateral local edit.",
+                        "`(local_changed=true, remote_changed=false)`: unilateral local edit.",
                         "Push updated local bytes to Hive; advance ledger (`uploaded += 1`).",
                     ],
                     [
@@ -335,7 +375,7 @@ fn persist_locked(&self, st: &SyncPersistedState) -> Result<()> {
                         "Present",
                         "Present",
                         "Present",
-                        "`(local_changed=false, remote_changed=true)` — Unilateral remote edit.",
+                        "`(local_changed=false, remote_changed=true)`: unilateral remote edit.",
                         "Pull updated remote bytes atomically to disk; advance ledger (`downloaded += 1`).",
                     ],
                     [
@@ -366,46 +406,49 @@ fn persist_locked(&self, st: &SyncPersistedState) -> Result<()> {
             ),
             h3("Why Edit Always Beats Delete (Cases C1 and D1)"),
             p(
-                "Pay close attention to the asymmetry baked into Cases C1 and D1. "
-                "Suppose Alice deletes `roadmap.md` on her Studio Mac at 10:00 AM while "
-                "Bob is offline editing `roadmap.md` on a train. When Bob reconnects, "
-                "his local syncer sees `(Some(bob_hash), None, Some(prev))`. Because "
-                "`bob_hash != prev.local_blake3`, Case D1 fires: rather than obeying "
-                "Alice's deletion and wiping out two hours of Bob's writing, S3-Hive "
-                "re-uploads Bob's modified version into the Hive so Alice receives it "
-                "on her next 5-second pass. Symmetrically, if Bob deleted the file on "
-                "the train while Alice edited it at home, Case C1 observes "
-                "`remote_changed == true` and pulls Alice's updated file back to Bob's "
-                "disk. Deletions *only* propagate when the opposite side is verifiably "
-                "untouched since the last ledger checkpoint."
+                "Take a closer look at the safety bias built into Cases C1 and D1. "
+                "Suppose Alice deletes `roadmap.md` on her Studio Mac at 10:00 AM "
+                "while Bob is offline on a train revising that same `roadmap.md`. "
+                "When Bob's laptop reconnects, his syncer sees `(Some(bob_hash), None, "
+                "Some(prev))`. Because `bob_hash != prev.local_blake3`, Case D1 kicks "
+                "in: instead of blindly obeying Alice's delete and throwing away two "
+                "hours of Bob's writing, S3-Hive re-uploads Bob's updated version to "
+                "the hive so Alice gets it back on her next 5-second tick. Flip it "
+                "around, and if Bob deleted the file on the train while Alice edited "
+                "it at home, Case C1 spots `remote_changed == true` and pulls Alice's "
+                "new draft right back onto Bob's laptop. A delete *only* spreads when "
+                "the other side hasn't been touched since the last ledger snapshot."
             ),
             h3("Zero-Data-Loss Offline Conflicts and Convergent Short-Circuiting (Case E)"),
             p(
-                "The hardest case in distributed synchronization is **Case E5**: both "
-                "devices edited the exact same path independently while partitioned, or "
-                "a user links a non-empty local folder to an already-populated bucket "
-                "for the very first time (`prev_opt == None`). Before creating a conflict "
-                "artifact, `FolderSyncManager` performs a clever deduplication check: "
-                "it downloads the remote plaintext bytes and computes "
+                "Now let's come back to our airplane `budget.xlsx` moment: **Case E5**, "
+                "where both people edited the exact same path offline, or where you "
+                "link a folder that already has files to a bucket that already has "
+                "files (`prev_opt == None`). Before creating a conflict copy, "
+                "`FolderSyncManager` runs a smart shortcut: it downloads the remote "
+                "plaintext bytes and hashes them with "
                 "`let remote_plain_hash = blake3_hex(&remote_bytes)`. If "
-                "`&remote_plain_hash == l_hash` (for instance, both machines ran the same "
-                "code formatter, or the user copied a folder via USB before enabling "
-                "sync), Case E4 fast-forwards the ledger silently with zero spurious "
-                "conflict files!"
+                "`&remote_plain_hash == l_hash` (say, both machines ran the exact same "
+                "code formatter, or you copied a big photo archive by USB before "
+                "turning sync on), Case E4 quietly fast-forwards the ledger without "
+                "creating a single duplicate conflict file!"
             ),
             p(
-                "Only when the two plaintext digests genuinely diverge does S3-Hive "
-                "invoke `make_conflict_path(&abs_local, &hive.local_node_id)`. The "
-                "helper preserves the file extension so macOS Quick Look, Excel, and "
-                "Photoshop still open the conflict copy effortlessly, slugifying the "
-                "local node ID into `<stem>.sync-conflict-<slugified_node>.<ext>` "
-                "(for example, `notes.sync-conflict-hive-node-1.txt`). First it copies "
-                "the local edit safely to the conflict sibling; next it atomically swaps "
-                "the canonical remote bytes into `abs_local` and updates the ledger to "
-                "track the canonical file. On the *very next* 5-second tick, the newly "
-                "created `.sync-conflict-*` sibling looks like a brand-new local file "
-                "(Case A!) and automatically uploads into S3-Hive so every other device "
-                "in the family or team can inspect and merge both versions."
+                "Only when the two plaintext hashes genuinely differ does S3-Hive call "
+                "`make_conflict_path(&abs_local, &hive.local_node_id)`. Notice a small "
+                "thoughtful detail here: it keeps the original file extension at the "
+                "end so macOS Quick Look, Excel, and Photoshop still recognize and "
+                "open the file right away. It slugifies the local node ID into "
+                "`<stem>.sync-conflict-<slugified_node>.<ext>` (for example, "
+                "`budget.sync-conflict-macbook-pro.xlsx` or "
+                "`notes.sync-conflict-hive-node-1.txt`). First it copies your local "
+                "airplane edit safely into that conflict sibling. Next it atomically "
+                "swaps the remote version into `abs_local` and updates the ledger to "
+                "track the canonical file. Five seconds later on the very next tick, "
+                "that new `.sync-conflict-*` file looks like a brand-new local file "
+                "(Case A!), so S3-Hive automatically uploads it to the swarm too. That "
+                "way both you and your partner can see both versions side by side and "
+                "merge them calmly."
             ),
             code(
                 "rust",
@@ -430,7 +473,7 @@ fn persist_locked(&self, st: &SyncPersistedState) -> Result<()> {
             report.unchanged += 1;
         } else {
             // Preserve local edit in `<stem>.sync-conflict-<node>.<ext>`
-            // and write remote version cleanly to `abs_local` — ZERO DATA LOSS!
+            // and write remote version cleanly to `abs_local`: ZERO DATA LOSS!
             let conflict_path =
                 make_conflict_path(&abs_local, &hive.local_node_id);
             let _ = fs::copy(&abs_local, &conflict_path);
@@ -463,20 +506,21 @@ fn make_conflict_path(orig: &Path, node_id: &str) -> PathBuf {
             ),
             h2("Crash-Safe Atomic Swaps & Real-World Filesystem Hazards"),
             p(
-                "Writing a sync engine that passes unit tests on synthetic in-memory "
-                "trees is straightforward. Surviving a real macOS Finder directory or "
-                "Linux workstation requires defending against four relentless filesystem "
-                "hazards: torn writes during power loss, OS clutter storms, infinite "
-                "symlink recursion, and privacy-lane leakage."
+                "Writing a sync engine that passes unit tests on tidy in-memory "
+                "folders is the easy part. Surviving a real macOS Finder directory or "
+                "Linux workstation means guarding against four everyday OS hazards: "
+                "half-written files during power loss, desktop clutter files, infinite "
+                "symlink loops, and accidental privacy-lane leaks."
             ),
             h3("Atomic Download Swaps (`write_file_atomic`)"),
             p(
-                "Never truncate and stream downloaded bytes directly into a user's live "
-                "document path. If the laptop battery dies halfway through writing a "
-                "40 MiB Keynote deck—or if macOS Spotlight or Preview opens the file "
-                "while only half its bytes have landed—the user experiences corrupted "
-                "reads or a zero-byte file. S3-Hive avoids torn writes entirely via "
-                "POSIX atomic replacement in `write_file_atomic`:"
+                "Here's a rule every serious storage engineer learns the hard way: "
+                "never overwrite a user's live document in place. Suppose your laptop "
+                "battery dies halfway through writing a 40 MiB Keynote deck, or macOS "
+                "Spotlight opens the file while only half its bytes have hit the SSD. "
+                "Without protection, you're left with a torn, unreadable file or a "
+                "zero-byte husk. S3-Hive prevents torn writes completely by doing an "
+                "all-or-nothing POSIX atomic swap in `write_file_atomic`:"
             ),
             code(
                 "rust",
@@ -517,67 +561,72 @@ fn should_ignore_rel_path(rel: &str) -> bool {
                 """,
             ),
             p(
-                "Because `tmp` is created in the exact same parent directory as `target` "
-                "(guaranteeing the same filesystem mount point), `f.sync_all()` flushes "
-                "the file's data blocks and inode metadata to non-volatile NAND before "
-                "`fs::rename(&tmp, target)` atomically flips the directory entry pointer. "
-                "Any concurrent reader sees either the complete old file or the complete "
-                "new file—never a half-written intermediate state. Notice too that the "
-                "exact same `write -> sync_all -> rename` discipline protects "
-                "`folder_sync.json` itself in `persist_locked` (Listing 13-1)."
+                "Look at how cleanly this works. Because `tmp` sits inside the exact "
+                "same parent folder as `target` (guaranteeing both paths live on the "
+                "same filesystem mount), `f.sync_all()` flushes every byte and inode "
+                "update down to flash storage before `fs::rename(&tmp, target)` flips "
+                "the directory pointer in one atomic step. Any app reading the file at "
+                "that instant sees either the complete old file or the complete new "
+                "file, never a broken half-written mix. And notice that `persist_locked` "
+                "(Listing 13-1) uses the exact same `write -> sync_all -> rename` "
+                "pattern to keep `folder_sync.json` safe too."
             ),
             h3("OS Clutter Filters, Symlink Loops & Cross-Platform Paths"),
             p(
-                "Desktop operating systems scatter hidden metadata files into folders the "
-                "instant a user opens them in Finder or Explorer. Syncing those artifacts "
-                "across machines causes endless ping-pong conflicts and pollutes S3 "
-                "buckets. `should_ignore_rel_path` inspects every path segment (so nested "
-                "clutter inside subdirectories is also caught) and drops:"
+                "Desktop operating systems love dropping hidden housekeeping files "
+                "into folders the second you open them in Finder or Explorer. Syncing "
+                "that noise between machines causes endless ping-pong conflicts and "
+                "clutters your buckets. `should_ignore_rel_path` checks every segment "
+                "of a path (so nested clutter inside subfolders gets caught too) and "
+                "skips:"
             ),
             bullets([
-                "**macOS Finder & Resource Forks (`.DS_Store`, `._*`)**: Finder rewrites `.DS_Store` merely for scrolling a window; AppleDouble `._*` sidecars contain extended attributes meaningless on Linux.",
-                "**Windows Explorer Thumbnails (`Thumbs.db`)**: Locked database caches that generate constant false modifications.",
-                "**Git Metadata Directories (`.git`)**: Synchronizing `.git/index` and loose packfiles asynchronously across two machines is notorious for corrupting repositories when `HEAD` updates before pack objects arrive. Excluding `.git` prevents silent repository destruction while still syncing working-tree source files.",
-                "**In-Flight Partial Downloads (`*.tmp`, `*.part`, `*.s3hive-tmp`)**: Prevents uploading Chrome/Safari half-finished `.part` downloads or S3-Hive's own staging files.",
+                "**macOS Finder & Resource Forks (`.DS_Store`, `._*`)**: Finder rewrites `.DS_Store` just because you scrolled a folder window, and AppleDouble `._*` sidecar files hold macOS-only metadata that just looks like junk on Linux.",
+                "**Windows Explorer Thumbnails (`Thumbs.db`)**: Locked thumbnail caches that trigger constant fake edits.",
+                "**Git Metadata Directories (`.git`)**: Syncing `.git/index` and loose packfiles asynchronously across two machines is famous for corrupting repositories when `HEAD` arrives before its pack objects. Skipping `.git` protects your repo history while still syncing all your normal working-tree source files.",
+                "**In-Flight Partial Downloads (`*.tmp`, `*.part`, `*.s3hive-tmp`)**: Stops S3-Hive from uploading half-finished Chrome or Safari `.part` downloads or its own temporary staging files.",
             ]),
             warning(
                 "Why Symlinks Are Strictly Skipped (ft.is_symlink)",
-                "During `scan_recursive`, S3-Hive inspects `entry.file_type()?` (which "
-                "uses `lstat` rather than following links) and executes "
-                "`if ft.is_symlink() { continue; }`. Following symbolic links creates "
-                "two severe failure modes: (1) an accidental cyclic link (`ln -s .. loop`) "
-                "traps the 5-second scanner in infinite recursion until the process hits "
-                "`ENAMETOOLONG` or exhausts RAM, and (2) a malicious archive unpacked into "
-                "a synced folder containing a symlink to `~/.ssh/id_ed25519` or "
-                "`/etc/passwd` would silently exfiltrate host secrets into a shared family "
-                "bucket. Refusing to traverse symlinks shuts down both hazards completely.",
+                "While walking folders in `scan_recursive`, S3-Hive inspects "
+                "`entry.file_type()?` (which uses `lstat` instead of following links) "
+                "and immediately skips symlinks with `if ft.is_symlink() { continue; }`. "
+                "Following symbolic links opens up two nasty traps: (1) an accidental "
+                "loop (`ln -s .. loop`) sends the 5-second scanner spinning forever "
+                "until it hits `ENAMETOOLONG` or burns through RAM, and (2) unpacking "
+                "a shady archive containing a symlink to `~/.ssh/id_ed25519` or "
+                "`/etc/passwd` would quietly upload your private host secrets into a "
+                "shared family bucket. Ignoring symlinks closes both holes for good.",
             ),
             p(
-                "Finally, `scan_recursive` normalizes Windows backslashes via "
+                "Finally, `scan_recursive` converts Windows backslashes via "
                 "`rel_path.to_string_lossy().replace('\\\\', \"/\")` so S3 keys always "
-                "use canonical POSIX forward slashes regardless of host OS, and "
-                "`guess_content_type` maps extensions (`.png`, `.jpg`, `.webp`, `.mp4`, "
-                "`.mov`, `.pdf`, `.json`, `.md`, `.txt`, `.rs`) to accurate MIME types "
-                "so synced files preview natively in browsers and the S3-Hive Web UI."
+                "use clean POSIX forward slashes no matter which OS uploaded them. "
+                "And `guess_content_type` maps common extensions (`.png`, `.jpg`, "
+                "`.webp`, `.mp4`, `.mov`, `.pdf`, `.json`, `.md`, `.txt`, `.rs`) to "
+                "accurate MIME types so synced files preview cleanly in browsers and "
+                "the S3-Hive Web UI."
             ),
             h3("Scope-Aware Zero-Knowledge Syncing (`Common`, `PrivateVault`, `LocalOnly`)"),
             p(
-                "Every `FolderSyncRule` carries a `scope: StorageVisibility`. This makes "
-                "Dropbox-style local mirroring work seamlessly with S3-Hive's three "
-                "privacy lanes from Part II:"
+                "Every `FolderSyncRule` carries a `scope: StorageVisibility`. That "
+                "means Dropbox-style local folder mirroring fits right into the three "
+                "privacy lanes we built in Part II:"
             ),
             bullets([
-                "**`Common` Sync Rules**: Mirror a shared folder such as `~/FamilyPhotos` into a shared bucket (`family-cloud`). Every device in the Swarm Group receives the files via SWIM catalog gossip + encrypted Reed-Solomon shards.",
-                "**`PrivateVault` Sync Rules**: Mirror a sensitive local folder such as `~/Taxes-2026` with zero-knowledge privacy. When scanning remote objects, `sync_rule_once` checks `obj.storage_scope == rule.scope && viewer.can_view_object(&obj)` and decrypts each opaque vault object key back to its plaintext path via `hive.resolve_readable_key(&rule.bucket, &obj)`. On your MacBook, you see clean filenames like `w2-2026.pdf`; on your brother's NAS hosting your Reed-Solomon shards, the catalog holds only an encrypted key and opaque ciphertext shards!",
-                "**`LocalOnly` Sync Rules**: Provide versioned, crash-safe local archival into the node's own `DiskShardStore` without replicating a single byte to peers.",
+                "**`Common` Sync Rules**: Mirror a shared folder like `~/FamilyPhotos` into a shared bucket (`family-cloud`). Every device in the Swarm Group gets the files through SWIM catalog gossip and encrypted Reed-Solomon shards.",
+                "**`PrivateVault` Sync Rules**: Mirror a sensitive folder like `~/Taxes-2026` with true zero-knowledge privacy. When scanning remote objects, `sync_rule_once` checks `obj.storage_scope == rule.scope && viewer.can_view_object(&obj)` and decrypts each opaque vault object key back to its real path via `hive.resolve_readable_key(&rule.bucket, &obj)`. On your MacBook, you see clean filenames like `w2-2026.pdf`. On your brother's NAS hosting your backup shards, the catalog holds only an encrypted key and unreadable ciphertext!",
+                "**`LocalOnly` Sync Rules**: Give you versioned, crash-safe local backup inside your own machine's `DiskShardStore` without shipping a single byte to other peers.",
             ]),
-            h2("Worked Trace: An Offline Airplane Edit & Conflict-Free Recovery"),
+            h2("Worked Trace: Our Airplane Budget Edit & Conflict-Free Recovery"),
             p(
-                "To see all three layers working together—the 3-way BLAKE3 ledger, "
-                "atomic file swaps, conflict preservation, and NAT-traversing P2P "
-                "replication—let us trace a realistic family trip planning file, "
-                "`quarterly-plan.md`, mirrored between **Laptop A** (`macbook-pro`) and "
-                "**Studio Mac B** (`mac-studio`) in bucket `family-cloud` (scope `Common`)."
+                "Let's replay our Friday airplane story from start to finish and watch "
+                "all the pieces click together: the 3-way BLAKE3 ledger, atomic file "
+                "swaps, conflict copies, and NAT-punching P2P replication. We'll "
+                "follow `budget.xlsx` mirrored between **Laptop A** (`macbook-pro`, "
+                "your laptop on the flight) and **iMac B** (`mac-studio`, your "
+                "partner's computer at home) inside bucket `family-cloud` (scope "
+                "`Common`)."
             ),
             table(
                 "Table 13-2: Chronological End-to-End Trace of Concurrent Offline Editing & Zero-Data-Loss Resolution",
@@ -585,48 +634,49 @@ fn should_ignore_rel_path(rel: &str) -> bool {
                 [
                     [
                         "**T0**",
-                        "Laptop A creates `quarterly-plan.md` (`h0`) while online.",
+                        "Laptop A creates `budget.xlsx` (`h0`) before leaving for the airport.",
                         "`(Some(h0), None, None)` -> **Case A**",
-                        "Laptop A encrypts, RS-encodes, and uploads `v1` (`root1`). Ledger records `(h0, root1, v1)`. Studio Mac B runs **Case B** 5s later and atomically pulls `h0`.",
+                        "Laptop A encrypts, RS-encodes, and uploads `v1` (`root1`). Ledger records `(h0, root1, v1)`. iMac B runs **Case B** 5s later and atomically pulls `h0`.",
                     ],
                     [
                         "**T1**",
-                        "Laptop A boards a flight (offline). User A edits file -> `hA`. Meanwhile at home, User B edits file -> `hB`.",
-                        "Laptop A unreachable; Studio B sees `(Some(hB), Some(root1,v1), Some(h0,root1,v1))` -> **Case E2**",
-                        "Studio B uploads `v2` (`root2`) across the hive and updates its ledger to `(hB, root2, v2)`.",
+                        "Laptop A boards the flight (offline) and updates hotel costs -> `hA`. At home, partner adds car rental -> `hB`.",
+                        "Laptop A unreachable; iMac B sees `(Some(hB), Some(root1,v1), Some(h0,root1,v1))` -> **Case E2**",
+                        "iMac B uploads `v2` (`root2`) across the hive and updates its ledger to `(hB, root2, v2)`.",
                     ],
                     [
                         "**T2**",
-                        "Laptop A lands and connects to hotel Wi-Fi. `iroh 1.6` QUIC punches through hotel NAT and gossips catalog delta (`v2`, `root2`).",
+                        "Laptop A lands and joins hotel Wi-Fi. `iroh 1.6` QUIC punches through hotel NAT and gossips catalog delta (`v2`, `root2`).",
                         "Laptop A scans disk (`hA`) and catalog (`root2, v2`) vs ledger (`h0, root1, v1`). Both `local_changed` and `remote_changed` are `true` -> **Case E5**.",
-                        "Laptop A downloads `v2` plaintext (`hB`), confirms `hB != hA`, copies `hA` to `quarterly-plan.sync-conflict-macbook-pro.md`, and atomically swaps `hB` into `quarterly-plan.md`.",
+                        "Laptop A downloads `v2` plaintext (`hB`), confirms `hB != hA`, copies `hA` to `budget.sync-conflict-macbook-pro.xlsx`, and atomically swaps `hB` into `budget.xlsx`.",
                     ],
                     [
                         "**T3**",
                         "5 seconds later (next sync tick on Laptop A).",
-                        "`quarterly-plan.sync-conflict-macbook-pro.md` has `(Some(hA), None, None)` -> **Case A**.",
-                        "Conflict sibling automatically uploads to Hive; Studio Mac B downloads it via **Case B** so both people see both edits!",
+                        "`budget.sync-conflict-macbook-pro.xlsx` has `(Some(hA), None, None)` -> **Case A**.",
+                        "Conflict sibling automatically uploads to Hive; iMac B downloads it via **Case B** so both partners see both versions!",
                     ],
                     [
                         "**T4**",
-                        "User A merges both edits into `quarterly-plan.md` (`hM`) and deletes the `.sync-conflict` file.",
-                        "`quarterly-plan.md`: **Case E2** (upload `hM`). Conflict sibling: `(None, Some(unchanged), Some(prev))` -> **Case C2**.",
-                        "Merged `hM` replicates cleanly to Studio Mac B (**Case E3**); clean deletion of the conflict sibling propagates (**Case D2**), leaving both folders spotless.",
+                        "You merge both sets of numbers into `budget.xlsx` (`hM`) and delete the `.sync-conflict` file.",
+                        "`budget.xlsx`: **Case E2** (upload `hM`). Conflict sibling: `(None, Some(unchanged), Some(prev))` -> **Case C2**.",
+                        "Merged `hM` replicates cleanly to iMac B (**Case E3**); clean deletion of the conflict sibling propagates (**Case D2**), leaving both folders spotless.",
                     ],
                 ],
             ),
             note(
                 "How Sync Traffic Crosses Hotel Firewalls Without Port Forwarding",
-                "Look closely at step **T2** in Table 13-2 and the lower half of Figure 13-1. "
-                "When Laptop A wakes up behind hotel carrier-grade NAT, `FolderSyncManager` "
-                "never opens a single custom socket: it simply calls `hive.put_object_scoped` "
-                "and `hive.get_object_for_viewer`. Beneath `HiveOrganism`, S3-Hive's "
-                "`iroh 1.6` QUIC v2 transport (`ALPN = b\"s3-hive/p2p/2\"`) encapsulates "
-                "binary `postcard`-encoded `P2pRequest` frames prefixed with the 4-byte "
-                "magic header `SH\\x02\\x00` (up to `MAX_FRAME_BYTES = 64 MiB`), punching "
-                "UDP holes directly to home peers or transparently relaying through "
-                "encrypted N0 DERP relays when symmetrical NAT blocks direct UDP. Folder "
-                "sync inherits global zero-config NAT traversal automatically.",
+                "Look closely at step **T2** in Table 13-2 and the lower half of "
+                "Figure 13-1. When Laptop A wakes up behind restrictive hotel Wi-Fi "
+                "NAT, `FolderSyncManager` never opens a custom socket of its own: it "
+                "just calls `hive.put_object_scoped` and `hive.get_object_for_viewer`. "
+                "Underneath `HiveOrganism`, S3-Hive's `iroh 1.6` QUIC v2 transport "
+                "(`ALPN = b\"s3-hive/p2p/2\"`) wraps binary `postcard`-encoded "
+                "`P2pRequest` frames prefixed with the 4-byte magic header "
+                "`SH\\x02\\x00` (up to `MAX_FRAME_BYTES = 64 MiB`). It punches UDP "
+                "holes straight to your home machines, or falls back transparently "
+                "to encrypted N0 DERP relays whenever symmetric NAT blocks direct "
+                "UDP. Folder sync gets zero-config global NAT traversal for free.",
             ),
         ],
     }
@@ -648,70 +698,80 @@ def chapter_14() -> dict:
             "S3-Hive Design Manifesto",
         ),
         "summary": (
-            "This chapter bridges the two outward faces of S3-Hive: machines and "
-            "humans. Part A dissects the `s3-fly-server` HTTP gateway built on "
-            "`axum 0.8`, showing how authentic AWS S3 XML serialization, SigV4 "
-            "verification, streaming multipart uploads, and O(1) stripe-selective "
-            "HTTP 206 range seeks let `aws s3`, `restic`, and `rclone` work untouched. "
-            "Part B steps inside `s3-fly-desktop`, exploring Discord's *Project "
-            "Phoenix* pure-Rust GPUI architecture, the non-blocking Tokio ↔ GPUI "
-            "async bridge, 60 FPS isometric 3D Metal honeycomb rendering, and "
-            "progressive-disclosure Apple HIG Daylight design across native desktop "
-            "and the zero-CDN embedded Web PWA."
+            "This chapter looks at the two outward faces of S3-Hive: how it talks "
+            "to existing backup tools, and how it feels in a human's hands. Part A "
+            "walks through `s3-fly-server` on `axum 0.8`, explaining why speaking "
+            "authentic AWS S3 XML, SigV4 authentication, streaming multipart "
+            "uploads, and O(1) HTTP 206 range seeks makes `aws s3`, `restic`, and "
+            "`rclone` work out of the box. Part B steps inside `s3-fly-desktop` to "
+            "show why pure Rust + GPUI on Apple Metal beats heavy Electron apps, "
+            "how a restaurant-kitchen async bridge keeps the UI at a silky 60 FPS, "
+            "how the 3D isometric honeycomb is painted on Metal, and why everyday "
+            "people deserve calm, jargon-free design across desktop and mobile."
         ),
         "blocks": [
             h2("Part A: Speaking Authentic AWS S3 REST XML (s3-fly-server)"),
             p(
-                "One of the quietest traps in storage engineering is inventing a bespoke "
-                "REST JSON API and promising to write CLI tools, backup integrations, "
-                "and mobile SDKs 'later.' The real world already standardized on a "
-                "universal object-storage lingua franca twenty years ago: the **Amazon "
-                "S3 REST XML protocol**. By speaking S3 faithfully down to its XML "
-                "namespace (`http://s3.amazonaws.com/doc/2006-03-01/`), ETag quoting "
-                "conventions, query-string subresource dispatch, and AWS Signature "
-                "Version 4 (`AWS4-HMAC-SHA256`) cryptography, S3-Hive instantly unlocks "
-                "decades of battle-tested ecosystem tools—`aws s3`, `restic`, `rclone`, "
-                "`boto3`, `s5cmd`, Cyberduck, and every modern media player—with zero "
-                "custom plugins or kernel FUSE drivers."
+                "One of the easiest traps in storage software is inventing your own "
+                "custom JSON API and promising to write CLI tools, backup plugins, "
+                "and mobile SDKs \"later.\" The software world already agreed on a "
+                "universal wall outlet for object storage twenty years ago: the "
+                "**Amazon S3 REST XML protocol**."
+            ),
+            p(
+                "Think about what happens when your storage engine plugs straight into "
+                "that standard outlet. Every backup app, command-line tool, photo "
+                "syncer, and media server built over the past two decades already "
+                "knows how to talk S3. By speaking S3 faithfully down to its XML "
+                "namespace (`http://s3.amazonaws.com/doc/2006-03-01/`), quoted ETags, "
+                "query-string subresources, and AWS Signature Version 4 "
+                "(`AWS4-HMAC-SHA256`) signing math, S3-Hive works right out of the "
+                "box with `aws s3`, `restic`, `rclone`, `boto3`, `s5cmd`, Cyberduck, "
+                "and modern video players. You don't have to install custom browser "
+                "extensions, third-party sync plugins, or brittle kernel FUSE drivers."
             ),
             h3("Unified Router Architecture on `axum 0.8`"),
             p(
-                "In `crates/s3-fly-server/src/router.rs`, `build_router_with_options` "
-                "mounts four distinct protocol planes onto a single `axum 0.8` router "
-                "wrapped in `tower_http::cors::CorsLayer` and a generous "
+                "Inside `crates/s3-fly-server/src/router.rs`, "
+                "`build_router_with_options` mounts four separate protocol planes onto "
+                "a single `axum 0.8` HTTP router wrapped in "
+                "`tower_http::cors::CorsLayer` and a generous "
                 "`DefaultBodyLimit::max(2 * 1024 * 1024 * 1024)` (2 GiB per request, "
-                "allowing large single-shot PUTs and huge multipart chunks without "
-                "axum's default 2 MiB ceiling):"
+                "replacing axum's tiny default 2 MiB ceiling so large single-shot "
+                "uploads and huge multipart chunks flow right through):"
             ),
             bullets([
-                "**Human Web UI & Mobile PWA (`/ui`, `/ui/manifest.json`)**: Plus clever browser content negotiation on `GET /`—when a browser sends `Accept: text/html` with no S3 query parameters, `s3_list_buckets` issues an HTTP `307 Temporary Redirect` straight to `/ui`, while `aws s3 ls` and `curl` receive pure `ListAllMyBucketsResult` XML.",
-                "**Organism Control & Telemetry Plane (`/_fly/*`)**: JSON endpoints powering the Web UI, CLI operators, Pollinator passes, encrypted S3 Cloud Witnesses, local folder sync rules, AI Cortex evolution, and chaos-testing triggers.",
-                "**Mutually Authenticated Mesh RPC Plane (`/_peer/*`)**: Peer-to-peer shard replication, SWIM gossip deltas, and BitTorrent Swarm Group piece exchange protected by `X-Hive-Auth` BLAKE3 MACs.",
-                "**Standard AWS S3 Path-Style REST Plane (`/`, `/{bucket}`, `/{bucket}/{*key}`)**: Dispatched dynamically by HTTP verb and query-string subresource (`?versioning`, `?encryption`, `?lifecycle`, `?tagging`, `?policy`, `?cors`, `?versions`, `?uploads`, `?delete`, `?uploadId=...&partNumber=...`).",
+                "**Human Web UI & Mobile PWA (`/ui`, `/ui/manifest.json`)**: Includes friendly content negotiation on `GET /`. When a web browser visits `/` with `Accept: text/html` and no S3 query parameters, `s3_list_buckets` sends an HTTP `307 Temporary Redirect` straight to `/ui`. Meanwhile, `aws s3 ls` and `curl` get pure `ListAllMyBucketsResult` XML.",
+                "**Organism Control & Telemetry Plane (`/_fly/*`)**: JSON endpoints powering the Web UI, CLI operators, Pollinator guest passes, encrypted S3 Cloud Witnesses, local folder sync rules, AI Cortex evolution, and chaos-testing triggers.",
+                "**Mutually Authenticated Mesh RPC Plane (`/_peer/*`)**: Peer-to-peer shard replication, SWIM gossip deltas, and BitTorrent Swarm Group piece exchange locked down by `X-Hive-Auth` BLAKE3 MACs.",
+                "**Standard AWS S3 Path-Style REST Plane (`/`, `/{bucket}`, `/{bucket}/{*key}`)**: Routed dynamically by HTTP verb and query-string subresource (`?versioning`, `?encryption`, `?lifecycle`, `?tagging`, `?policy`, `?cors`, `?versions`, `?uploads`, `?delete`, `?uploadId=...&partNumber=...`).",
             ]),
             p(
-                "XML responses are generated through `crates/s3-fly-server/src/xml.rs` "
-                "(alongside `quick-xml 0.37` in the workspace dependencies), with strict "
-                "RFC entity escaping (`xml_escape` converting `&`, `<`, `>`, `\"`, `'`) "
-                "so filenames containing apostrophes or ampersands never produce malformed "
-                "XML that crashes `aws-sdk` or `restic`. Notice how every `s3_err_response` "
-                "returns an authentic `<Error><Code>...</Code><Message>...</Message>"
-                "<Resource>...</Resource><RequestId>...</RequestId></Error>` payload with "
-                "an `x-amz-request-id` UUID header and exact HTTP status codes (`404 NoSuchKey`, "
-                "`403 AccessDenied`, `403 SignatureDoesNotMatch`, `412 PreconditionFailed`, "
-                "`416 InvalidRange`, `503 SlowDown`)."
+                "XML responses are built in `crates/s3-fly-server/src/xml.rs` "
+                "(alongside `quick-xml 0.37` in the workspace dependencies), with "
+                "strict RFC entity escaping (`xml_escape` converting `&`, `<`, `>`, "
+                "`\"`, `'`) so a filename like `Mom & Dad's Trip.jpg` never creates "
+                "broken XML that crashes `aws-sdk` or `restic`. Every "
+                "`s3_err_response` also returns a genuine "
+                "`<Error><Code>...</Code><Message>...</Message><Resource>...</Resource>"
+                "<RequestId>...</RequestId></Error>` body with an `x-amz-request-id` "
+                "UUID header and the exact HTTP status codes clients expect (`404 "
+                "NoSuchKey`, `403 AccessDenied`, `403 SignatureDoesNotMatch`, `412 "
+                "PreconditionFailed`, `416 InvalidRange`, `503 SlowDown`)."
             ),
             h3("The Unified Security & SigV4 Admission Gate"),
             p(
-                "Before any S3 bucket or object handler touches storage, it passes "
-                "through `check_immune_and_presign` (Listing 14-1). This single gate "
-                "unifies three defenses in under 90 lines of Rust: per-client adaptive "
-                "rate limiting via `ImmuneSystem::check_rate_limit`, full query-string "
-                "presigned URL verification (`X-Amz-Algorithm=AWS4-HMAC-SHA256`), and "
-                "full `Authorization: AWS4-HMAC-SHA256` header verification—including "
-                "cryptographic validation of `x-amz-content-sha256` against the actual "
-                "request body bytes while honoring `UNSIGNED-PAYLOAD` and "
-                "`STREAMING-*` markers sent by AWS SDKs."
+                "Before any S3 bucket or object handler touches your files, the "
+                "request has to get past `check_immune_and_presign` (Listing 14-1). "
+                "Think of it as a single sharp bouncer standing at the front door in "
+                "under 90 lines of Rust. It runs three checks in order: per-client "
+                "adaptive rate limiting through `ImmuneSystem::check_rate_limit`, "
+                "query-string presigned share-link verification "
+                "(`X-Amz-Algorithm=AWS4-HMAC-SHA256`), and full "
+                "`Authorization: AWS4-HMAC-SHA256` header verification. That header "
+                "check even validates `x-amz-content-sha256` against the actual "
+                "request body bytes while respecting the `UNSIGNED-PAYLOAD` and "
+                "`STREAMING-*` markers that official AWS SDKs send."
             ),
             code(
                 "rust",
@@ -799,18 +859,19 @@ fn check_immune_and_presign(
             ),
             h3("O(1) Stripe-Selective Range Reads & Ecosystem Feature Matrix"),
             p(
-                "One feature deserves special applause when streaming 4K home videos or "
-                "restoring single files from multi-gigabyte `restic` packfiles: **HTTP "
-                "206 Byte-Range reads** (`Range: bytes=start-end` or suffix `bytes=-N`). "
-                "In naive erasure-coded stores, answering a 64 KiB range request in the "
-                "middle of a 2 GiB movie requires downloading and Reed-Solomon decoding "
-                "all 2 GiB just to slice out 64 KiB! In `s3_object_dispatch`, S3-Hive "
-                "parses the `Range` header via `parse_byte_range`, calls "
-                "`hive.get_object_range_for_viewer`, and decodes **only the stripes "
-                "intersecting `[start, end]`**, returning `206 Partial Content`, "
-                "`Content-Range: bytes start-end/total`, and an observability header "
-                "`x-hive-stripes-decoded: 1`. Seeking to minute 42 of a 4 GiB video "
-                "decodes a single 4 MiB stripe in O(1) time and O(1) RAM!"
+                "One feature really shines the first time you scrub through a 4K "
+                "family video or restore one small file out of a huge `restic` backup "
+                "pack: **HTTP 206 Byte-Range reads** (`Range: bytes=start-end` or "
+                "suffix `bytes=-N`). In a naive erasure-coded store, answering a "
+                "64 KiB read from the middle of a 2 GiB movie forces the server to "
+                "download and Reed-Solomon decode all 2 GiB just to cut out 64 KiB! "
+                "Inside `s3_object_dispatch`, S3-Hive parses the `Range` header with "
+                "`parse_byte_range`, calls `hive.get_object_range_for_viewer`, and "
+                "decodes **only the stripes touching `[start, end]`**. It answers "
+                "with `206 Partial Content`, `Content-Range: bytes start-end/total`, "
+                "and a handy diagnostic header `x-hive-stripes-decoded: 1`. Jumping "
+                "straight to minute 42 of a 4 GiB movie decodes just one 4 MiB stripe "
+                "in O(1) time and O(1) RAM!"
             ),
             table(
                 "Table 14-1: S3 Wire-Compatibility Matrix Across Production Ecosystem Clients",
@@ -858,85 +919,121 @@ fn check_immune_and_presign(
                     ],
                 ],
             ),
-            h2("Part B: Why Pure Rust + GPUI (The Project Phoenix Pattern)"),
+            h2("Part B: Why Pure Rust + GPUI Beats Electron (The Project Phoenix Pattern)"),
             p(
-                "Building a fast, cryptographically sound storage daemon in Rust is only "
-                "half the journey. Most modern cross-platform desktop apps wrap their "
-                "native daemon in **Electron**—shipping a 300 MB copy of Chromium, V8, "
-                "and Node.js just to draw a sidebar and a file list. For a background "
-                "storage utility meant to live permanently in a user's macOS Dock or "
-                "menu bar, the Electron tax is painful: 400–800 MB of idle resident RAM, "
-                "hundreds of millisecond cold-start lag, battery-draining JavaScript GC "
-                "pauses, and a brittle JSON-over-HTTP or IPC serialization boundary "
-                "separating the UI from the actual Rust storage state."
+                "Writing a fast, encrypted storage engine in Rust is only half the "
+                "job. Most desktop apps today take their native background daemon and "
+                "bolt an **Electron** window on top of it. If you've ever wondered "
+                "why a simple chat app or file-sync utility eats half your MacBook's "
+                "memory and drains your battery on a flight, Electron is usually the "
+                "culprit."
             ),
             p(
-                "S3-Hive rejects that split by adopting the architectural pattern "
-                "popularized by Discord's *Project Phoenix* rewrite and Zed Industries' "
-                "GPU-accelerated editor: **one unified Rust application core driving a "
-                "native Metal GPU UI directly in process**. `crates/s3-fly-desktop` "
-                "depends directly on `gpui = { version = \"0.2.2\", features = [\"runtime_shaders\"] }` "
-                "alongside the exact same workspace crates (`s3-fly-swarm`, `s3-fly-server`, "
-                "`s3-fly-core`) that power headless Linux containers. There is zero "
-                "JavaScript runtime, zero Chromium process tree, and zero IPC marshaling "
-                "between the UI and `HiveOrganism`: reading a live cluster snapshot is "
-                "an in-memory `Arc` method call measured in microseconds."
+                "What does Electron actually ship? Every Electron app bundles its own "
+                "private 300 MB copy of the Google Chrome browser (Chromium, the V8 "
+                "JavaScript engine, and Node.js) just to draw a sidebar and a list of "
+                "files. For a quiet storage app meant to stay open in your macOS Dock "
+                "or menu bar all day, that tax hurts: 400 to 800 MB of RAM eaten while "
+                "sitting completely idle, noticeable startup lag, periodic JavaScript "
+                "garbage-collection pauses that wake up CPU cores and burn battery, "
+                "and a clunky JSON-over-HTTP or IPC wall sitting between the UI and "
+                "the actual Rust storage state."
             ),
             p(
-                "On macOS, `main()` in `crates/s3-fly-desktop/src/main.rs` opens a native "
-                "`1280 × 820` Cocoa window backed directly by Apple Metal with "
-                "`appears_transparent: true` and custom `traffic_light_position: Some(point(px(16.0), px(22.0)))`, "
-                "enabling seamless full-bleed Apple HIG titlebar chrome, native Finder "
-                "drag-and-drop via GPUI's `.on_drop(|this, paths: &ExternalPaths, ...|)` "
+                "S3-Hive skips that whole split by following the pattern made famous "
+                "by Discord's *Project Phoenix* rewrite and Zed Industries' "
+                "GPU-accelerated editor: **one unified Rust core driving a native "
+                "Apple Metal GPU interface in the very same process**. "
+                "`crates/s3-fly-desktop` pulls in "
+                "`gpui = { version = \"0.2.2\", features = [\"runtime_shaders\"] }` "
+                "right next to the exact same workspace crates (`s3-fly-swarm`, "
+                "`s3-fly-server`, `s3-fly-core`) that run inside headless Linux "
+                "containers. There's no JavaScript runtime, no hidden Chromium "
+                "process tree, and no JSON shuttle between UI and storage: reading a "
+                "live cluster snapshot from `HiveOrganism` is an in-memory `Arc` call "
+                "measured in microseconds."
+            ),
+            p(
+                "On macOS, `main()` in `crates/s3-fly-desktop/src/main.rs` opens a "
+                "native `1280 x 820` Cocoa window backed directly by Apple Metal, "
+                "configured with `appears_transparent: true` and custom "
+                "`traffic_light_position: Some(point(px(16.0), px(22.0)))`. That gives "
+                "us a full-bleed Apple HIG titlebar, native Finder drag-and-drop "
+                "through GPUI's `.on_drop(|this, paths: &ExternalPaths, ...|)` "
                 "handler, and global `Cmd+K` instant search across every bucket and "
                 "unlocked privacy lane."
             ),
-            h2("The Non-Blocking Tokio ↔ GPUI Async Bridge (state.rs)"),
+            h2("The Non-Blocking Tokio <-> GPUI Async Bridge (state.rs)"),
             p(
-                "Unifying a multi-threaded Tokio storage organism with a 60 FPS GPU "
-                "rendering loop introduces one classic engineering trap: **thread-pool "
-                "impedance mismatch**. GPUI runs its UI state mutations, layout passes, "
-                "and Metal command encoding on the main application thread (backed by "
-                "macOS's Grand Central Dispatch / `AppKit` run loop), whereas "
-                "`HiveOrganism`, `axum 0.8`, `iroh 1.6`, and `reqwest` require a Tokio "
-                "multi-threaded reactor."
+                "Putting a multi-threaded Tokio storage engine and a 60 FPS GPU app "
+                "inside the same binary brings one classic systems challenge: their "
+                "threads run on two different worlds. GPUI handles clicks, layouts, "
+                "and Apple Metal draw commands on macOS's single main UI thread "
+                "(driven by Grand Central Dispatch and `AppKit`). Meanwhile, "
+                "`HiveOrganism`, `axum 0.8`, `iroh 1.6`, and `reqwest` live inside a "
+                "multi-threaded Tokio async runtime."
+            ),
+            analogy(
+                "The Restaurant Dining Room and the Kitchen",
+                "Picture a well-run neighborhood bistro. The **GPUI main thread** is "
+                "the friendly waiter gliding through the dining room: greeting guests, "
+                "taking orders, and keeping the room moving smoothly at 60 frames per "
+                "second. The **Tokio worker pool** is the hot kitchen behind the "
+                "swinging doors, where heavy cooking happens: encrypting a 500 MiB "
+                "video, splitting Reed-Solomon shards, and shipping pieces across the "
+                "network.\n\n"
+                "Now imagine what happens if the waiter walks into the kitchen and "
+                "stands frozen in front of the oven for ten minutes waiting for a "
+                "roast to finish. Nobody gets menus, nobody gets water, and the whole "
+                "dining room locks up! Instead, the waiter writes your order on a "
+                "ticket (`tokio::sync::oneshot::channel()`), clips it onto the "
+                "kitchen rail (`self.rt.spawn(...)`), and walks right back out to "
+                "serve the room. While the chefs cook, they update a little status "
+                "board (`Arc<RwLock<Option<TransferProgress>>>`) so the UI can show a "
+                "live progress bar. When the dish is ready, the kitchen rings the "
+                "service bell (`tx.send(res)`). The waiter picks it up using a weak "
+                "table ticket (`cx.entity().downgrade()`) and updates the screen. And "
+                "if the guest already left the restaurant (closed the window), the "
+                "weak ticket sees an empty chair and cleans up without crashing.",
             ),
             warning(
                 "Never Call rt.block_on() Inside a GPUI Click Handler",
-                "If a desktop button handler calls `self.core.rt.block_on(hive.put_object(...))` "
+                "If a button handler calls `self.core.rt.block_on(hive.put_object(...))` "
                 "directly while encrypting and Reed-Solomon encoding a 500 MiB video, "
                 "the macOS main thread stalls for seconds. The Metal honeycomb stops "
-                "spinning, window resize events queue up, macOS flashes the spinning "
-                "beachball cursor, and the user assumes the application has crashed.",
+                "spinning, window resizes pile up, macOS pops up the spinning "
+                "beachball cursor, and the user thinks the app just crashed.",
             ),
             clever(
                 "The Zero-Freeze Async Bridge: rt.spawn, oneshot, and Weak Entities",
-                "`DesktopCore` (`crates/s3-fly-desktop/src/state.rs`) solves this cleanly "
-                "using a three-piece bridge that guarantees the Metal render thread never "
-                "blocks for even a single millisecond:\n\n"
-                "1. **Dedicated Embedded Tokio Runtime**: `DesktopCore::boot()` builds a "
-                "4-worker Tokio runtime (`worker_threads(4)`), binds the live S3 REST + "
-                "Web UI HTTP server on `0.0.0.0:9000` (falling back to ephemeral port "
-                "`0.0.0.0:0` if port 9000 is busy), spawns `axum::serve` and all 7 "
-                "biological background loops + `iroh 1.6` P2P on Tokio.\n\n"
+                "`DesktopCore` (`crates/s3-fly-desktop/src/state.rs`) wires up that "
+                "kitchen-and-waiter split in three clean pieces so the Metal render "
+                "thread never blocks for even a single millisecond:\n\n"
+                "1. **Dedicated Embedded Tokio Runtime**: `DesktopCore::boot()` starts "
+                "a 4-worker Tokio runtime (`worker_threads(4)`), binds the live S3 "
+                "REST + Web UI server on `0.0.0.0:9000` (falling back to ephemeral "
+                "port `0.0.0.0:0` if port 9000 is already taken), and spawns "
+                "`axum::serve`, all 7 biological background loops, and `iroh 1.6` P2P "
+                "on Tokio.\n\n"
                 "2. **Fire-and-Observe Transfer Channel**: Every heavy action "
-                "(`spawn_upload_local_paths`, `spawn_download_object`, `spawn_heal_swarm`, "
-                "`spawn_youth_migration`, `spawn_preview_object`, `spawn_join_group_passphrase`) "
-                "creates a `tokio::sync::oneshot::channel()`, spawns the work onto "
-                "`self.rt`, and publishes live progress snapshots (`title`, `detail`, "
-                "`fraction`) into a shared `Arc<RwLock<Option<TransferProgress>>>` "
-                "using `parking_lot::RwLock`. File reads/writes inside those tasks are "
-                "further offloaded via `tokio::task::spawn_blocking`.\n\n"
-                "3. **Weak Entity Re-Entry**: Back on GPUI, the UI listener awaits the "
-                "`oneshot::Receiver` inside `cx.spawn(...)` holding only a **weak handle** "
-                "(`let entity = cx.entity().downgrade()`). When Tokio finishes, "
-                "`entity.update(cx, |this, cx| { ... this.refresh(); cx.notify(); })` "
-                "safely updates the view on the UI thread—and cleanly no-ops if the "
-                "window was already closed!",
+                "(`spawn_upload_local_paths`, `spawn_download_object`, "
+                "`spawn_heal_swarm`, `spawn_youth_migration`, `spawn_preview_object`, "
+                "`spawn_join_group_passphrase`) makes a "
+                "`tokio::sync::oneshot::channel()`, spawns the work onto `self.rt`, "
+                "and publishes live progress updates (`title`, `detail`, `fraction`) "
+                "into a shared `Arc<RwLock<Option<TransferProgress>>>` using "
+                "`parking_lot::RwLock`. Disk reads and writes inside those tasks are "
+                "also offloaded via `tokio::task::spawn_blocking`.\n\n"
+                "3. **Weak Entity Re-Entry**: Back on GPUI, the UI listener awaits "
+                "the `oneshot::Receiver` inside `cx.spawn(...)` holding only a **weak "
+                "handle** (`let entity = cx.entity().downgrade()`). When Tokio "
+                "finishes, `entity.update(cx, |this, cx| { ... this.refresh(); "
+                "cx.notify(); })` safely updates the view on the UI thread, and "
+                "cleanly does nothing if the user already closed the window!",
             ),
             code(
                 "rust",
-                "Listing 14-2: The Tokio ↔ GPUI async bridge and 60 FPS Metal frame driver (state.rs & main.rs)",
+                "Listing 14-2: The Tokio <-> GPUI async bridge and 60 FPS Metal frame driver (state.rs & main.rs)",
                 """
 // crates/s3-fly-desktop/src/state.rs
 pub struct DesktopCore {
@@ -1002,36 +1099,36 @@ fn render(
                 """,
             ),
             p(
-                "Notice a second background cadence in `S3FlyDesktopApp::new`: a "
-                "lightweight GPUI timer wakes every **2 seconds** "
-                "(`cx.background_executor().timer(Duration::from_secs(2)).await`) via "
-                "a downgraded weak entity handle to pull fresh cluster telemetry, SWIM "
-                "node states, and recent organism events via `this.refresh()`. Meanwhile, "
+                "Notice a second quiet timer inside `S3FlyDesktopApp::new`: a "
+                "lightweight GPUI timer wakes up every **2 seconds** "
+                "(`cx.background_executor().timer(Duration::from_secs(2)).await`) "
+                "through a downgraded weak handle to fetch fresh cluster telemetry, "
+                "SWIM node states, and recent events with `this.refresh()`. Meanwhile, "
                 "`window.request_animation_frame()` plus `cx.on_next_frame` drives the "
-                "isometric Metal honeycomb and orbiting bees smoothly at display refresh "
-                "rate without recomputing `redb` catalog queries on every 16.6 ms frame."
+                "isometric Metal honeycomb and flying bees smoothly at display refresh "
+                "rate without hammering `redb` catalog queries every 16.6 ms."
             ),
             h2("Painting 60 FPS Isometric 3D Honeycombs & Bees on Apple Metal (hive_canvas.rs)"),
             p(
-                "Distributed cluster telemetry is notoriously dry when trapped inside "
-                "scrolling JSON tables. Yet embedding a full game engine like Bevy or a "
-                "WebGL canvas just to visualize ten storage nodes would bloat compile "
-                "times and binary size dramatically. Instead, `crates/s3-fly-desktop/src/hive_canvas.rs` "
-                "renders an interactive, Apple-Arcade-inspired **3D Isometric Aurora "
-                "Stage** directly through GPUI's GPU-tessellated `canvas(...)` element "
-                "and `PathBuilder` vector primitives—compiled into pure Apple Metal draw "
+                "Cluster health stats are painfully dry when buried in scrolling JSON "
+                "logs. Still, pulling a full 3D game engine like Bevy or a WebGL "
+                "runtime into a storage app just to draw ten storage nodes would bloat "
+                "compile times and binary size. Instead, "
+                "`crates/s3-fly-desktop/src/hive_canvas.rs` paints a lively, "
+                "Apple-Arcade-inspired **3D Isometric Aurora Stage** straight through "
+                "GPUI's GPU-tessellated `canvas(...)` element and `PathBuilder` vector "
+                "primitives. The entire stage compiles into pure Apple Metal draw "
                 "calls in 859 lines of dependency-free Rust."
             ),
             h3("1. Axial Isometric Projection & The 37-Slot Honeycomb Spiral"),
             p(
-                "Nodes in the swarm are converted into lightweight `HiveCellSnapshot` "
-                "structs—placing the local Queen node first at axial coordinate `(0, 0)` "
-                "and spiraling peers outward through `HEX_SPIRAL: [(i32, i32); 37]` "
-                "(three full concentric hexagonal rings supporting up to 37 visible cells, "
-                "or a 15-slot horizontal `WIDE` ribbon when rendered in `compact` header "
-                "mode). Each axial hex grid coordinate `(q, r)` projects onto the "
-                "isometric tabletop plane using the vertical foreshortening constant "
-                "`ISO_Y = 0.56`:"
+                "Each node in the swarm becomes a lightweight `HiveCellSnapshot`. We "
+                "put the local Queen node dead-center at axial coordinate `(0, 0)` and "
+                "spiral peers outward through `HEX_SPIRAL: [(i32, i32); 37]` (three "
+                "concentric hexagonal rings holding up to 37 visible cells, or a "
+                "15-slot horizontal `WIDE` ribbon in `compact` header mode). Each "
+                "axial hex coordinate `(q, r)` projects onto the angled tabletop plane "
+                "using the vertical foreshortening constant `ISO_Y = 0.56`:"
             ),
             eq(
                 "x = c<sub>x</sub> + s &middot; (&radic;3 &middot; q + (&radic;3 / 2) &middot; r)"
@@ -1042,16 +1139,15 @@ fn render(
             ),
             h3("2. Feathered Aurora Sky & Vanishing-Point Floor Grid"),
             p(
-                "Before a single honeycomb cell is drawn, `paint_3d_hive_stage` builds "
-                "atmospheric depth in two passes. First, four slowly drifting 5-layer "
-                "feathered `paint_soft_bloom` ellipses paint an atmospheric aurora sky "
-                "above `horizon_y` (`0.34·h`): deep violet (`0x6d28d9`), magenta "
-                "(`0xc026d3`), honey-amber (`0xf59e0b`), and a warm golden floor pool "
-                "(`0xfbbf24`) directly beneath the hive whose alpha swells dynamically "
-                "with `burst_intensity` whenever an upload or Macrophage heal fires. "
-                "Second, 18 converging perspective rays fan outward from the horizon "
-                "seam toward the viewport floor, intersected by 8 horizontal depth lines "
-                "foreshortened with a power-law perspective curve:"
+                "Before drawing a single honeycomb column, `paint_3d_hive_stage` sets "
+                "the mood in two passes. First, four gently drifting 5-layer feathered "
+                "`paint_soft_bloom` ellipses glow across the sky above `horizon_y` "
+                "(`0.34*h`): deep violet (`0x6d28d9`), magenta (`0xc026d3`), "
+                "honey-amber (`0xf59e0b`), and a warm golden floor pool (`0xfbbf24`) "
+                "underneath the hive whose brightness swells with `burst_intensity` "
+                "whenever an upload or Macrophage heal runs. Second, 18 perspective "
+                "rays fan out from the horizon down across the floor, crossed by 8 "
+                "horizontal depth lines spaced by a power-law perspective curve:"
             ),
             eq(
                 "y<sub>grid</sub>(j) = y<sub>horizon</sub> + H<sub>floor</sub> &middot; "
@@ -1061,27 +1157,31 @@ fn render(
             ),
             h3("3. Painter's Algorithm Depth-Sorted 3D Hexagonal Prisms"),
             p(
-                "Because GPUI's `PathBuilder` draws 2D GPU-antialiased paths without a "
-                "hardware Z-buffer, true 3D occlusion is achieved using the classic "
-                "**Painter's Algorithm**: every placed hexagonal column is sorted strictly "
-                "back-to-front by its floor coordinate `y_floor` (`draw_order.sort_by(|&a, &b| placed[a].y_floor.total_cmp(&placed[b].y_floor))`). "
-                "Each prism's vertical extrusion height `extrude_h` encodes live cluster "
-                "state—Queen prisms tower tallest (`26 px` base), `Alive` peers rise in "
-                "proportion to their stored `shard_count` plus a gentle sinusoidal breath "
-                "(`(t * 2.2 + phase).sin()`), `Suspect` cells crouch (`10 px`), `Dead` "
-                "cells collapse (`5 px`) with a rose fracture X, and `Quarantined` "
-                "Byzantine peers glow beneath a levitating violet containment halo."
+                "GPUI's `PathBuilder` draws crisp 2D GPU-antialiased vector shapes "
+                "without a hardware 3D Z-buffer, so how do closer columns cleanly hide "
+                "farther ones? With the classic **Painter's Algorithm**, just like an "
+                "oil painter painting the distant sky first, far mountains second, and "
+                "foreground trees last. We sort every hex column back-to-front by its "
+                "floor coordinate `y_floor` "
+                "(`draw_order.sort_by(|&a, &b| placed[a].y_floor.total_cmp(&placed[b].y_floor))`). "
+                "Each column's height `extrude_h` tells you its live health at a "
+                "glance: Queen columns stand tallest (`26 px` base), `Alive` peers "
+                "grow taller as they hold more `shard_count` while breathing gently "
+                "with `(t * 2.2 + phase).sin()`, `Suspect` cells crouch low (`10 px`), "
+                "`Dead` cells flatten (`5 px`) with a rose fracture X, and "
+                "`Quarantined` Byzantine peers sit beneath a glowing violet "
+                "containment ring."
             ),
             p(
-                "For each flat-front hexagon with vertices at `0°, 60°, 120°, 180°, 240°, "
-                "300°`, exactly three vertical side walls face the camera: left (`3→2`), "
-                "front-center (`2→1`), and right (`1→0`). Shading those three quads with "
-                "decreasing directional luminance (e.g., for the Queen: bright honey-gold "
-                "`0xd97706dd` left, warm amber `0x92400eee` front, deep espresso `0x451a03ff` "
-                "right), adding crisp 1 px specular vertical bevels, capping with an "
-                "inner glowing honey pool proportional to `shard_count`, and casting a "
-                "translucent black floor polygon beneath yields unmistakably solid 3D "
-                "geometry at a tiny GPU vertex cost."
+                "For a flat-front hexagon with corners at `0°, 60°, 120°, 180°, 240°, "
+                "300°`, exactly three vertical side walls face the camera: left "
+                "(`3->2`), front-center (`2->1`), and right (`1->0`). By shading those "
+                "three sides from bright to dark (for the Queen: bright honey-gold "
+                "`0xd97706dd` on the left, warm amber `0x92400eee` in front, and deep "
+                "espresso `0x451a03ff` on the right), adding 1 px specular vertical "
+                "highlights, topping each prism with an inner glowing honey pool sized "
+                "to `shard_count`, and dropping a soft black floor shadow underneath, "
+                "you get unmistakable 3D depth for almost zero GPU vertex cost."
             ),
             code(
                 "rust",
@@ -1125,58 +1225,60 @@ paint_poly(window, &top, top_base);
             ),
             h3("4. Volumetric 3D Orbiting Bees with Floor Shadows"),
             p(
-                "Finally, `paint_3d_hive_stage` populates the airspace above the prisms "
-                "with three biological bee species mapped directly to live organism "
-                "telemetry: **Golden Forager Bees** (11 in full mode, 6 compact) flying "
-                "curved quadratic Bézier trajectories (`eval_quad_bezier`) between `Alive` "
-                "hosts with parabolic altitude lift `sin(u·π)·32` and glowing pollen "
-                "trails; **Cyan Macrophage Healer Bees** diving into tight elliptical "
-                "orbits around `Dead` or `Suspect` prisms; and **Violet Immune Guard "
-                "Bees** patrolling `Quarantined` Byzantine nodes. Every bee's heading "
-                "angle is derived from the finite-difference tangent of its 3D projected "
-                "velocity (`atan2`) so it banks naturally into turns, its scale grows as "
-                "it approaches the foreground (`0.78 + depth_factor * 0.42`), its double "
-                "wings flutter at `(t * 28.0 + phase).sin()`, and—crucial for optical "
-                "grounding—all bees are Painter-sorted by `y_floor` and cast altitude-"
-                "faded dark ovals onto the floor grid directly below them so the eye "
-                "instantly perceives their height in 3D space."
+                "To bring the stage to life, `paint_3d_hive_stage` fills the air above "
+                "the honeycomb with three biological bee species tied directly to live "
+                "cluster state: **Golden Forager Bees** (11 in full mode, 6 in compact "
+                "mode) arcing along curved quadratic Bezier paths (`eval_quad_bezier`) "
+                "between `Alive` hosts with parabolic altitude lift `sin(u*pi)*32` and "
+                "glowing pollen trails; **Cyan Macrophage Healer Bees** swooping into "
+                "tight elliptical orbits around `Dead` or `Suspect` columns; and "
+                "**Violet Immune Guard Bees** patrolling `Quarantined` Byzantine "
+                "nodes. Each bee rotates into turns using the finite-difference "
+                "tangent of its projected velocity (`atan2`), scales larger as it "
+                "flies closer (`0.78 + depth_factor * 0.42`), and flaps double wings "
+                "at `(t * 28.0 + phase).sin()`. Just as important for depth cues, all "
+                "bees are Painter-sorted by `y_floor` and cast altitude-faded dark "
+                "ovals onto the floor grid right beneath them so your eye instantly "
+                "reads how high each bee is flying."
             ),
             h2("Human-Centered Design: Everyday, Standard & Pro in Apple HIG Daylight"),
             p(
-                "Engineers love dashboards packed with Reed-Solomon polynomials, "
-                "BLAKE3 Merkle digests, SWIM incarnation numbers, and UCB1 bandit "
-                "exploitation scores. Parents, designers, and family members backing up "
-                "baby photos do not. One of S3-Hive's hardest-won architectural lessons "
-                "is that **cryptographic durability means nothing if everyday users are "
-                "intimidated by the interface** and quietly drift back to unencrypted "
-                "consumer clouds."
+                "Distributed-systems engineers love screens packed with Reed-Solomon "
+                "parameters, BLAKE3 Merkle roots, SWIM incarnation counters, and UCB1 "
+                "bandit scores. Parents backing up baby photos and designers sharing "
+                "client drafts don't! Everyday users deserve calm, jargon-free design "
+                "that respects their attention. One of the biggest lessons behind "
+                "S3-Hive is simple: **bulletproof encryption doesn't protect anyone "
+                "if the app feels intimidating**, because people will quietly drift "
+                "right back to unencrypted consumer clouds."
             ),
             analogy(
                 "The Cockpit vs. the Dashboard",
-                "A modern commercial airliner contains thousands of hydraulic pressures, "
-                "bleed-air temperatures, and inertial navigation registers—all essential "
-                "when an engineer diagnoses a fault. Yet when you rent a family SUV, "
-                "nobody bolts an Airbus overhead panel above your windshield; you get "
-                "a calm speedometer, a fuel gauge, and a warning light only if something "
-                "needs attention.\n\n"
-                "S3-Hive applies the exact same **progressive disclosure** principle via "
-                "a single three-way segmented pill (`Everyday | Standard | Pro`) sitting "
-                "in the top bar of both the native Metal app (`UserMode` in `main.rs`) "
-                "and the Web UI. All three modes operate on the exact same live "
-                "encrypted `HiveOrganism`—only the cognitive altitude changes.",
+                "A commercial airliner tracks thousands of hydraulic pressures, "
+                "bleed-air temperatures, and navigation registers, and an engineer "
+                "needs every one of them when troubleshooting a fault. Still, when "
+                "you rent a family SUV, nobody bolts an Airbus overhead panel above "
+                "your windshield. You get a calm speedometer, a fuel gauge, and a "
+                "warning light only when something actually needs your attention.\n\n"
+                "S3-Hive brings that exact **progressive disclosure** idea to storage "
+                "with a single three-way pill (`Everyday | Standard | Pro`) sitting "
+                "in the top bar of both the native Metal desktop app (`UserMode` in "
+                "`main.rs`) and the Web UI. All three modes run on the exact same "
+                "live encrypted `HiveOrganism`. Only the amount of technical cockpit "
+                "detail changes.",
             ),
             p(
-                "Both interfaces share a unified **Apple HIG Daylight** design language "
-                "defined in `crates/s3-fly-desktop/src/theme.rs` and mirrored verbatim as "
-                "CSS custom properties in `crates/s3-fly-server/src/web_ui.html`: "
-                "alabaster canvas (`#f5f5f7`), translucent off-white sidebar rail "
-                "(`#fbfbfd`), pure white `16px`-rounded cards (`#ffffff`) elevated by "
-                "soft dual-layer diffuse shadows (`light_card_shadows()`), graphite "
-                "primary typography (`#1d1d1f`), and Apple System Blue (`#0071e3`) "
-                "accents. Raw S3 bucket slugs like `family-cloud` or `dna-backups` are "
-                "converted automatically into friendly Title Case (`Family Cloud`, "
-                "`Dna Backups`) via `humanize_space_name`, and technical storage scopes "
-                "translate cleanly into plain human concepts in Everyday mode."
+                "Both interfaces share the same **Apple HIG Daylight** look defined in "
+                "`crates/s3-fly-desktop/src/theme.rs` and mirrored as CSS custom "
+                "properties in `crates/s3-fly-server/src/web_ui.html`: soft alabaster "
+                "canvas (`#f5f5f7`), translucent off-white sidebar rail (`#fbfbfd`), "
+                "pure white `16px`-rounded cards (`#ffffff`) lifted by gentle "
+                "dual-layer shadows (`light_card_shadows()`), crisp graphite text "
+                "(`#1d1d1f`), and Apple System Blue (`#0071e3`) accents. Raw S3 bucket "
+                "slugs like `family-cloud` or `dna-backups` turn automatically into "
+                "friendly Title Case (`Family Cloud`, `Dna Backups`) via "
+                "`humanize_space_name`, and technical storage scopes become plain "
+                "human phrases in Everyday mode."
             ),
             table(
                 "Table 14-2: Progressive Disclosure Across S3-Hive's Three Operating Modes",
@@ -1204,7 +1306,7 @@ paint_poly(window, &top, top_base);
                         "**Upload Feedback**",
                         "\"Saved 'photo.jpg' safely across your hive\"",
                         "\"Encrypting & distributing across your 10-cell hive\"",
-                        "\"AES-256-GCM + RS(6,4) across 10 hosts • BLAKE3 9f3a...\"",
+                        "\"AES-256-GCM + RS(6,4) across 10 hosts · BLAKE3 9f3a...\"",
                     ],
                     [
                         "**Exposed Controls**",
@@ -1216,35 +1318,36 @@ paint_poly(window, &top, top_base);
             ),
             h3("Zero-CDN Embedded Web PWA & Argon2id LAN Passcode (`web_ui.html`, `web_auth.rs`)"),
             p(
-                "Not every device in a household runs macOS. An iPhone on kitchen Wi-Fi, "
-                "an iPad, or a Windows laptop needs the exact same clean experience "
-                "without installing an App Store binary. S3-Hive compiles its entire "
-                "3,043-line HTML/CSS/Canvas Web UI directly into the Rust binary via "
-                "`pub const INDEX_HTML: &str = include_str!(\"web_ui.html\");` "
-                "(`crates/s3-fly-server/src/web_ui.rs`). Because it carries **zero "
-                "external CDN links**—no Google Fonts, no unpkg scripts, no third-party "
-                "analytics—`/ui` loads instantaneously even on a completely air-gapped "
-                "cabin Wi-Fi router! Alongside `/ui`, `serve_pwa_manifest` serves a "
-                "standards-compliant `/ui/manifest.json` (`\"display\": \"standalone\"`) "
-                "with an inline SVG honeycomb icon so iOS Safari and Android Chrome "
-                "install S3-Hive as a full-screen home-screen app. Users working late at "
-                "night can flip any mode—Everyday, Standard, or Pro—between Apple HIG "
-                "Daylight and **Apple Dark Studio** (`body.theme-dark`, `#0d0e12` canvas, "
-                "`#16181f` elevated cards) with a single click."
+                "Not everyone in your house uses a Mac. An iPhone on kitchen Wi-Fi, an "
+                "iPad on the couch, or a Windows laptop needs the exact same calm "
+                "experience without waiting for an App Store download. S3-Hive bakes "
+                "its entire 3,043-line HTML/CSS/Canvas Web UI straight into the Rust "
+                "binary via `pub const INDEX_HTML: &str = include_str!(\"web_ui.html\");` "
+                "(`crates/s3-fly-server/src/web_ui.rs`). Because it has **zero "
+                "external CDN links** (no Google Fonts, no unpkg scripts, no third-party "
+                "trackers), `/ui` opens instantly even on a totally offline cabin "
+                "Wi-Fi router! Right next to `/ui`, `serve_pwa_manifest` serves a "
+                "standard `/ui/manifest.json` (`\"display\": \"standalone\"`) with an "
+                "inline SVG honeycomb icon so iOS Safari and Android Chrome can pin "
+                "S3-Hive as a full-screen home-screen app. Late at night, anyone can "
+                "switch Everyday, Standard, or Pro mode between Apple HIG Daylight and "
+                "**Apple Dark Studio** (`body.theme-dark`, `#0d0e12` canvas, `#16181f` "
+                "cards) in one click."
             ),
             p(
-                "Exposing `/ui` on `0.0.0.0:9000` makes iPhone access effortless, but "
-                "shared apartment or office Wi-Fi networks require an optional lock on "
-                "the door. `WebUiAuth` (`crates/s3-fly-server/src/web_auth.rs`) implements "
-                "a thoughtfully asymmetric threat posture: when a passcode is configured, "
-                "it hashes the secret with a random 128-bit salt through memory-hard "
-                "**Argon2id** (`v19`, 16 MiB RAM, 2 iterations) and writes the hash "
-                "(`v2:<salt>:<hash>`) to `<data_dir>/web_ui_passcode.hash` with private "
-                "`0600` permissions. Requests originating from `localhost` / `127.0.0.1` / "
-                "`[::1]` remain frictionless for the Mac's own user, while any remote "
-                "Wi-Fi/LAN browser must authenticate via `POST /_fly/ui/auth/login` to "
-                "receive an `HttpOnly; SameSite=Lax` session cookie (`s3fly_ui_session`) "
-                "or `X-S3Fly-Token` header verified in constant time."
+                "Listening on `0.0.0.0:9000` makes opening `/ui` from your phone super "
+                "convenient, though on shared apartment or office Wi-Fi you'll want a "
+                "lock on the front door. `WebUiAuth` "
+                "(`crates/s3-fly-server/src/web_auth.rs`) keeps security practical: "
+                "once you set a passcode, it hashes the secret with a random 128-bit "
+                "salt using memory-hard **Argon2id** (`v19`, 16 MiB RAM, 2 iterations) "
+                "and saves the hash (`v2:<salt>:<hash>`) to "
+                "`<data_dir>/web_ui_passcode.hash` with private `0600` permissions. "
+                "Browsing from `localhost` / `127.0.0.1` / `[::1]` stays frictionless "
+                "for the Mac's own user, while any other device on Wi-Fi or LAN must "
+                "sign in via `POST /_fly/ui/auth/login` to earn an "
+                "`HttpOnly; SameSite=Lax` session cookie (`s3fly_ui_session`) or "
+                "`X-S3Fly-Token` header verified in constant time."
             ),
             code(
                 "rust",
@@ -1285,15 +1388,15 @@ pub fn is_authorized(&self, headers: &HeaderMap) -> bool {
             ),
             note(
                 "Zero-Flicker HTML5 Canvas Scaling",
-                "Notice in Test #14 of S3-Hive's E2E suite (`scripts/docker_e2e_test.py`) "
-                "an explicit regression guard checking `\"c.dataset.h\" in html` and "
-                "`\"getAttribute('height')\" not in html`. Early browser builds suffered "
-                "from subtle 2D/3D canvas flicker on high-DPI Retina iPhones whenever a "
-                "2-second telemetry poll re-read the DOM `height` attribute instead of "
-                "caching logical CSS height in `dataset.h` before scaling by "
-                "`window.devicePixelRatio`. Pinning logical dimensions in `dataset.h` "
-                "keeps the Web UI's isometric honeycomb every bit as tear-free as the "
-                "native Apple Metal canvas.",
+                "If you peek at Test #14 in S3-Hive's E2E suite "
+                "(`scripts/docker_e2e_test.py`), you'll spot a quirky check asserting "
+                "`\"c.dataset.h\" in html` and `\"getAttribute('height')\" not in html`. "
+                "Early browser builds flickered subtly on high-DPI Retina iPhones "
+                "every 2 seconds whenever telemetry refreshed, because re-reading the "
+                "DOM `height` attribute compounded scaling by `window.devicePixelRatio`. "
+                "Storing the logical CSS height once in `dataset.h` eliminated the "
+                "flicker completely, keeping the Web UI's isometric honeycomb just as "
+                "steady as the native Apple Metal canvas.",
             ),
         ],
     }
@@ -1315,18 +1418,20 @@ def appendix_a() -> dict:
             "S3-Hive Operational Reference",
         ),
         "summary": (
-            "This appendix documents every HTTP endpoint, custom header, peer RPC "
+            "This appendix lists every HTTP route, custom header, peer RPC "
             "contract, CLI flag, and `S3_HIVE_*` environment variable exposed by "
             "`s3-fly-server` (`crates/s3-fly-server/src/router.rs` and `main.rs`) "
-            "and `s3-fly-swarm` (`p2p.rs`)."
+            "and `s3-fly-swarm` (`p2p.rs`). Bookmark it whenever you're wiring up "
+            "scripts, backups, or deployments."
         ),
         "blocks": [
             h2("AWS S3 REST XML API Endpoints"),
             p(
-                "All S3 endpoints use path-style addressing (`http://<host>:<port>/<bucket>/<key>`), "
-                "enforce a 2 GiB request body limit, support CORS, pass through the "
-                "Immune token-bucket rate limiter, and verify AWS SigV4 (`AWS4-HMAC-SHA256`) "
-                "headers or presigned URL query parameters."
+                "All S3 routes use clean path-style URLs "
+                "(`http://<host>:<port>/<bucket>/<key>`). They allow request bodies up "
+                "to 2 GiB, support CORS, run through the Immune token-bucket rate "
+                "limiter, and verify AWS SigV4 (`AWS4-HMAC-SHA256`) headers or "
+                "presigned query links."
             ),
             table(
                 "Table A-1: AWS S3-Compatible Service, Bucket, Object & Multipart Endpoints",
@@ -1440,6 +1545,12 @@ def appendix_a() -> dict:
                 ],
             ),
             h2("Custom `x-fly-*`, `x-hive-*`, `x-s3fly-*` & AWS Headers"),
+            p(
+                "Alongside standard AWS headers, `s3-fly-server` understands and "
+                "emits a small set of custom headers for erasure visibility, privacy "
+                "lanes, guest passes, and peer authentication. Table A-2 gives the "
+                "full list."
+            ),
             table(
                 "Table A-2: HTTP Request & Response Headers Recognized or Emitted by `s3-fly-server`",
                 ["Header Name", "Dir", "Purpose & Value Format"],
@@ -1503,11 +1614,11 @@ def appendix_a() -> dict:
             ),
             h2("Organism Control, Telemetry, Witness, Sync, Group & Pollinator API (/_fly/*)"),
             p(
-                "All mutating `/_fly/*` endpoints enforce `web_auth.is_authorized` when a "
-                "LAN passcode is active (returning `401 Unauthorized` to external LAN "
-                "clients until logged in). Endpoints marked *Viewer-Scoped* accept a "
-                "Pollinator Guest Pass via `X-S3Fly-Pass` or `?pass=pol-...` and restrict "
-                "visibility accordingly."
+                "All mutating `/_fly/*` routes check `web_auth.is_authorized` whenever "
+                "a LAN passcode is set, returning `401 Unauthorized` to remote LAN "
+                "browsers until they log in. Routes marked *Viewer-Scoped* accept a "
+                "Pollinator Guest Pass via `X-S3Fly-Pass` or `?pass=pol-...` and "
+                "filter what the guest can see accordingly."
             ),
             table(
                 "Table A-3: Complete `/_fly/*` JSON Control & Web UI Endpoint Reference",
@@ -1672,12 +1783,14 @@ def appendix_a() -> dict:
             ),
             h2("Authenticated Peer-to-Peer Swarm Mesh RPC (/_peer/* & iroh QUIC v2)"),
             p(
-                "Every inter-node RPC runs identically over LAN HTTP (`/_peer/*`) or "
-                "NAT-traversing `iroh 1.6` QUIC (`ALPN = \"s3-hive/p2p/2\"`, 4-byte wire "
-                "magic `SH\\x02\\x00`, 4-byte big-endian length prefix, `postcard` binary "
-                "body up to `64 MiB`). HTTP requests missing a valid `X-Hive-Auth` MAC "
-                "(computed over `method`, `path`, `blake3(body)`, and timestamp within "
-                "±120 seconds) are immediately rejected with `401 Unauthorized`."
+                "Nodes talk to each other using the exact same RPCs whether they're "
+                "sitting side-by-side over LAN HTTP (`/_peer/*`) or punching through "
+                "firewalls over `iroh 1.6` QUIC (`ALPN = \"s3-hive/p2p/2\"`, 4-byte "
+                "wire magic `SH\\x02\\x00`, 4-byte big-endian length prefix, and a "
+                "`postcard` binary body up to `64 MiB`). Any HTTP peer call missing a "
+                "valid `X-Hive-Auth` MAC (computed over `method`, `path`, "
+                "`blake3(body)`, and a timestamp within +/-120 seconds) gets rejected "
+                "immediately with `401 Unauthorized`."
             ),
             table(
                 "Table A-4: Peer-to-Peer Mesh HTTP & `iroh` QUIC v2 Wire RPC Contracts",
@@ -1729,10 +1842,10 @@ def appendix_a() -> dict:
             ),
             h2("s3-fly-node CLI Flags & S3_HIVE_* Environment Variables"),
             p(
-                "Every CLI option in `crates/s3-fly-server/src/main.rs` falls back to its "
-                "corresponding `S3_HIVE_*` environment variable, making Docker Compose, "
-                "systemd, and Kubernetes manifests clean and declarative. CLI flags "
-                "always take precedence over environment variables."
+                "Every command-line flag in `crates/s3-fly-server/src/main.rs` has a "
+                "matching `S3_HIVE_*` environment variable, so configuring Docker "
+                "Compose, systemd units, or Kubernetes pods stays clean and readable. "
+                "If both are set, the CLI flag always wins."
             ),
             table(
                 "Table A-5: Complete `s3-fly-node` Command-Line Flag & Environment Variable Reference",
@@ -1780,38 +1893,40 @@ def appendix_b() -> dict:
         "title": "Running & Chaos-Testing the Live 5-Node Docker Cluster",
         "epigraph": (
             "Durability that has never survived `docker kill` and a flipped byte on "
-            "a live filesystem is merely a hypothesis.",
+            "a live filesystem is just a guess.",
             "S3-Hive Verification Playbook",
         ),
         "summary": (
-            "Unit tests prove individual algorithms; multi-container chaos tests "
-            "prove the living distributed system. This appendix walks through "
-            "S3-Hive's heterogeneous 5-container Docker Compose lab (`docker-compose.yml`), "
-            "every check in the 22-test live verification suite (`scripts/docker_e2e_test.py`), "
-            "manual chaos drills, and drop-in recipes for `aws s3`, `restic`, and `rclone`."
+            "Unit tests prove individual functions work; pulling the plug on real "
+            "containers proves the living cluster holds together. This appendix "
+            "walks you through S3-Hive's 5-container Docker Compose lab "
+            "(`docker-compose.yml`), all 22 live checks in "
+            "`scripts/docker_e2e_test.py`, hands-on chaos drills you can run "
+            "yourself, and ready-to-paste recipes for `aws s3`, `restic`, and "
+            "`rclone`."
         ),
         "blocks": [
-            h2("Topology of the 5-Container Heterogeneous Cluster (docker-compose.yml)"),
+            h2("Topology of the 5-Container Mixed-Hardware Cluster (docker-compose.yml)"),
             p(
-                "Whereas local developer runs often use `--virtual-peers 9` on a single "
-                "machine, the repository's `docker-compose.yml` launches **five genuine, "
-                "independently networked Linux containers** (`s3hive-node-1` through "
-                "`s3hive-node-5`) with `S3_HIVE_VIRTUAL_PEERS: \"0\"`. Every shard write, "
-                "SWIM gossip heartbeat, Youth Migration move, and Macrophage repair "
-                "travels across a real Docker bridge network (`s3hive-net`) using mutual "
-                "`X-Hive-Auth` MACs and persists into five isolated named Docker volumes "
+                "While quick local experiments often run with `--virtual-peers 9` on "
+                "one machine, the repository's `docker-compose.yml` spins up **five "
+                "real, separately networked Linux containers** (`s3hive-node-1` "
+                "through `s3hive-node-5`) with `S3_HIVE_VIRTUAL_PEERS: \"0\"`. Every "
+                "shard upload, SWIM gossip ping, Youth Migration move, and Macrophage "
+                "repair crosses a genuine Docker bridge network (`s3hive-net`) using "
+                "mutual `X-Hive-Auth` MACs, and writes to five separate Docker volumes "
                 "(`hive-data-1`..`hive-data-5`)."
             ),
             p(
-                "Configured with `RS(3,2)` (`S3_HIVE_ERASURE_DATA: \"3\"`, "
-                "`S3_HIVE_ERASURE_PARITY: \"2\"`) spanning five distinct availability "
-                "zones (`az-1` through `az-5`), the cluster tolerates **two simultaneous "
-                "container deaths** with zero data loss and zero read/write downtime. "
-                "Crucially, the five containers intentionally model a realistic mixed-"
-                "generation household or small-studio fleet:"
+                "Configured for `RS(3,2)` (`S3_HIVE_ERASURE_DATA: \"3\"`, "
+                "`S3_HIVE_ERASURE_PARITY: \"2\"`) across five distinct zones (`az-1` "
+                "through `az-5`), the cluster can lose **two whole containers at the "
+                "same time** without dropping a single byte or failing reads or "
+                "writes. Better yet, the five containers model a realistic mixed-age "
+                "home or small-studio fleet:"
             ),
             table(
-                "Table B-1: Heterogeneous 5-Container Docker Lab Topology (`docker-compose.yml`)",
+                "Table B-1: Mixed-Hardware 5-Container Docker Lab Topology (`docker-compose.yml`)",
                 ["Container & Host Port", "Zone", "Device Class & Model", "Age", "Strategic Role in Chaos Lab"],
                 [
                     ["`s3hive-node-1` (`:9101`)", "`az-1`", "`mac_desktop` · Mac Studio M4", "`0.3 yr`", "Primary S3 gateway, Prime Youth Migration target, host for sync & witness tests."],
@@ -1823,7 +1938,7 @@ def appendix_b() -> dict:
             ),
             code(
                 "text",
-                "Listing B-1: Shared RS(3,2) mesh anchor and heterogeneous node definitions (docker-compose.yml)",
+                "Listing B-1: Shared RS(3,2) mesh anchor and mixed-hardware node definitions (docker-compose.yml)",
                 """
 x-common-env: &common-env
   RUST_LOG: info
@@ -1887,19 +2002,20 @@ docker compose down -v
             ),
             h2("Inside the 22-Check Live Docker E2E & Chaos Suite (docker_e2e_test.py)"),
             p(
-                "Rather than mocking sockets or simulating crashes in memory, "
-                "`scripts/docker_e2e_test.py` executes 22 sequential end-to-end tests "
-                "against the live containers—issuing real `docker kill`, `docker stop`, "
-                "`docker start`, and `docker exec` filesystem inspections between HTTP "
-                "and SigV4 requests. Every single test flushes L1 caches (`POST /_fly/cache/clear`) "
-                "before verifying reads so reconstruction is guaranteed to pull real "
-                "erasure-coded shards across the container network."
+                "Instead of faking sockets or pretending nodes crashed in memory, "
+                "`scripts/docker_e2e_test.py` runs 22 live end-to-end checks against "
+                "the running containers. Between HTTP and SigV4 calls, it executes "
+                "real `docker kill`, `docker stop`, `docker start`, and `docker exec` "
+                "disk inspections. Every test also clears the L1 RAM cache "
+                "(`POST /_fly/cache/clear`) before reading data back, guaranteeing "
+                "that reads genuinely pull and reconstruct erasure-coded shards across "
+                "the container network."
             ),
             table(
                 "Table B-2: Complete 22-Check Live Docker Verification & Chaos Test Matrix",
                 ["#", "Test Name", "What It Proves Against Real Containers"],
                 [
-                    ["**01**", "5-Container Boot & SWIM Mesh", "All 5 nodes converge to `Alive` with heterogeneous hardware profiles (`Mac Studio M4` 0.3yr .. `Aging PC 2019` 6.5yr)."],
+                    ["**01**", "5-Container Boot & SWIM Mesh", "All 5 nodes converge to `Alive` with mixed hardware profiles (`Mac Studio M4` 0.3yr .. `Aging PC 2019` 6.5yr)."],
                     ["**02**", "Cross-Container RS(3,2) Scatter", "128 KiB random binary PUT on Node 1 places >=1 physical shard on all 5 containers; cold-cache GET on Node 2 matches SHA-256."],
                     ["**03**", "CHAOS: Hard-Kill 1 Container", "`docker kill s3hive-node-5` (SIGKILL) -> Node 3 still reads 128 KiB file & Node 1 accepts new PUTs across 4 survivors."],
                     ["**04**", "CHAOS: Stop 2nd Container (2/5 Dead)", "`docker stop s3hive-node-4` -> with 40% of the cluster dead, Nodes 1, 2, 3 still reconstruct all reads and hit 3/3 write quorum!"],
@@ -1925,8 +2041,9 @@ docker compose down -v
             ),
             h3("Interactive Manual Chaos Drills"),
             p(
-                "You can also play chaos engineer interactively while watching the 3D "
-                "honeycomb in `http://127.0.0.1:9101/ui` react in real time:"
+                "Want to see the self-healing in action with your own eyes? Open "
+                "`http://127.0.0.1:9101/ui` in your browser so you can watch the 3D "
+                "honeycomb react live, then run the chaos commands in Listing B-3:"
             ),
             code(
                 "bash",
@@ -1954,10 +2071,12 @@ docker start s3hive-node-5
             ),
             h2("Drop-In Ecosystem Recipes: aws s3, restic, and rclone"),
             p(
-                "Because every container exposes the standard AWS S3 REST XML API with "
-                "authentic SigV4 authentication, existing cloud tools connect in seconds "
-                "using the default development credentials (`s3flyadmin` / `s3flysecretkey`) "
-                "or your production `S3_HIVE_ACCESS_KEY` / `S3_HIVE_SECRET_KEY` pair."
+                "Since every node speaks standard AWS S3 REST XML with SigV4 "
+                "authentication, you can point your existing cloud backup tools right "
+                "at the cluster in seconds. Listing B-4 uses the default local dev "
+                "credentials (`s3flyadmin` / `s3flysecretkey`); swap in your own "
+                "`S3_HIVE_ACCESS_KEY` and `S3_HIVE_SECRET_KEY` when deploying for "
+                "real."
             ),
             code(
                 "bash",
@@ -2014,24 +2133,27 @@ def appendix_c() -> dict:
         "number": "C",
         "title": "Threat Model, Failure Modes & Production Tuning Cheat Sheet",
         "epigraph": (
-            "Honest engineering separates what your cryptography guarantees from "
-            "what physics, human passwords, and compromised kernels can still break.",
+            "Honest engineering draws a sharp line between what cryptography "
+            "guarantees and what physics, weak passwords, or a hacked kernel can "
+            "still break.",
             "S3-Hive Security & Operations Guide",
         ),
         "summary": (
-            "This operational cheat sheet summarizes S3-Hive's honest security threat "
-            "model (explicitly stating residual risks and out-of-scope boundaries), "
-            "provides a rapid failure-mode incident runbook for real household and "
-            "studio deployments, and prescribes Reed-Solomon, stripe-size, and LEDBAT "
-            "repair-budget parameters across small, medium, and multi-zone colonies."
+            "Here's the practical cheat sheet for running S3-Hive safely in the "
+            "real world. It lays out an honest threat model (including what's "
+            "explicitly outside our scope), gives you a quick incident runbook "
+            "for everyday household and studio failures, and recommends "
+            "Reed-Solomon, stripe-size, and LEDBAT repair settings across small, "
+            "medium, and multi-zone colonies."
         ),
         "blocks": [
             h2("Honest Engineering Threat Model"),
             p(
-                "A security architecture is only as trustworthy as its stated boundaries. "
-                "Table C-1 maps eleven concrete adversaries and operational threats to "
-                "the exact mechanisms implemented in S3-Hive alongside the residual risks "
-                "that operators must handle operationally."
+                "You should never trust a security design that claims to be "
+                "invincible. Good engineering tells you clearly what it stops and "
+                "where your own operational habits take over. Table C-1 walks through "
+                "eleven real-world threats, the exact controls built into S3-Hive, "
+                "and the leftover risks to keep on your radar."
             ),
             table(
                 "Table C-1: S3-Hive Security Threat Model & Explicit Trust Boundaries",
@@ -2044,7 +2166,7 @@ def appendix_c() -> dict:
                     ],
                     [
                         "**2. Rogue Peer Probing `/_peer/*`**",
-                        "`X-Hive-Auth` BLAKE3 keyed MAC covering `(method, path, body_hash, ts)` with ±120s replay window; unauthenticated requests get `401`.",
+                        "`X-Hive-Auth` BLAKE3 keyed MAC covering `(method, path, body_hash, ts)` with +/-120s replay window; unauthenticated requests get `401`.",
                         "Operators who leave the default dev `--cluster-secret` unchanged expose peer auth to anyone who knows the default string; always generate a 256-bit secret.",
                     ],
                     [
@@ -2075,7 +2197,7 @@ def appendix_c() -> dict:
                     [
                         "**8. Ransomware Mass-Delete Burst**",
                         "`ImmuneSystem::evaluate_delete_burst` (default threshold `12` deletes/window) trips Ransomware Shield and auto-enables Bucket Versioning so deletes become recoverable `DeleteMarker`s.",
-                        "Slow-drip ransomware encrypting files below the burst rate—or deleting in a non-versioned bucket before the 12th delete—is mitigated best by enabling Bucket Versioning upfront.",
+                        "Slow-drip ransomware encrypting files below the burst rate, or deleting inside a non-versioned bucket before the 12th delete, is best prevented by enabling Bucket Versioning upfront.",
                     ],
                     [
                         "**9. Offline Passcode / Passphrase Brute Force**",
@@ -2096,10 +2218,10 @@ def appendix_c() -> dict:
             ),
             h2("Operational Failure-Mode Runbook"),
             p(
-                "Real personal and team storage fleets fail in mundane, messy ways: "
-                "lids close, SSDs silently age, breakers trip, and siblings edit the "
-                "same spreadsheet on separate continents. Use Table C-2 as a first-"
-                "response guide."
+                "Real home and team storage setups fail in wonderfully messy ways: "
+                "laptop lids snap shut, SSDs quietly wear out, circuit breakers trip, "
+                "and siblings edit the same spreadsheet on opposite sides of an ocean. "
+                "Keep Table C-2 handy as your first-response guide."
             ),
             table(
                 "Table C-2: Production Failure-Mode Diagnosis & Automated Response Runbook",
@@ -2157,11 +2279,11 @@ def appendix_c() -> dict:
             ),
             h2("Production Tuning Cheat Sheet by Cluster Size"),
             p(
-                "Choosing the right Reed-Solomon `(k, m)` profile, stripe size, and "
-                "LEDBAT background repair ceiling balances three physical forces: raw "
-                "disk efficiency `(k+m)/k`, simultaneous failure survival (`m`), and "
-                "Mean Time To Repair (MTTR) when a host dies. Table C-3 distills "
-                "battle-tested defaults for three real-world cluster tiers."
+                "Picking the right Reed-Solomon `(k, m)` profile, stripe size, and "
+                "LEDBAT background repair cap is a three-way balancing act between "
+                "disk efficiency `(k+m)/k`, how many simultaneous machine failures you "
+                "can shrug off (`m`), and Mean Time To Repair (MTTR) when a drive "
+                "dies. Table C-3 summarizes proven defaults for three common setups."
             ),
             table(
                 "Table C-3: Recommended Erasure Profile, Stripe Size & LEDBAT Repair Budget by Cluster Size",
@@ -2176,46 +2298,47 @@ def appendix_c() -> dict:
                 ],
                 [
                     [
-                        "**Small Starter**\n(2–3 Devices)",
+                        "**Small Starter**\n(2 to 3 Devices)",
                         "`RS(2,1)` (3 nodes) or `RS(2,2)` (3 nodes + Witness)",
-                        "`1.50×` (`2,1`) or `2.00×` (`2,2`)",
+                        "`1.50x` (`2,1`) or `2.00x` (`2,2`)",
                         "`1` or `2`",
                         "`4096` (4 MiB)",
-                        "`8–12` MiB/s",
+                        "`8 to 12` MiB/s",
                         "Attach **1 Encrypted S3 Cloud Witness** (Backblaze B2 / Cloudflare R2) so a 3-device apartment gains a 2nd independent failure domain & survives a laptop sleep + drive failure.",
                     ],
                     [
-                        "**Family / Studio**\n(5–6 Devices)",
+                        "**Family / Studio**\n(5 to 6 Devices)",
                         "`RS(3,2)` (5 nodes) or `RS(4,2)` (6 nodes)",
-                        "`1.67×` (`3,2`) or `1.50×` (`4,2`)",
+                        "`1.67x` (`3,2`) or `1.50x` (`4,2`)",
                         "`2` simultaneous",
-                        "`4096` (or `1024–2048` for heavy 4K scrubbing)",
+                        "`4096` (or `1024 to 2048` for heavy 4K scrubbing)",
                         "`16` MiB/s (default)",
                         "Spread across >=2 physical sites + 1 Cloud Witness (`az-1..az-5`). Matches the verified `docker-compose.yml` topology; phones stay `ClientOnly`.",
                     ],
                     [
                         "**Multi-Zone Colony**\n(10+ Devices)",
                         "`RS(6,4)` (>11 nines) or `RS(6,3)` (9+ nodes)",
-                        "`1.67×` (`6,4`) or `1.50×` (`6,3`)",
+                        "`1.67x` (`6,4`) or `1.50x` (`6,3`)",
                         "`4` (`6,4`) or `3` (`6,3`)",
-                        "`4096–8192` (4–8 MiB)",
-                        "`24–48` MiB/s (GbE LAN) / `12–16` MiB/s (WAN)",
-                        "Distribute across >=4 distinct zones (homes, studio NAS, offsite cloud witnesses) so an entire city outage removes at most 1–2 shards out of 10.",
+                        "`4096 to 8192` (4 to 8 MiB)",
+                        "`24 to 48` MiB/s (GbE LAN) / `12 to 16` MiB/s (WAN)",
+                        "Distribute across >=4 distinct zones (homes, studio NAS, offsite cloud witnesses) so an entire city outage removes at most 1 to 2 shards out of 10.",
                     ],
                 ],
             ),
             note(
                 "Tuning LEDBAT Repair Budget vs. MTTR & Correlated Domains",
-                "Raising `--repair-budget-mbps` shrinks Mean Time To Repair (MTTR) after "
-                "a drive failure—directly boosting annual durability—but setting it "
-                "unbounded on a residential uplink can saturate Zoom calls during a "
-                "multi-terabyte Youth Migration. On 1 Gbps LAN clusters, `24–48 MiB/s` "
-                "heals rapidly while leaving generous headroom; over asymmetric home "
-                "cable internet, cap repairs at `8–16 MiB/s`. Above all, remember the "
-                "golden rule of Part I: **ten disks under one roof share one power strip "
-                "and one fire alarm**. Adding even a $0.006/GB offsite Cloud Witness "
-                "multiplies true disaster durability far more than adding three extra "
-                "local parity disks in the same closet.",
+                "Turning up `--repair-budget-mbps` shortens Mean Time To Repair (MTTR) "
+                "after a drive dies, which directly raises annual durability. Still, "
+                "leaving repairs uncapped on a home internet connection can make Zoom "
+                "calls stutter during a multi-terabyte Youth Migration. On 1 Gbps LAN "
+                "clusters, `24 to 48 MiB/s` heals fast with plenty of headroom to "
+                "spare; over asymmetric home cable internet, keep repairs at "
+                "`8 to 16 MiB/s`. Above all, don't forget the golden rule from Part I: "
+                "**ten disks under one roof share one power strip and one fire alarm**. "
+                "Adding even a $0.006/GB offsite Cloud Witness does far more for real "
+                "disaster survival than stacking three extra parity drives in the same "
+                "closet.",
             ),
         ],
     }
@@ -2232,68 +2355,68 @@ def appendix_d() -> dict:
         "number": "D",
         "title": "Glossary of Bio-Distributed Storage Terms",
         "epigraph": (
-            "Precision of language is the first precondition for precision of "
-            "distributed protocols.",
+            "Clear words make distributed protocols much easier to reason about "
+            "and debug.",
             "S3-Hive Technical Lexicon",
         ),
         "summary": (
-            "An authoritative alphabetical reference defining 38 cryptographic, "
-            "erasure-coding, biological-systems, networking, and UI engineering "
-            "terms used throughout S3-Hive and this monograph."
+            "A plain-English, alphabetical quick reference covering all 44 "
+            "cryptography, erasure-coding, bio-inspired networking, and GPU UI "
+            "terms used throughout S3-Hive and this book."
         ),
         "blocks": [
-            h2("A – G"),
+            h2("A to G"),
             bullets([
-                "**AAD (Additional Authenticated Data)**: Unencrypted context bytes cryptographically bound into an AES-256-GCM authentication tag so ciphertext cannot be transplanted across buckets, keys, versions, or stripes (e.g., `bucket/key/version/stripe_index`, `vault-key:<owner>:<bucket>`, or `s3hive-keystore:<label>`).",
-                "**AES-256-GCM**: Authenticated Encryption with Associated Data (AEAD) cipher used across S3-Hive for SSE-S3 object encryption, Private Vault filenames/payloads, and sealed on-disk keystores, using fresh OS-random 96-bit nonces per stripe.",
-                "**Argon2id**: Memory-hard password-based key derivation function (`v19`, 16 MiB RAM, 2 iterations, 1 lane in `s3-fly-core::crypto`) resisting GPU/ASIC brute-force attacks when stretching 16-word Vault recovery phrases, Swarm Group passphrases, and LAN Web UI passcodes.",
-                "**Atomic Swap (`write -> sync_all -> rename`)**: Crash-safe file replacement protocol used by `DiskShardStore`, `FolderSyncManager`, and `folder_sync.json` so power loss or concurrent readers never observe truncated or half-written files.",
-                "**Bathtub Wear Curve (`age_factor`)**: Reliability model in `DeviceProfile` weighting newer hardware (`<=1.5 yr`) at `1.00` while decaying aging devices (`>=4 yr`) and SMART-worn SSDs steeply down toward `0.15`.",
-                "**BEP-14 LPD (Local Peer Discovery)**: BitTorrent-inspired UDP multicast beacon listener (background loop #5) enabling S3-Hive Swarm Group devices on the same Wi-Fi/LAN to discover and sync automatically without manual IP entry.",
-                "**Bit-Rot**: Silent corruption of stored bits on magnetic platters or NAND flash cells without returning an OS I/O error; detected on every shard read and Macrophage scrub via 256-bit BLAKE3 verification.",
-                "**BLAKE3 Merkle Root (`blake3_root`)**: Deterministic binary Merkle tree digest computed over an object's ordered shard hashes, returned in `x-fly-blake3-root` and used by both integrity checks and 3-way folder sync.",
-                "**Byzantine Quarantine (`NodeState::Quarantined`)**: Immune isolation state triggered when a peer repeatedly serves corrupted or forged shards; quarantined nodes are excluded from HRW placement and hedged reads and rendered under a violet containment halo in the 3D Hive.",
-                "**ClientOnly Role (`storage_eligible = false`)**: Default hardware policy for mobile phones (`DeviceClass::Phone`) so iPhones and Android devices browse, upload, and preview files without hosting Reed-Solomon parity shards that would drain battery or flash storage.",
-                "**Cloud Witness (`S3WitnessConfig`)**: A zero-knowledge offsite S3-compatible bucket (AWS S3, Backblaze B2, Cloudflare R2, MinIO, or another S3-Hive node) storing opaque encrypted `<hash>.shard` blobs over AWS SigV4 to break single-house correlated failure domains.",
-                "**Common Lane (`StorageVisibility::Common`)**: Default shared privacy lane replicated across Swarm Group devices and optionally accessible (read + upload, never delete) to invited Pollinator guests.",
-                "**DeleteMarker**: Non-destructive tombstone inserted by `DELETE` on a versioned bucket (and forced automatically by the Ransomware Shield), hiding an object from current listings while retaining all previous versions for point-in-time recovery.",
-                "**Epoch Rotation (`key_epoch`)**: Forward-secret group key advancement triggered by `POST /_fly/groups/{id}/revoke`; revoked devices cannot decrypt newly uploaded objects encrypted under the incremented epoch while honest members retain historical epoch keys to read older files.",
-                "**Folder Sync Ledger (`folder_sync.json`)**: Persistent per-rule map of `SyncedFileRecord { local_blake3, remote_blake3_root, remote_version_id, size, synced_at }` serving as the third point of comparison in `FolderSyncManager`'s 3-way reconciliation.",
-                "**Galois Field `GF(2^8)`**: Finite 256-element algebraic field in which `reed-solomon-erasure` performs exact byte-level matrix arithmetic to encode `k` data shards into `k+m` shards and reconstruct any `m` missing or corrupted shards without rounding error.",
-                "**GPUI (`gpui 0.2.2`)**: Zed Industries' GPU-accelerated Rust UI framework rendering `s3-fly-desktop` directly on Apple Metal with zero Electron/Chromium runtime overhead.",
+                "**AAD (Additional Authenticated Data)**: Plaintext context labels mixed straight into an AES-256-GCM authentication tag so an attacker can't copy encrypted bytes from one bucket, key, version, or stripe into another (for example, `bucket/key/version/stripe_index`, `vault-key:<owner>:<bucket>`, or `s3hive-keystore:<label>`).",
+                "**AES-256-GCM**: Authenticated Encryption with Associated Data (AEAD) cipher used across S3-Hive for SSE-S3 object encryption, Private Vault filenames and payloads, and sealed on-disk keystores, always pairing each stripe with a fresh OS-random 96-bit nonce.",
+                "**Argon2id**: Memory-hard key derivation function (`v19`, 16 MiB RAM, 2 iterations, 1 lane in `s3-fly-core::crypto`) that slows down GPU and ASIC brute-force cracking when stretching 16-word Vault recovery phrases, Swarm Group passphrases, and LAN Web UI passcodes.",
+                "**Atomic Swap (`write -> sync_all -> rename`)**: Crash-safe file replacement pattern used by `DiskShardStore`, `FolderSyncManager`, and `folder_sync.json` so a sudden power cut or concurrent reader never sees a half-written file.",
+                "**Bathtub Wear Curve (`age_factor`)**: Hardware reliability curve in `DeviceProfile` that scores newer gear (`<=1.5 yr`) at `1.00` while dropping aging hardware (`>=4 yr`) and worn SSDs steeply down toward `0.15`.",
+                "**BEP-14 LPD (Local Peer Discovery)**: BitTorrent-style UDP multicast beacon listener (background loop #5) that lets Swarm Group devices on the same Wi-Fi or LAN spot each other and sync automatically without typing IP addresses.",
+                "**Bit-Rot**: Silent corruption of bits sitting on spinning drives or flash memory without any OS error; caught on every shard read and Macrophage scrub by checking 256-bit BLAKE3 hashes.",
+                "**BLAKE3 Merkle Root (`blake3_root`)**: Deterministic binary Merkle tree digest over an object's ordered shard hashes, returned in `x-fly-blake3-root` and used for both integrity checks and 3-way folder sync.",
+                "**Byzantine Quarantine (`NodeState::Quarantined`)**: Immune lockout state triggered when a peer keeps serving corrupt or forged shards; quarantined hosts get pulled out of HRW placement and hedged reads and appear under a violet containment halo in the 3D Hive.",
+                "**ClientOnly Role (`storage_eligible = false`)**: Default hardware policy for phones (`DeviceClass::Phone`) so iPhones and Android devices browse, upload, and preview files freely without hosting heavy Reed-Solomon shards that would chew up battery and flash storage.",
+                "**Cloud Witness (`S3WitnessConfig`)**: A zero-knowledge offsite S3-compatible bucket (AWS S3, Backblaze B2, Cloudflare R2, MinIO, or another S3-Hive node) holding opaque encrypted `<hash>.shard` blobs over AWS SigV4 so your durability survives a single-house disaster.",
+                "**Common Lane (`StorageVisibility::Common`)**: Default shared privacy lane replicated across Swarm Group devices and optionally shared (read and upload, never delete) with invited Pollinator guests.",
+                "**DeleteMarker**: Non-destructive tombstone added by `DELETE` on a versioned bucket (and turned on automatically by the Ransomware Shield), hiding a file from normal listings while keeping all older versions ready to restore.",
+                "**Epoch Rotation (`key_epoch`)**: Forward-secret group key upgrade triggered by `POST /_fly/groups/{id}/revoke`; revoked laptops can't decrypt new files encrypted under the newer epoch, while honest devices keep historical epoch keys so older files remain readable.",
+                "**Folder Sync Ledger (`folder_sync.json`)**: Persistent per-rule map of `SyncedFileRecord { local_blake3, remote_blake3_root, remote_version_id, size, synced_at }` that acts as the third comparison point (the \"Polaroid\") in `FolderSyncManager`'s 3-way reconciliation.",
+                "**Galois Field `GF(2^8)`**: Finite 256-value math field where `reed-solomon-erasure` performs exact byte-level matrix math to split `k` data shards into `k+m` total shards and rebuild any `m` missing or damaged shards with zero rounding error.",
+                "**GPUI (`gpui 0.2.2`)**: Zed Industries' GPU-accelerated Rust UI framework that renders `s3-fly-desktop` straight onto Apple Metal with zero Electron or Chromium overhead.",
             ]),
-            h2("H – P"),
+            h2("H to P"),
             bullets([
-                "**Hedged Read**: Speculative quorum read strategy issuing parallel shard fetches to `k + hedged_read_fanout` peers and canceling stragglers the instant `k` verified shards arrive, slashing p99 tail latency caused by sleeping laptops or slow disks.",
-                "**HLC (Hybrid Logical Clock)**: Monotonic timestamp combining physical wall-clock time with a logical counter so CRDT catalog merges during SWIM gossip achieve deterministic conflict resolution even across slightly skewed host clocks.",
-                "**iroh QUIC v2 (`s3-hive/p2p/2`)**: NAT-traversing internet P2P transport powered by `iroh 1.6` (TLS 1.3 QUIC, UDP hole-punching, N0 DERP relays, and sealed Ed25519 identity in `iroh.key`) using binary `postcard` frames prefixed by 4-byte magic `SH\\x02\\x00`.",
-                "**LEDBAT Repair Budget (`--repair-budget-mbps`)**: Low-Extra-Delay Background Transport–inspired bandwidth ceiling (default `16 MiB/s`) pacing Macrophage healing and Youth Migration transfers so background maintenance never starves interactive uploads or home Wi-Fi.",
-                "**LocalOnly Lane (`StorageVisibility::LocalOnly`)**: Strict device-bound privacy lane stored exclusively on the local host's `DiskShardStore` and never gossiped to peers or exposed to Pollinator guests.",
-                "**Macrophage Scrubber**: Autonomous self-healing daemon (background loop #2, cadence tuned by the AI Cortex) that audits shard availability and BLAKE3 hashes across the swarm, reconstructs missing or bit-rotted shards via Reed-Solomon, and writes healed replacements (`?heal=1`).",
-                "**MetadataTorrent**: Compact BitTorrent-inspired signed manifest (`metadata_info_hash`, `revision`, piece inventory) synchronized across Swarm Group devices via handshake and PEX.",
-                "**Multipart Upload**: S3-standard protocol (`?uploads`, `?partNumber=&uploadId=`, `CompleteMultipartUpload`) allowing clients like `aws s3` and `rclone` to stream huge files in parallel chunks before atomic assembly into striped Reed-Solomon objects.",
-                "**Organism Genome (`OrganismGenome`)**: Live mutable hyperparameter vector (`hedged_read_fanout`, `hot_cache_mb`, `mitosis_access_threshold`, `scrub_interval_secs`, `rate_limit_rps`, `recommended_profile`) evolved online by the AI Cortex.",
-                "**Painter's Algorithm**: Back-to-front depth-sorting technique used in `hive_canvas.rs` (`sort_by y_floor`) to render solid-looking 3D extruded hexagonal prisms and flying bees on GPUI's 2D vector Metal canvas with accurate occlusion.",
-                "**Pheromone Routing**: Bio-inspired peer preference score combining live latency, uptime, and transfer success so healthy, responsive nodes attract read traffic while sluggish or degraded nodes naturally cool down.",
-                "**Pollinator Pass (`pol-...`)**: Scoped, time-limited, revocable guest visitor token (`X-S3Fly-Pass` / `?pass=`) granting a friend or collaborator browser/S3 access strictly to permitted `Common` buckets with attribution (`Name (Pollinator)`) and zero delete or Private Vault privileges.",
-                "**PrivateVault Lane (`StorageVisibility::PrivateVault`)**: Zero-knowledge personal privacy lane encrypted with the owner's 16-word (128-bit) Argon2id key before sharding; peers reliably store opaque RS shards for durability without ever seeing filenames or plaintext.",
-                "**Project Phoenix Pattern**: Pure-Rust desktop architecture (popularized by Discord's native core strategy) embedding the async storage engine (`DesktopCore`) directly inside a GPU-rendered native app (`gpui`) via non-blocking channels instead of Electron + IPC.",
+                "**Hedged Read**: Speculative read strategy that asks `k + hedged_read_fanout` peers for shards in parallel and cancels slow stragglers the instant `k` verified shards arrive, cutting p99 tail latency caused by sleeping laptops or busy disks.",
+                "**HLC (Hybrid Logical Clock)**: Monotonic timestamp blending real wall-clock time with a logical counter so CRDT catalog merges during SWIM gossip settle conflicts deterministically even when two host clocks drift slightly apart.",
+                "**iroh QUIC v2 (`s3-hive/p2p/2`)**: NAT-traversing internet P2P transport powered by `iroh 1.6` (TLS 1.3 QUIC, UDP hole-punching, N0 DERP relays, and sealed Ed25519 identity in `iroh.key`) carrying binary `postcard` frames prefixed with 4-byte magic `SH\\x02\\x00`.",
+                "**LEDBAT Repair Budget (`--repair-budget-mbps`)**: Bandwidth ceiling inspired by Low-Extra-Delay Background Transport (default `16 MiB/s`) that paces Macrophage healing and Youth Migration so background transfers never choke interactive uploads or home Wi-Fi.",
+                "**LocalOnly Lane (`StorageVisibility::LocalOnly`)**: Strict device-only privacy lane saved solely inside the local host's `DiskShardStore`, never gossiped to peers and never visible to Pollinator guests.",
+                "**Macrophage Scrubber**: Autonomous self-healing worker (background loop #2, cadence tuned by the AI Cortex) that verifies shard availability and BLAKE3 digests across the swarm, rebuilds missing or bit-rotted shards via Reed-Solomon, and writes repaired replacements (`?heal=1`).",
+                "**MetadataTorrent**: Compact BitTorrent-inspired signed manifest (`metadata_info_hash`, `revision`, piece inventory) shared among Swarm Group devices during handshakes and PEX rounds.",
+                "**Multipart Upload**: Standard S3 upload protocol (`?uploads`, `?partNumber=&uploadId=`, `CompleteMultipartUpload`) that lets tools like `aws s3` and `rclone` stream giant files in parallel chunks before sealing them atomically into striped Reed-Solomon objects.",
+                "**Organism Genome (`OrganismGenome`)**: Live tunable vector of runtime knobs (`hedged_read_fanout`, `hot_cache_mb`, `mitosis_access_threshold`, `scrub_interval_secs`, `rate_limit_rps`, `recommended_profile`) evolved online by the AI Cortex.",
+                "**Painter's Algorithm**: Back-to-front depth-sorting method used in `hive_canvas.rs` (`sort_by y_floor`) to paint solid-looking 3D extruded hexagonal columns and flying bees onto GPUI's 2D vector Metal canvas with accurate overlap.",
+                "**Pheromone Routing**: Bio-inspired peer preference score blending live latency, uptime, and transfer success so quick, reliable nodes naturally draw read traffic while sluggish or struggling peers cool off.",
+                "**Pollinator Pass (`pol-...`)**: Scoped, time-limited, revocable guest token (`X-S3Fly-Pass` / `?pass=`) giving a friend or collaborator browser or S3 access strictly to allowed `Common` buckets with clear attribution (`Name (Pollinator)`) and zero delete or Private Vault access.",
+                "**PrivateVault Lane (`StorageVisibility::PrivateVault`)**: Zero-knowledge personal privacy lane encrypted under the owner's 16-word (128-bit) Argon2id key before sharding; other devices reliably hold your opaque RS shards for durability without ever seeing a filename or byte of plaintext.",
+                "**Project Phoenix Pattern**: Pure-Rust desktop architecture (popularized by Discord's native core strategy) that embeds the async storage core (`DesktopCore`) right inside a GPU-rendered native app (`gpui`) connected by non-blocking channels instead of Electron and IPC.",
             ]),
-            h2("Q – Z"),
+            h2("Q to Z"),
             bullets([
-                "**Ransomware Shield**: Behavioral anomaly detector in `s3-fly-immune` tracking per-client delete velocity (`ransomware_delete_threshold`, default `12`) and automatically enabling Bucket Versioning to convert mass deletions into recoverable `DeleteMarker`s.",
-                "**`redb` (`redb 2.4`)**: Pure-Rust, zero-copy, ACID-transactional embedded B-tree database storing S3-Hive's persistent object and bucket metadata at `<data_dir>/catalog/catalog.redb`—eliminating `catalog.json` rewrite corruption.",
-                "**Reed-Solomon `RS(k, m)`**: Systematic erasure code splitting each encrypted stripe into `k` data shards and `m` parity shards so any `k` of the `k + m` shards reconstruct the original stripe verbatim, surviving up to `m` simultaneous host failures at `(k+m)/k` storage overhead.",
-                "**`S3HIVE-SEALED-V2:`**: On-disk AES-256-GCM envelope format (`0600` POSIX permissions) sealing sensitive local secrets (`vault.phrase`, `iroh.key`, `witnesses.json`) so plaintext credentials never sit exposed in `<data_dir>`.",
-                "**SigV4 (`AWS4-HMAC-SHA256`)**: Amazon Web Services Signature Version 4 request authentication scheme implemented in `s3-fly-core::crypto` for both `Authorization` headers (including `x-amz-content-sha256` payload checks) and time-limited presigned URLs.",
-                "**SMART Wear (`smart_wear_percent`)**: NVMe/SSD flash endurance consumption metric (`0–100%`) reported via `POST /_fly/nodes/{id}/smart-wear`; reaching `>=75%` triggers aging status and proactive Youth Migration before catastrophic SSD failure.",
-                "**Stripe-Selective Seek (`x-hive-stripes-decoded`)**: S3-Hive's streaming erasure layout dividing large objects into independent 4 MiB encrypted RS stripes so HTTP `206` byte-range reads decode only the stripes overlapping `[start, end]` in O(1) time and memory.",
-                "**SWIM Gossip**: Scalable Weakly-consistent Infection-style Process Group Membership protocol (background loop #1, 2-second cadence) disseminating peer liveness (`Alive`, `Suspect`, `Dead`), hardware profiles, and digest-filtered HLC catalog deltas without a central master.",
-                "**Three-Way Reconciliation**: Conflict-free folder synchronization comparing `(Local Now, Remote Now, Last Known Ledger)` via BLAKE3 content hashes so clean deletions propagate, edits beat deletions, and true concurrent offline edits preserve both copies as `<stem>.sync-conflict-<node>.<ext>`.",
-                "**UCB1 Bandit (Upper Confidence Bound)**: Online multi-armed bandit algorithm inside `s3-fly-cortex` balancing exploitation of proven genome mutations against exploration of under-tested arms (`MutationArm::ALL`) using live latency, hit-rate, and durability fitness scores, with automatic rollback if fitness regresses.",
-                "**Viral Mitosis**: Popularity-driven adaptive replication mechanism that clones hot objects exceeding `mitosis_access_threshold` reads onto additional edge peers to absorb read spikes and slash latency.",
-                "**Weighted HRW (Highest Random Weight / Rendezvous Hashing)**: Deterministic, masterless placement function scoring candidate peers by `-weight / ln(u)` (where `weight` blends `DeviceProfile::health_weight()`, pheromone score, and zone diversity) so shards automatically favor fresh, high-reliability hardware across distinct failure domains with minimal movement on topology change.",
-                "**Youth Migration**: Autonomous background lifecycle loop (`migrate_from_aging_devices`, every 28 seconds) that detects hardware crossing age (`>=4 yr`), NVMe SMART wear (`>=75%`), disk fullness (`>=90%`), or low health weight (`<0.60`) thresholds and streams their Reed-Solomon shards onto younger, healthier `is_youth_target()` devices before hardware failure strikes.",
+                "**Ransomware Shield**: Behavioral guard inside `s3-fly-immune` that watches per-client delete velocity (`ransomware_delete_threshold`, default `12`) and automatically flips Bucket Versioning on so mass deletes turn into recoverable `DeleteMarker`s.",
+                "**`redb` (`redb 2.4`)**: Pure-Rust, zero-copy, ACID-transactional embedded B-tree database storing S3-Hive's object and bucket metadata at `<data_dir>/catalog/catalog.redb`, avoiding `catalog.json` rewrite corruption.",
+                "**Reed-Solomon `RS(k, m)`**: Systematic erasure code that splits each encrypted stripe into `k` data shards and `m` parity shards so any `k` of the `k + m` shards rebuild the original stripe byte-for-byte, surviving up to `m` simultaneous host failures at `(k+m)/k` storage overhead.",
+                "**`S3HIVE-SEALED-V2:`**: On-disk AES-256-GCM envelope format (`0600` POSIX permissions) that seals sensitive local secrets (`vault.phrase`, `iroh.key`, `witnesses.json`) so plaintext keys never sit exposed inside `<data_dir>`.",
+                "**SigV4 (`AWS4-HMAC-SHA256`)**: Amazon Web Services Signature Version 4 authentication scheme implemented in `s3-fly-core::crypto` for both `Authorization` headers (with `x-amz-content-sha256` body checks) and expiring presigned URLs.",
+                "**SMART Wear (`smart_wear_percent`)**: NVMe/SSD flash wear metric (`0 to 100%`) reported through `POST /_fly/nodes/{id}/smart-wear`; hitting `>=75%` marks the drive aging and kicks off Youth Migration before the SSD dies.",
+                "**Stripe-Selective Seek (`x-hive-stripes-decoded`)**: S3-Hive's streaming erasure layout splitting large files into independent 4 MiB encrypted RS stripes so HTTP `206` byte-range requests decode only the stripes overlapping `[start, end]` in O(1) time and memory.",
+                "**SWIM Gossip**: Scalable Weakly-consistent Infection-style Process Group Membership protocol (background loop #1, 2-second cadence) that spreads peer liveness (`Alive`, `Suspect`, `Dead`), hardware profiles, and digest-filtered HLC catalog deltas with no central master.",
+                "**Three-Way Reconciliation**: Conflict-free folder sync comparing `(Local Now, Remote Now, Last Known Ledger)` by BLAKE3 hashes so clean deletes propagate, edits beat deletes, and true concurrent offline edits preserve both versions via `<stem>.sync-conflict-<node>.<ext>`.",
+                "**UCB1 Bandit (Upper Confidence Bound)**: Online multi-armed bandit inside `s3-fly-cortex` that balances sticking with winning genome tweaks against trying under-tested arms (`MutationArm::ALL`) using live latency, hit-rate, and durability scores, rolling back automatically if performance slips.",
+                "**Viral Mitosis**: Popularity-driven caching and replication rule that copies hot objects crossing `mitosis_access_threshold` reads onto extra edge peers to soak up traffic spikes and lower read latency.",
+                "**Weighted HRW (Highest Random Weight / Rendezvous Hashing)**: Deterministic, masterless placement formula scoring candidate peers by `-weight / ln(u)` (where `weight` blends `DeviceProfile::health_weight()`, pheromone score, and zone spread) so shards naturally prefer fresh, reliable hardware across distinct failure domains with minimal reshuffling when nodes join or leave.",
+                "**Youth Migration**: Autonomous background loop (`migrate_from_aging_devices`, every 28 seconds) that spots hardware crossing age (`>=4 yr`), NVMe SMART wear (`>=75%`), disk fullness (`>=90%`), or low health weight (`<0.60`) thresholds and streams its Reed-Solomon shards onto younger, healthier `is_youth_target()` machines before a drive fails.",
             ]),
         ],
     }

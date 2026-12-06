@@ -1,6 +1,6 @@
 """
 Part II of "Designing Bio-Distributed Object Storage: Inside S3-Hive":
-Zero-Knowledge Cryptography & Peer-to-Peer Swarms (Chapters 5–8).
+Zero-Knowledge Cryptography & Peer-to-Peer Swarms (Chapters 5 to 8).
 """
 
 from book_schema import (
@@ -29,90 +29,99 @@ def chapter_5() -> dict:
         ),
         "part_plate": "assets/plate_three_lanes.jpg",
         "number": 5,
-        "title": "The Blind Courier — Three Privacy Lanes & Zero-Knowledge Vaults",
+        "title": "The Blind Courier: Three Privacy Lanes & Zero-Knowledge Vaults",
         "epigraph": (
-            "Security is not a feature you paint onto a storage system after the "
-            "shards have already left the machine; it is the boundary that decides "
-            "which bytes are allowed to become legible, and to whom.",
+            "Security isn't a coat of paint you brush onto a storage system after "
+            "your files have already left the building. It's the boundary that "
+            "decides which bytes can ever become readable, and to whom.",
             "Design Principle of S3-Hive",
         ),
         "summary": (
-            "Personal and family storage swarms collapse the moment users have to "
-            "choose between pooling hardware and keeping private documents private. "
-            "This chapter dissects S3-Hive's three strict per-file privacy lanes "
-            "(Common, Private Vault, and Local Only), traces 128-bit Argon2id key "
-            "derivation inside PersonalVaultKey, proves why encrypt-before-sharding "
-            "AES-256-GCM AEAD turns peer laptops into blind couriers, and examines "
-            "the sealed 0o600 host keystore alongside S3-Hive's explicit threat model."
+            "Home and studio storage swarms fall apart the moment people have to "
+            "pick between sharing spare drives and keeping sensitive documents private. "
+            "This chapter walks through S3-Hive's three per-file privacy lanes "
+            "(Common, Private Vault, and Local Only), explains 128-bit Argon2id key "
+            "derivation inside PersonalVaultKey, shows why encrypting before sharding "
+            "with AES-256-GCM turns peer laptops into blind couriers, and unpacks "
+            "the sealed 0o600 host keystore alongside S3-Hive's honest threat model."
         ),
         "blocks": [
             p(
-                "In Part I, we taught a collection of ordinary Macs, Linux boxes, and "
-                "aging desktops how to behave like a single durable storage organism. "
-                "By slicing every object into 4 MiB stripes, encoding each stripe with "
-                "Reed-Solomon `RS(6, 4)`, and scattering shards across distinct "
-                "failure domains via weighted Rendezvous hashing, we solved the "
-                "reliability half of personal cloud storage. Yet the moment you invite "
-                "a spouse, a sibling, or a studio teammate to pool their spare disk "
-                "space into your hive, you collide head-on with the social half of "
-                "the problem: *trust is never uniform*."
+                "In Part I, we taught a mismatched bunch of Macs, Linux boxes, and "
+                "older desktops how to act like one dependable storage organism. "
+                "We sliced each object into 4 MiB stripes, protected every stripe with "
+                "Reed-Solomon `RS(6, 4)`, and spread the shards across separate "
+                "failure domains using weighted Rendezvous hashing. That solved the "
+                "reliability side of building your own cloud."
             ),
             p(
-                "You enthusiastically want your family's vacation videos, shared "
-                "recipes, and project media to be browsable on every computer in the "
-                "house. You emphatically do *not* want your tax returns, passport "
-                "scans, medical records, or SSH private keys appearing in your "
-                "teenager's search bar—even though you still desperately want your "
-                "teenager's idle 1 TB NVMe drive to hold erasure-coded parity shards "
-                "of those exact files so your own laptop dying does not erase your "
-                "financial history. Conversely, there are scratch builds, raw browser "
-                "caches, and machine-specific secrets that should never cross a "
-                "network interface at all, even in ciphertext."
+                "Then you invite your partner, a sibling, or a studio teammate to plug "
+                "their spare hard drive into your hive, and you run straight into the "
+                "human side of the problem: *trust isn't all-or-nothing*."
             ),
             p(
-                "Most self-hosted storage systems bolt privacy on as an afterthought: "
-                "an ACL table in a central SQL database, a boolean `is_private` flag "
-                "checked only in a web frontend, or a single cluster-wide encryption "
-                "key shared by every node. Every one of those designs fails the moment "
-                "a peer device inspects its own disk or runs a modified client. "
-                "S3-Hive rejects ACL-only secrecy and replaces it with **cryptographic "
-                "lane isolation**—turning fellow colony machines into *blind couriers* "
-                "that store, verify, and heal your private bytes without ever knowing "
-                "what those bytes say or even what the files are named."
+                "You'd love for your family's vacation videos, shared recipes, and "
+                "project media to show up on every computer in the house. You definitely "
+                "don't want your tax returns, passport scans, medical notes, or SSH "
+                "private keys popping up in your teenager's search bar. Yet you *do* "
+                "still want your teenager's mostly idle 1 TB NVMe drive to help hold "
+                "backup shards of those exact files, so your own laptop dying won't "
+                "wipe out your financial records."
+            ),
+            p(
+                "And on the flip side, some files shouldn't touch the network at all. "
+                "Temporary build folders, browser caches, and machine-only secrets "
+                "belong strictly on one computer, even in encrypted form."
+            ),
+            p(
+                "Most self-hosted storage tools treat privacy as an afterthought. They "
+                "stash an access-control table in a central database, hide files behind "
+                "an `is_private` flag in the web app, or share one cluster-wide key "
+                "across every machine. Those shortcuts break down the second someone "
+                "opens the disk folder on a peer device or runs a tweaked client."
+            ),
+            p(
+                "S3-Hive takes a stricter route called **cryptographic lane isolation**. "
+                "Instead of politely asking other computers not to peek, it turns "
+                "fellow colony machines into *blind couriers*. They can hold, verify, "
+                "and repair your private bytes without ever knowing what's inside or "
+                "even what your files are named."
             ),
             analogy(
                 "The Community Bulletin Board, the Diplomatic Pouch, and the Desk Drawer",
-                "Picture a busy household or small creative studio with three distinct "
-                "ways of handling paper documents.\n\n"
-                "**Common** is the glass-fronted community bulletin board in the "
-                "hallway: everyone in the household has a copy of the hallway key, "
-                "can read every pinned flyer, can search through them, and can pin up "
-                "new photos for the group. Even invited guests can be handed a "
-                "temporary visitor badge to look at the board.\n\n"
-                "**Private Vault** is a tamper-evident diplomatic pouch sealed with "
-                "your personal wax signet and locked with a cipher only you carry in "
-                "your head. You hand copies of torn-up pieces of that pouch to your "
-                "family members to keep in their safes so that if your briefcase is "
-                "stolen, you can collect six of the ten sealed fragments and "
-                "reassemble your documents. Your family members are loyal couriers: "
-                "they can weigh each envelope and verify its wax seal hasn't cracked "
-                "(BLAKE3), yet they cannot read a single word inside—not even the "
-                "title written on the folder.\n\n"
-                "**Local Only** is your locked desk drawer bolted to your own study "
-                "floor. It never leaves the room, never enters a courier's bag, and "
-                "never appears on any household ledger.",
+                "Picture a busy household or small design studio with three simple ways "
+                "to handle paper documents.\n\n"
+                "**Common** is the glass-fronted bulletin board in the hallway. "
+                "Everyone in the house has a copy of the hallway key. Anyone can read "
+                "every pinned photo, search through the folders, or pin up new snapshots "
+                "for the group. You can even hand a weekend visitor a temporary guest "
+                "badge to look at the board.\n\n"
+                "**Private Vault** is a tamper-proof diplomatic pouch sealed with your "
+                "personal lock and a secret code that lives only in your head. You tear "
+                "copies of the sealed pouch into ten coded pieces and hand them to "
+                "family members to tuck inside their safes. If your briefcase gets "
+                "stolen, you only need six of those ten pieces to rebuild your files. "
+                "Your family acts as loyal couriers: they can weigh each envelope and "
+                "check that its wax seal hasn't cracked (BLAKE3), yet they can't read "
+                "a single word inside, not even the label on the folder.\n\n"
+                "**Local Only** is a locked desk drawer bolted to your study floor. It "
+                "never leaves the room, never enters a courier's bag, and never shows "
+                "up on any shared household list.",
             ),
             h2("Three Strict Per-File Storage Lanes"),
             p(
-                "In S3-Hive, privacy is not merely a bucket-level convention; it is a "
-                "first-class per-object invariant modeled by the `StorageVisibility` "
-                "enum in `crates/s3-fly-core/src/types.rs`. Every bucket declares a "
-                "default visibility (`BucketConfig::visibility`), and every individual "
-                "`ObjectMetadata` record carries an immutable `storage_scope` lane "
-                "assigned at upload time. Uploading a file into one lane keeps it "
-                "strictly isolated from the other two lanes across storage encryption, "
-                "peer gossip, BitTorrent group sync, folder browsing, and full-text "
-                "search."
+                "In S3-Hive, privacy isn't just a folder setting or a polite UI convention. "
+                "It's a hard per-file rule represented by the `StorageVisibility` enum "
+                "in `crates/s3-fly-core/src/types.rs`. Every bucket picks a default lane "
+                "(`BucketConfig::visibility`), and every uploaded file gets its own "
+                "permanent `storage_scope` lane stamped right onto its `ObjectMetadata` "
+                "record."
+            ),
+            p(
+                "Once a file lands in a lane, that boundary follows it everywhere: "
+                "through encryption, peer gossip, BitTorrent group sync, folder "
+                "browsing, and full-text search. Here is the exact enum straight from "
+                "the core crate."
             ),
             code(
                 "rust",
@@ -143,14 +152,17 @@ impl StorageVisibility {
 }""",
             ),
             p(
-                "Notice the quiet elegance of `replicates_to_group()`. Both `Common` "
-                "and `PrivateVault` return `true`, which means both lanes harvest the "
-                "full multi-device durability of the colony's Reed-Solomon swarm and "
-                "offsite witnesses. Only `LocalOnly` returns `false`, instructing both "
-                "SWIM catalog gossip (`export_gossip_catalog_filtered`) and Swarm Group "
-                "`MetadataTorrent` serialization (`GroupRegistry::slice_catalog_for_group`) "
-                "to drop the object completely before a single byte touches a network "
-                "socket."
+                "Take a look at `replicates_to_group()` at the bottom of Listing 5-1. "
+                "Notice how both `Common` and `PrivateVault` return `true`? That means "
+                "your Private Vault files still get the full survival power of your "
+                "colony's Reed-Solomon swarm and offsite witnesses."
+            ),
+            p(
+                "Only `LocalOnly` returns `false`. That single boolean tells both SWIM "
+                "catalog gossip (`export_gossip_catalog_filtered`) and Swarm Group "
+                "`MetadataTorrent` snapshots (`GroupRegistry::slice_catalog_for_group`) "
+                "to drop `LocalOnly` objects before a single byte ever reaches a "
+                "network socket."
             ),
             table(
                 "Table 5-1: Cryptographic and Replication Matrix Across S3-Hive's Three Privacy Lanes",
@@ -206,17 +218,19 @@ impl StorageVisibility {
             ),
             h3("Defense-in-Depth: Cryptographic Separation Plus ViewerContext Enforcement"),
             p(
-                "A common mistake in distributed systems is treating cryptography and "
-                "access control as mutually exclusive—relying solely on API checks "
-                "('trust the router') or solely on encryption ('let guests enumerate "
-                "opaque blobs and watch decrypt fail'). S3-Hive enforces **both** "
-                "layers independently. Cryptography guarantees that a rogue peer "
-                "reading its own `shards/` directory or snooping on gossip traffic "
-                "cannot recover plaintext bytes or vault filenames. Simultaneously, "
-                "the local node's API and Web UI enforce `ViewerContext::can_view_object` "
-                "on every read, browse, search, and range-seek path so that a visitor "
-                "or secondary viewer cannot even *enumerate* private metadata when "
-                "sharing a host's HTTP gateway."
+                "Lots of distributed systems fall into an either/or trap. Some rely "
+                "purely on API permission checks ('just trust the router'), while others "
+                "rely purely on encryption ('let guests see every encrypted blob and "
+                "watch decryption fail'). S3-Hive uses a belt-and-suspenders setup that "
+                "enforces **both** layers on their own."
+            ),
+            p(
+                "First, cryptography guarantees that a curious peer digging through its "
+                "own `shards/` folder or sniffing gossip packets can't recover your "
+                "private files or filenames. Second, the local node's API and Web UI "
+                "check `ViewerContext::can_view_object` on every read, folder browse, "
+                "search query, and byte-range request. That way, a guest using your "
+                "machine's HTTP gateway can't even *list* or count your private files."
             ),
             code(
                 "rust",
@@ -257,10 +271,10 @@ fn enforce_viewer_read_boundary(
     if !viewer.can_view_object(meta) {
         return Err(S3FlyError::AccessDenied(match meta.storage_scope {
             StorageVisibility::PrivateVault => {
-                "zero-knowledge private file — only visible & decryptable by its uploader".into()
+                "zero-knowledge private file: only visible & decryptable by its uploader".into()
             }
             StorageVisibility::LocalOnly => {
-                "local-only file — restricted to the host device owner".into()
+                "local-only file: restricted to the host device owner".into()
             }
             StorageVisibility::Common => {
                 "this Pollinator Pass does not grant access to this space".into()
@@ -270,7 +284,7 @@ fn enforce_viewer_read_boundary(
     if let Some(owner) = &meta.vault_owner_id {
         if owner != &self.vault_owner_id() {
             return Err(S3FlyError::AccessDenied(
-                "zero-knowledge private vault object — owned by another member's personal key".into(),
+                "zero-knowledge private vault object: owned by another member's personal key".into(),
             ));
         }
     }
@@ -278,36 +292,55 @@ fn enforce_viewer_read_boundary(
 }""",
             ),
             p(
-                "Look closely at the second guard inside `enforce_viewer_read_boundary`. "
-                "Even if the local device owner (`QueenOwner`) attempts to issue a raw "
-                "S3 `GET` against a replicated `vault/<24hex>.enc` object whose "
-                "`vault_owner_id` belongs to another family member, the organism "
-                "short-circuits with `S3FlyError::AccessDenied` before touching the L1 "
-                "hot cache or issuing a single shard fetch. And even if someone "
-                "commented out that check and compiled a malicious binary, the local "
-                "node still does not possess the uploader's `PersonalVaultKey`—AES-256-GCM "
-                "authentication would fail immediately upon decryption."
+                "Check out that second `if` guard at the bottom of "
+                "`enforce_viewer_read_boundary`. Even if the host owner (`QueenOwner`) "
+                "manually runs a raw S3 `GET` against a synced `vault/<24hex>.enc` "
+                "object that belongs to another family member, the node stops cold "
+                "with `S3FlyError::AccessDenied`. It doesn't even touch the L1 cache "
+                "or ask peers for shards."
+            ),
+            p(
+                "And what if someone forked the code, deleted that guard, and compiled "
+                "a rogue binary? It still wouldn't help them. Without the uploader's "
+                "`PersonalVaultKey`, AES-256-GCM rejects the bytes the instant they "
+                "try to decrypt."
             ),
             h2("Inside PersonalVaultKey: 128-Bit Phrases and Argon2id Hardening"),
-            p(
-                "How should a human being back up the master key to their zero-knowledge "
-                "vault? A raw 64-character hexadecimal string like `9f4a...7c1b` is "
-                "hostile to transcribe onto paper and error-prone to type into a new "
-                "MacBook after a house fire. Conversely, letting users pick an arbitrary "
-                "password like `FamilyCloud2026!` invites catastrophic offline brute-force "
-                "cracking the moment an attacker obtains a single encrypted catalog "
-                "entry or shard."
+            analogy(
+                "Plain-English Intuition: Why 16 Random Words and a Heavy Vault Door Beat Clever Passwords",
+                "If a storage app asks you to back up a master encryption key, you "
+                "usually get stuck with one of two bad choices. Either it hands you a "
+                "64-character jumble like `9f4a...7c1b` (good luck writing that down "
+                "without a typo!), or it lets you invent a password like "
+                "`FamilyCloud2026!`, which a modern graphics card can guess in seconds.\n\n"
+                "Picking 16 random words from a 256-word nature list fixes the first "
+                "problem. Each word packs 8 coin flips of pure randomness, so 16 words "
+                "give you 128 coin flips in a phrase you can actually read aloud and "
+                "copy onto paper: `acorn-agate-alder-...`.\n\n"
+                "So what does **Argon2id** do? Think of a normal hash like SHA-256 as "
+                "a light wooden latch that a burglar can test billions of times per "
+                "second. Argon2id replaces that latch with a heavy cast-iron vault door "
+                "that requires spreading out 16 megabytes of blueprints on a workbench "
+                "for every single guess. For you, opening the door once when your laptop "
+                "boots takes 25 milliseconds (faster than you can blink). For a burglar "
+                "with a room full of GPUs trying millions of guesses at once, running "
+                "out of workbench space slows their attack by more than a million times.",
             ),
             p(
-                "S3-Hive solves this tension in `crates/s3-fly-core/src/crypto.rs` using "
-                "a **curated 256-word phonetic nature vocabulary** (`VAULT_WORDS`: from "
-                "`acorn`, `agate`, `alder` through `phoenix`, `pine`, `plover`, `plum`, "
-                "`pollen`). Because the vocabulary size is an exact power of two "
-                "(`|V| = 256 = 2^8`), mapping a single uniform random byte from the "
-                "operating system's CSPRNG (`OsRng`) directly onto `VAULT_WORDS[b as usize]` "
-                "introduces **zero modulo bias**. Drawing 16 independent bytes yields "
-                "a 16-word hyphenated recovery phrase with full 128-bit cryptographic "
-                "entropy:"
+                "Let's see how S3-Hive builds that exact idea in "
+                "`crates/s3-fly-core/src/crypto.rs`. Instead of asking you to copy "
+                "gibberish hex strings, `PersonalVaultKey::generate()` uses a curated "
+                "**256-word phonetic nature vocabulary** (`VAULT_WORDS`: from `acorn`, "
+                "`agate`, and `alder` all the way through `phoenix`, `pine`, `plover`, "
+                "`plum`, and `pollen`)."
+            ),
+            p(
+                "Picking 256 words isn't a random round number. Because `|V| = 256 = 2^8` "
+                "matches the exact number of values in a single byte (`0` to `255`), "
+                "mapping a fresh random byte from the operating system's cryptographic "
+                "generator (`OsRng`) straight to `VAULT_WORDS[b as usize]` introduces "
+                "**zero modulo bias**. Drawing 16 independent bytes produces a 16-word "
+                "hyphenated recovery phrase with full 128-bit cryptographic entropy:"
             ),
             eq(
                 "H = 16 &times; log<sub>2</sub>(256) = 16 &times; 8 = 128 bits &nbsp;&rArr;&nbsp; 2<sup>128</sup> &approx; 3.40 &times; 10<sup>38</sup> possible vaults",
@@ -315,37 +348,35 @@ fn enforce_viewer_read_boundary(
             ),
             h3("Why Plain SHA-256 or BLAKE3 Alone Is Dangerous for Human Input"),
             p(
-                "Wait: if a generated 16-word phrase already holds 128 bits of entropy, "
-                "why does S3-Hive stretch it through **Argon2id** instead of a single "
-                "fast call to `blake3::derive_key`? The answer lies in the human escape "
-                "hatch: `PersonalVaultKey::from_recovery_phrase` (and similarly "
-                "`GroupMagnet::from_name_and_passphrase` in Chapter 6) also accepts "
-                "legacy 8-word phrases (64 bits of entropy) and human-chosen passphrases "
-                "entered by users who prefer a memorable sentence."
+                "You might wonder: if a freshly generated 16-word phrase already carries "
+                "128 bits of randomness, why bother stretching it through **Argon2id** "
+                "instead of calling a quick `blake3::derive_key`? The reason is simple: "
+                "real humans don't always use the generated phrase."
             ),
             p(
-                "Fast cryptographic hashes like SHA-256 and BLAKE3 are deliberately "
-                "engineered to run at *billions of evaluations per second* with almost "
-                "zero RAM. On a modern consumer GPU rig (say, eight RTX-class cards), "
-                "an offline attacker can evaluate roughly 10¹¹ unsalted "
-                "SHA-256 or BLAKE3 guesses per second—meaning a 40-bit human passphrase "
-                "falls in **11 seconds**, and even a 50-bit passphrase falls in three "
-                "hours. Every bit of hardware parallelism works against the defender."
+                "`PersonalVaultKey::from_recovery_phrase` (and `GroupMagnet::from_name_and_passphrase` "
+                "in Chapter 6) also has to accept older 8-word phrases (64 bits of "
+                "entropy) and custom passphrases typed by people who prefer a memorable "
+                "sentence. Fast hashes like SHA-256 and BLAKE3 are built for raw speed "
+                "and use almost zero memory. On an eight-GPU cracking rig, an offline "
+                "attacker can test roughly `10¹¹` unsalted guesses per second: a 40-bit "
+                "human passphrase cracks in **11 seconds**, and a 50-bit passphrase falls "
+                "in about three hours."
             ),
             p(
-                "Argon2id (winner of the Password Hashing Competition, RFC 9106) flips "
-                "the economics of offline cracking by making every single guess "
-                "**memory-hard**. In `argon2id_derive_32`, S3-Hive configures Argon2id "
-                "version `0x13` (v19) with **m = 16 MiB** (`16 * 1024` KiB) of working "
-                "RAM, **t = 2** time-cost passes over memory, and **p = 1** lane, fed "
-                "by a 16-byte domain-separated salt derived via "
-                "`blake3::derive_key(\"s3-hive-argon2id-salt-v2\", domain_salt)`. "
-                "Because each parallel GPU thread must allocate and randomly index "
-                "16 MiB of DRAM bandwidth, a 24 GB GPU is physically capped to fewer "
-                "than 1,500 concurrent instances—crushing offline guessing throughput "
-                "by roughly **six to seven orders of magnitude** compared to SHA-256, "
-                "while costing a legitimate MacBook less than ~25 milliseconds once "
-                "at startup."
+                "Argon2id (the Password Hashing Competition winner, standardized in "
+                "RFC 9106) turns the tables by making every guess **memory-hard**. Inside "
+                "`argon2id_derive_32`, S3-Hive runs Argon2id version `0x13` (v19) with "
+                "**m = 16 MiB** (`16 * 1024` KiB) of working RAM, **t = 2** passes over "
+                "that memory, and **p = 1** lane, salted with 16 domain-separated bytes "
+                "from `blake3::derive_key(\"s3-hive-argon2id-salt-v2\", domain_salt)`."
+            ),
+            p(
+                "Because every parallel GPU thread now needs 16 MiB of fast DRAM all to "
+                "itself, a 24 GB graphics card physically maxes out below 1,500 "
+                "concurrent guesses. That slashes offline cracking speed by roughly "
+                "**six to seven orders of magnitude** compared to SHA-256, while costing "
+                "your MacBook less than ~25 milliseconds once at startup."
             ),
             eq(
                 "K<sub>vault</sub> = Argon2id<sub>v19</sub>(P = norm(phrase),&nbsp; S = BLAKE3<sub>KDF</sub>(\"s3-hive-argon2id-salt-v2\", domain)[0..16],&nbsp; m = 16 MiB,&nbsp; t = 2,&nbsp; p = 1) &isin; {0,1}<sup>256</sup>",
@@ -409,93 +440,114 @@ impl PersonalVaultKey {
             ),
             clever(
                 "Three Subtle Details Hidden Inside PersonalVaultKey",
-                "1. **Whitespace and Case Forgiveness**: When a stressed user types "
-                "their recovery phrase from a paper backup onto a brand-new Mac, they "
-                "might enter spaces instead of hyphens, trailing newlines, or capital "
-                "letters (`Acorn  Agate-Alder`). `from_recovery_phrase` splits on both "
-                "whitespace and `'-'`, lowercases, and rejoins with canonical hyphens "
-                "before Argon2id ever sees a byte.\n\n"
-                "2. **One-Way Public Owner Fingerprint (`vault-<16hex>`)**: Peers need "
-                "to know *which* vault owns an encrypted manifest so your MacBook Pro "
-                "and your Mac Studio recognize their own synced vault files while "
-                "ignoring your spouse's vault files. S3-Hive derives `owner_id` through "
-                "a domain-separated one-way PRF (`\"s3hive-vault-owner-id-v2\"`) over "
-                "the stretched key, taking 8 bytes (16 hex characters) prefixed with "
-                "`vault-`. Exposing `owner_id` in group metadata reveals zero bits of "
-                "`sse_key`.\n\n"
-                "3. **Automatic RAM Scrubbing (`ZeroizeOnDrop`)**: Both `SseKey`, "
-                "`PeerAuthKey`, and `PersonalVaultKey` derive `Zeroize` and "
-                "`ZeroizeOnDrop` from the `zeroize` crate. When a key leaves scope or "
-                "the user rotates/swaps their vault phrase, volatile writes scrub "
-                "`recovery_phrase` and `key_bytes` to zeroes so freed heap pages do "
-                "not linger in memory dumps or swap files. Notice `#[zeroize(skip)]` "
-                "on `owner_id`—explicitly documenting which field is public metadata "
-                "versus secret material.",
+                "1. **Whitespace and Case Forgiveness**: Imagine you're stressed out "
+                "restoring your files onto a brand-new Mac from a handwritten paper "
+                "backup. You might type spaces instead of hyphens, extra spaces, or "
+                "capital letters (`Acorn  Agate-Alder`). `from_recovery_phrase` splits "
+                "on both whitespace and `'-'`, lowercases everything, and rejoins with "
+                "clean hyphens before Argon2id ever runs.\n\n"
+                "2. **One-Way Public Owner Fingerprint (`vault-<16hex>`)**: Your MacBook "
+                "Pro and your Mac Studio need to recognize which synced vault files "
+                "belong to *you* while ignoring your spouse's vault files. S3-Hive "
+                "derives `owner_id` through a one-way domain-separated function "
+                "(`\"s3hive-vault-owner-id-v2\"`) over the stretched key, keeping 8 "
+                "bytes (16 hex characters) prefixed with `vault-`. Sharing `owner_id` "
+                "in group metadata leaks zero bits of `sse_key`.\n\n"
+                "3. **Automatic RAM Scrubbing (`ZeroizeOnDrop`)**: `SseKey`, "
+                "`PeerAuthKey`, and `PersonalVaultKey` all derive `Zeroize` and "
+                "`ZeroizeOnDrop` from the `zeroize` crate. When a key goes out of scope "
+                "or gets replaced, volatile writes wipe `recovery_phrase` and `key_bytes` "
+                "to zeroes so secrets don't sit around in freed RAM or swap files. "
+                "Notice `#[zeroize(skip)]` on `owner_id`: it explicitly marks which "
+                "field is public metadata and which fields are secrets.",
             ),
             fig(
                 "../diagrams/04-crypto-key-hierarchy.svg",
-                "Figure 5-2: S3-Hive v2 cryptographic key hierarchy — from 16-word Argon2id derivation to per-stripe AES-256-GCM AEAD and sealed host keystores.",
+                "Figure 5-2: S3-Hive v2 cryptographic key hierarchy, from 16-word Argon2id derivation to per-stripe AES-256-GCM AEAD and sealed host keystores.",
                 "wide",
             ),
             h2("Encrypt-Before-Sharding AEAD & Metadata Opacity"),
-            p(
-                "When designing an encrypted erasure-coded storage engine, one "
-                "architectural ordering decision changes everything: do you **shard "
-                "first and encrypt each shard**, or **encrypt each 4 MiB stripe first "
-                "and Reed-Solomon shard the ciphertext**? S3-Hive deliberately chooses "
-                "**encrypt-before-sharding**, and the cryptographic payoff is massive."
+            analogy(
+                "Plain-English Intuition: The Sealed Luggage Trunk, the One-Time Sticker, and the Welded Address Label",
+                "Before we look at the encryption code, let's translate four scary-sounding "
+                "cryptography terms into plain English.\n\n"
+                "**1. Encrypt-Before-Sharding (The Sealed Trunk)**: Suppose you want a "
+                "hotel concierge to help watch and repair a heavy luggage trunk without "
+                "ever seeing what's packed inside. If you hand them loose clothes and "
+                "let them lock each bag themselves, they'd need your key to help repack "
+                "a torn bag. Instead, you lock the entire trunk *first*, then break the "
+                "locked trunk into ten puzzle pieces. Now the concierge can check every "
+                "piece and rebuild a missing piece if one breaks, without ever holding "
+                "your luggage key.\n\n"
+                "**2. AEAD (Authenticated Encryption with Associated Data)**: Regular "
+                "encryption scrambles your data so nobody can read it, yet it doesn't "
+                "always catch sneaky tampering. AEAD scrambles the bytes *and* snaps a "
+                "tamper-proof wax seal (a 128-bit authentication tag) over the box. "
+                "Flip even one bit, and the seal shatters during decryption.\n\n"
+                "**3. Nonce (Number Used Once)**: A fresh 96-bit random sticker number "
+                "stamped onto every single 4 MiB stripe. Even if two chunks of a movie "
+                "are pure black silence, giving each chunk its own random nonce ensures "
+                "their encrypted blocks look completely unrelated.\n\n"
+                "**4. AAD (Associated Authenticated Data)**: Think of AAD as the "
+                "readable shipping label (`bucket/file/version#stripe=0`) chemically "
+                "welded onto the wax seal. The label itself isn't encrypted, yet if a "
+                "sneaky peer peels Box #0's contents out of your 2025 tax return and "
+                "slips them into your 2026 tax return, the welded label won't match "
+                "and the seal immediately breaks.",
             ),
             p(
-                "Think about what happens under shard-then-encrypt if a peer holds "
-                "shards and participates in Macrophage self-healing (Chapter 9). If "
-                "each shard had its own encryption envelope wrapped around plaintext RS "
-                "fragments, a peer performing shard repair could not validate or "
-                "reconstruct parity shards without holding the decryption key! By "
-                "contrast, when S3-Hive encrypts each 4 MiB plaintext stripe into "
-                "authenticated AES-256-GCM ciphertext *first*, and then runs "
-                "`erasure::encode(profile, &payload_to_encode)` over the ciphertext:"
+                "That ordering choice is one of the biggest design wins in S3-Hive. "
+                "Should a storage engine **shard first and encrypt each shard**, or "
+                "**encrypt each 4 MiB stripe first and Reed-Solomon shard the ciphertext**? "
+                "S3-Hive always chooses **encrypt-before-sharding**."
+            ),
+            p(
+                "Think about what breaks under shard-then-encrypt when a peer runs "
+                "Macrophage self-healing (Chapter 9). If each individual shard wore its "
+                "own encryption shell around plaintext Reed-Solomon fragments, a helper "
+                "node couldn't rebuild a missing parity shard without holding your "
+                "decryption key! When S3-Hive runs AES-256-GCM on the 4 MiB stripe first "
+                "and then calls `erasure::encode(profile, &payload_to_encode)` on the "
+                "resulting ciphertext, three huge perks drop right into our lap:"
             ),
             bullets(
                 [
-                    "**Zero-Knowledge Blind Healing**: Every shard on every peer is a "
-                    "linear combination over GF(2⁸) of ciphertext bytes. Any colony "
-                    "node can verify every shard's BLAKE3 digest, detect bit-rot, fetch "
-                    "`k` healthy ciphertext shards, run `erasure::decode` to rebuild a "
-                    "missing parity shard, and push the healed shard to a new host—"
-                    "*without ever possessing the vault decryption key*.",
-                    "**Confidentiality Against Sub-Quorum Compromise**: Even an attacker "
-                    "who steals all `k + m` shards from every laptop in the house recovers "
-                    "only authenticated AES-256-GCM ciphertext indistinguishable from "
-                    "uniform random noise without the 256-bit key.",
+                    "**Zero-Knowledge Blind Healing**: Every shard sitting on every peer "
+                    "is just math (a GF(2⁸) linear combination) performed over ciphertext. "
+                    "Any computer in your hive can check a shard's BLAKE3 hash, spot "
+                    "bit-rot, fetch `k` healthy ciphertext shards, run `erasure::decode` "
+                    "to rebuild a missing shard, and copy it to a fresh disk, all "
+                    "*without ever holding your vault key*.",
+                    "**Confidentiality Even Under Total Theft**: Even if an attacker steals "
+                    "all `k + m` shards from every laptop in your house, all they reconstruct "
+                    "is authenticated AES-256-GCM ciphertext. Without your 256-bit key, it "
+                    "looks indistinguishable from static noise.",
                     "**O(1) Independent Stripe Verification**: Because each 4 MiB stripe "
-                    "receives its own fresh 96-bit `OsRng` nonce and its own 128-bit GCM "
-                    "authentication tag, HTTP `206 Partial Content` range reads can "
-                    "decrypt and cryptographically authenticate a single 4 MiB slice in "
-                    "the middle of a 10 GB video without touching the rest of the file.",
+                    "gets its own fresh 96-bit `OsRng` nonce and 128-bit GCM tag, an HTTP "
+                    "`206 Partial Content` seek into the middle of a 10 GB movie can decrypt "
+                    "and verify that single 4 MiB slice without touching the rest of the file.",
                 ]
             ),
             h3("Binding Stripes Against Cross-Object and Reordering Attacks via AAD"),
             p(
-                "Authenticated Encryption with Associated Data (AEAD) does more than "
-                "detect flipped bits inside a ciphertext; it binds the ciphertext "
-                "inseparably to its *context*. Without Associated Authenticated Data "
-                "(AAD), a malicious peer who cannot forge ciphertext could still launch "
-                "a **cut-and-paste substitution attack**: swapping Stripe 0 of "
-                "`taxes/2025.pdf` with Stripe 0 of `taxes/2026.pdf`, or reordering "
-                "Stripe 3 into Stripe 1 of the same video. Both stripes were validly "
-                "encrypted under the same key, so raw GCM without AAD would happily "
-                "decrypt them!"
+                "Without Associated Authenticated Data (AAD), a sneaky peer doesn't "
+                "even have to crack AES to mess with your files. They could launch a "
+                "**cut-and-paste swap**: replacing Stripe 0 of `taxes/2026.pdf` with "
+                "Stripe 0 of `taxes/2025.pdf`, or swapping Stripe 3 into Stripe 1 of "
+                "the same video. Since both stripes were validly encrypted under the "
+                "same key, plain GCM without AAD would happily decrypt the scrambled "
+                "result!"
             ),
             p(
-                "S3-Hive eliminates cut-and-paste, cross-bucket, cross-version, and "
-                "stripe-reordering attacks by binding every single stripe's AES-256-GCM "
-                "tag to an exact, deterministic AAD string constructed in "
-                "`HiveOrganism::encode_and_scatter_stripe` (`crates/s3-fly-swarm/src/organism.rs`):"
+                "S3-Hive blocks cross-file, cross-bucket, cross-version, and stripe-swap "
+                "attacks by binding every stripe's AES-256-GCM tag to an exact AAD "
+                "string built inside `HiveOrganism::encode_and_scatter_stripe` "
+                "(`crates/s3-fly-swarm/src/organism.rs`):"
             ),
             code(
                 "rust",
                 "Listing 5-4: Per-stripe AES-256-GCM encrypt-before-sharding with exact AAD (organism.rs)",
-                r"""// crates/s3-fly-swarm/src/organism.rs (lines 1305–1317)
+                r"""// crates/s3-fly-swarm/src/organism.rs (lines 1305-1317)
 let plaintext_len = plaintext_chunk.len();
 let aad = format!("{bucket}/{key}/{version_id}#s={stripe_index}");
 
@@ -513,24 +565,27 @@ let (sse_nonce, encoded) = tokio::task::spawn_blocking(move || {
 .map_err(|e| S3FlyError::Internal(format!("stripe encoding task failed: {e}")))??;""",
             ),
             p(
-                "On the read path (`decode_single_stripe`), S3-Hive first reconstructs "
-                "the stripe ciphertext via Reed-Solomon, verifies every shard's BLAKE3 "
-                "digest, resolves the readable key (`resolved_key`), recomputes the "
-                "exact AAD `format!(\"{}/{}/{}#s={}\", meta.bucket, resolved_key, "
-                "meta.version_id, stripe.index)`, and calls `key_c.decrypt(aad.as_bytes(), "
-                "&outcome.data, nonce)`. If even a single byte of the bucket name, "
-                "object path, version ID, or stripe index was tampered with in the "
-                "replicated catalog, AES-256-GCM rejects the tag and aborts the read."
+                "When you read the file back (`decode_single_stripe`), S3-Hive runs the "
+                "exact process in reverse. First it verifies every shard's BLAKE3 hash "
+                "and rebuilds the stripe ciphertext with Reed-Solomon. Then it resolves "
+                "the readable filename (`resolved_key`), rebuilds the exact AAD "
+                "`format!(\"{}/{}/{}#s={}\", meta.bucket, resolved_key, meta.version_id, "
+                "stripe.index)`, and calls `key_c.decrypt(aad.as_bytes(), &outcome.data, nonce)`. "
+                "If anyone altered a single letter of the bucket name, path, version ID, "
+                "or stripe index in the synced catalog, GCM rejects the tag and aborts."
             ),
             h3("Hiding Filenames: Opaque Peer Aliases and Encrypted Key Envelopes"),
             p(
-                "Encrypting file contents alone is famously leaky. If your spouse's "
-                "Mac sees a catalog entry named `oncology/biopsy-results-2026.pdf` or "
-                "`divorce-attorney/retainer.docx`, the filename itself has already "
-                "destroyed your privacy even if the PDF bytes are AES-256-GCM "
-                "ciphertext! S3-Hive therefore encrypts **the filename itself** on "
-                "every `PrivateVault` upload and replaces the catalog key with a "
-                "deterministic opaque alias before any metadata leaves the host."
+                "Encrypting file contents alone leaves a giant privacy hole. If your "
+                "sibling's laptop sees a synced catalog entry called "
+                "`oncology/biopsy-results-2026.pdf` or `divorce-attorney/retainer.docx`, "
+                "the filename itself already gave away the secret even if the PDF bytes "
+                "are locked tight."
+            ),
+            p(
+                "To close that leak, S3-Hive encrypts **the filename itself** on every "
+                "`PrivateVault` upload. Before any metadata ever leaves your machine, "
+                "S3-Hive swaps the real path for a meaningless alias."
             ),
             code(
                 "rust",
@@ -565,66 +620,71 @@ pub fn opaque_key_alias(&self, bucket: &str, key: &str) -> String {
 }""",
             ),
             p(
-                "Trace what happens when you upload `taxes/2026-return.pdf` into your "
-                "Private Vault on your MacBook Pro and it syncs to both your Mac "
-                "Studio (which holds your same recovery phrase) and your sibling's "
-                "laptop (which holds *their* own vault phrase, not yours):"
+                "Let's trace what happens step by step when you drop "
+                "`taxes/2026-return.pdf` into your Private Vault on your MacBook Pro, "
+                "and it syncs to both your Mac Studio (which has your same recovery "
+                "phrase) and your sibling's laptop (which holds *their* own phrase, not "
+                "yours):"
             ),
             bullets(
                 [
-                    "**At Upload (`put_object_scoped`)**: Your MacBook encrypts the "
-                    "string `\"taxes/2026-return.pdf\"` with `PersonalVaultKey::encrypt_key`, "
-                    "storing `encrypted_key_b64`, `encrypted_key_nonce`, and your public "
-                    "`vault_owner_id` (`vault-8a1c...`) inside `ObjectMetadata`. Each "
-                    "4 MiB stripe is encrypted with your vault key using the real key "
-                    "in the AAD, then RS-encoded and scattered.",
+                    "**At Upload (`put_object_scoped`)**: Your MacBook encrypts the path "
+                    "`\"taxes/2026-return.pdf\"` with `PersonalVaultKey::encrypt_key`. It "
+                    "saves `encrypted_key_b64`, `encrypted_key_nonce`, and your public "
+                    "`vault_owner_id` (`vault-8a1c...`) onto `ObjectMetadata`. Each 4 MiB "
+                    "stripe is encrypted with your vault key using the real filename inside "
+                    "the AAD, then Reed-Solomon encoded and scattered.",
                     "**At Wire Export (`export_gossip_catalog_filtered` / `slice_catalog_for_group`)**: "
-                    "Before serializing the catalog for gossip or a `MetadataTorrent`, "
-                    "S3-Hive rewrites `cloned.key` from `taxes/2026-return.pdf` to the "
-                    "opaque alias `vault/7b9e41d0a3c2f81904b6e12a.enc` and calls "
-                    "`cloned.user_metadata.clear()` and `cloned.tags.clear()`. No "
-                    "plaintext filename, folder path, tag, or custom S3 header ever "
-                    "crosses the wire.",
-                    "**On Your Sibling's Laptop**: Their node stores the opaque entry "
-                    "and hosts encrypted RS shards. In their Web UI and Desktop App, "
-                    "`ViewerContext::can_view_object` returns `false`; they see only an "
-                    "aggregate counter (`peer_vault_shards`, `peer_vault_bytes`) showing "
-                    "how much disk space they are altruistically donating to fellow "
-                    "colony vaults.",
+                    "Right before serializing the catalog for gossip or a `MetadataTorrent`, "
+                    "S3-Hive replaces `cloned.key` with the opaque alias "
+                    "`vault/7b9e41d0a3c2f81904b6e12a.enc` and wipes `cloned.user_metadata.clear()` "
+                    "and `cloned.tags.clear()`. No real filename, folder name, tag, or "
+                    "custom S3 header ever hits the wire.",
+                    "**On Your Sibling's Laptop**: Their machine happily stores the opaque "
+                    "record and hosts encrypted shards. In their Web UI and Desktop App, "
+                    "`ViewerContext::can_view_object` returns `false`, so they never see "
+                    "the file. All they see is a total counter (`peer_vault_shards`, "
+                    "`peer_vault_bytes`) showing how much space they're generously "
+                    "contributing to fellow colony vaults.",
                     "**On Your Own Mac Studio**: When your second machine receives the "
-                    "same opaque `vault/7b9e...enc` entry, `resolve_readable_key` checks "
+                    "exact same `vault/7b9e...enc` record, `resolve_readable_key` checks "
                     "`meta.vault_owner_id == Some(vault.owner_id())`. Because it matches, "
-                    "it calls `vault.decrypt_key(bucket, ct_b64, nonce)` to recover "
-                    "`taxes/2026-return.pdf`, reconstructs the exact stripe AAD, and "
-                    "displays the file seamlessly in your Private Vault folder tree!",
+                    "your Mac Studio calls `vault.decrypt_key(bucket, ct_b64, nonce)` to "
+                    "recover `taxes/2026-return.pdf`, rebuilds the matching stripe AAD, "
+                    "and puts the file right back into your Private Vault folder tree.",
                 ]
             ),
             h2("The Sealed 0o600 Local Keystore"),
             p(
-                "Cryptography on the wire means little if the node leaves its crown "
-                "jewels lying in world-readable plaintext files on disk. Every S3-Hive "
-                "node persists three highly sensitive secrets inside its `data_dir`: "
-                "`vault.phrase` (your 16-word Personal Vault recovery phrase), "
-                "`iroh.key` (your persistent Ed25519 P2P transport identity), and "
-                "`witnesses.json` (your offsite S3 Cloud Witness access and secret "
-                "keys). Early prototypes stored these as plain UTF-8 files, which "
-                "meant an accidental `tar` backup of `~/.s3-hive`, a permissive `umask`, "
-                "or another local user account on a shared Unix host could read every "
-                "credential in cleartext."
+                "Strong wire encryption won't save you if your computer leaves its "
+                "master keys sitting on the kitchen counter in plain text. Every "
+                "S3-Hive node saves three sensitive secrets inside its `data_dir`: "
+                "`vault.phrase` (your 16-word Personal Vault phrase), `iroh.key` (your "
+                "permanent Ed25519 P2P identity), and `witnesses.json` (your offsite "
+                "Cloud Witness S3 keys)."
+            ),
+            p(
+                "Think of the local keystore like putting your spare house keys in a "
+                "small locked wall safe inside your apartment. Early builds wrote those "
+                "three files as plain UTF-8 text. That meant a careless `tar` backup of "
+                "`~/.s3-hive`, a loose `umask`, or another user account on a shared "
+                "Linux box could scoop up all three secrets at once."
             ),
             p(
                 "S3-Hive v2 wraps all three files in an authenticated, machine-bound "
-                "envelope format (`S3HIVE-SEALED-V2:<nonce_b64>:<ciphertext_b64>`) "
-                "enforced by `seal_secret_file` and `unseal_secret_file` in "
+                "envelope (`S3HIVE-SEALED-V2:<nonce_b64>:<ciphertext_b64>`) handled by "
+                "`seal_secret_file` and `unseal_secret_file` in "
                 "`crates/s3-fly-core/src/crypto.rs`. On first launch, "
                 "`local_keystore_sealing_key` creates a random 32-byte `.keystore.salt` "
-                "file locked to POSIX `0o600` (owner read/write only), then hashes "
+                "file locked to POSIX `0o600` (owner read/write only). It then hashes "
                 "`\"s3hive-local-keystore-v2::\" || salt_bytes || USER || HOSTNAME` "
-                "with BLAKE3 to produce a 256-bit host-bound AES-256-GCM sealing key. "
-                "Each secret is encrypted with a label-specific AAD "
+                "with BLAKE3 to derive a 256-bit AES-256-GCM sealing key."
+            ),
+            p(
+                "Every sealed file also carries its own label-specific AAD "
                 "(`\"s3hive-keystore:personal-vault\"`, `\"s3hive-keystore:iroh-ed25519\"`, "
-                "`\"s3hive-keystore:s3-witnesses\"`) so an attacker cannot swap one "
-                "sealed file for another."
+                "and `\"s3hive-keystore:s3-witnesses\"`), so nobody can swap one sealed "
+                "file for another."
             ),
             code(
                 "rust",
@@ -676,25 +736,26 @@ pub fn unseal_secret_file(data_dir: &Path, path: &Path, label: &str) -> Result<O
 }""",
             ),
             p(
-                "Pay attention to the write ordering inside `seal_secret_file`: it "
-                "writes the ciphertext to `path.with_extension(\"seal.tmp\")`, calls "
-                "`enforce_private_file_perms(&tmp)` (`chmod 0600`), atomically "
-                "renames `seal.tmp` over the target path via `std::fs::rename`, and "
-                "re-asserts `0o600` on the final inode. A mid-write power loss never "
-                "leaves a half-written truncated key file, and there is never a "
-                "window where the sealed file exists at the destination path with "
-                "relaxed group or world permissions. Equally thoughtful is the upgrade "
-                "path: if an older S3-Hive installation upgrades in place, "
-                "`unseal_secret_file` detects the missing `S3HIVE-SEALED-V2:` prefix "
-                "and silently re-seals the legacy plaintext file on first read."
+                "Look closely at the write order inside `seal_secret_file`. First it "
+                "writes the encrypted payload to `path.with_extension(\"seal.tmp\")` and "
+                "immediately locks permissions with `enforce_private_file_perms(&tmp)` "
+                "(`chmod 0600`). Only then does it atomically swap the file into place "
+                "via `std::fs::rename` and re-check `0o600` on the final inode."
+            ),
+            p(
+                "That tiny bit of extra care buys you two things: a sudden power outage "
+                "mid-write never leaves a half-written key file, and there isn't even a "
+                "millisecond where the destination file sits around world-readable. Plus, "
+                "if you upgrade an older S3-Hive node in place, `unseal_secret_file` "
+                "spots the missing `S3HIVE-SEALED-V2:` prefix and quietly upgrades the "
+                "old plaintext file into a sealed `0o600` envelope on first boot."
             ),
             h2("Honest Security Boundaries: What S3-Hive Protects (and What It Does Not)"),
             p(
-                "Serious systems engineering demands radical honesty about threat "
-                "models. Claiming 'military-grade unhackable security' is a hallmark "
-                "of snake oil; stating precisely *which adversaries are defeated* and "
-                "*which adversaries remain out of scope* lets operators deploy a "
-                "system safely."
+                "Whenever a storage product boasts about 'military-grade unhackable "
+                "security', run the other way. Good engineering means being blunt about "
+                "which attackers your design actually stops and which ones sit outside "
+                "its walls. Table 5-2 lays out S3-Hive's threat model in plain sight."
             ),
             table(
                 "Table 5-2: S3-Hive Cryptographic Threat Model and Security Boundaries",
@@ -748,23 +809,44 @@ pub fn unseal_secret_file(data_dir: &Path, path: &Path, label: &str) -> Result<O
             ),
             warning(
                 "Why Machine-Bound Sealing Is Not a Substitute for OS Disk Encryption",
-                "Notice why `local_keystore_sealing_key` combines `.keystore.salt` "
-                "with `USER` and `HOSTNAME` rather than asking for a password on every "
-                "daemon restart: S3-Hive is a background storage daemon that must boot "
-                "unattended after a power outage so your colony keeps serving reads "
-                "and healing shards. Sealing with `0o600` protects against casual "
-                "credential leaks, misconfigured backups that copy `vault.phrase` "
-                "without `.keystore.salt`, and non-root multi-user snooping. It does "
-                "**not** stop root malware running directly on your unlocked machine. "
-                "Always pair S3-Hive with macOS FileVault or Linux LUKS and write your "
-                "16-word vault phrase onto physical paper stored offline.",
+                "You might ask why `local_keystore_sealing_key` combines `.keystore.salt` "
+                "with `USER` and `HOSTNAME` instead of prompting you for a password every "
+                "time the daemon starts. The answer is practical: S3-Hive is a background "
+                "storage service that needs to boot right back up after a power outage so "
+                "your colony keeps serving reads and healing shards.\n\n"
+                "Sealing files with `0o600` stops casual credential leaks, accidental "
+                "backups that copy `vault.phrase` without `.keystore.salt`, and snooping "
+                "by other non-root users on the same machine. It does **not** stop root "
+                "malware running live on your unlocked laptop. Always pair S3-Hive with "
+                "macOS FileVault or Linux LUKS, and write your 16-word vault phrase onto "
+                "physical paper stored offline.",
+            ),
+            h2("Quick Recap"),
+            bullets(
+                [
+                    "**Three lanes, enforced at every layer**: `Common` shares files across "
+                    "your group, `PrivateVault` encrypts both contents and filenames with "
+                    "your personal key while still spreading shards for backup, and "
+                    "`LocalOnly` never leaves your drive.",
+                    "**Human-friendly 128-bit vault keys**: `PersonalVaultKey` maps 16 "
+                    "random `OsRng` bytes to 256 nature words (`VAULT_WORDS`) with zero "
+                    "bias, stretches input through memory-hard Argon2id (`16 MiB, t=2, p=1`), "
+                    "and wipes secrets from RAM via `ZeroizeOnDrop`.",
+                    "**Encrypt before sharding**: Encrypting each 4 MiB stripe with "
+                    "AES-256-GCM (fresh 96-bit nonce + context-bound AAD) *before* "
+                    "Reed-Solomon encoding lets peers verify and heal your shards blind, "
+                    "while `vault/<24hex>.enc` aliases keep filenames secret.",
+                    "**Locked down on local disk**: `vault.phrase`, `iroh.key`, and "
+                    "`witnesses.json` are atomically sealed into `S3HIVE-SEALED-V2:` "
+                    "`0o600` files, backed by full-disk encryption and an honest threat model.",
+                ]
             ),
             p(
-                "With our three privacy lanes cryptographically locked down and every "
-                "stripe bound to its identity, we are ready to solve the next human "
-                "problem: how two or ten devices find each other, join an encrypted "
-                "Swarm Group without a centralized server, hand temporary guest passes "
-                "to friends, and cleanly slam the door shut when a laptop is stolen."
+                "Now that our three privacy lanes are locked down and every stripe is "
+                "bound to its identity, let's tackle the next very human problem: how "
+                "devices find each other and join an encrypted Swarm Group with zero "
+                "central servers, how to lend friends a temporary guest pass, and how to "
+                "slam the door shut if a laptop gets stolen."
             ),
         ],
     }
@@ -778,49 +860,52 @@ def chapter_6() -> dict:
         "title": "Swarm Groups, Pollinator Guest Passes & Forward Key Rotation",
         "epigraph": (
             "The hardest problem in decentralized systems is rarely moving bytes "
-            "between machines; it is onboarding humans without inventing a central "
-            "bureaucracy—and revoking a stolen machine without burning down the "
-            "whole house.",
+            "between machines. It's onboarding real humans without building a "
+            "central bureaucracy, and locking out a stolen laptop without burning "
+            "down the whole house.",
             "Distributed Identity Design Note",
         ),
         "summary": (
-            "Personal clouds fail when joining a second laptop requires configuring "
-            "X.509 certificate authorities, editing YAML inventories, or registering "
-            "with a cloud identity broker. This chapter explores S3-Hive's "
+            "Personal clouds die on the vine when adding a second laptop means "
+            "running a certificate authority, editing YAML inventories, or signing up "
+            "for a cloud identity broker. This chapter explores S3-Hive's "
             "BitTorrent-inspired Swarm Groups (GroupMagnet links, Argon2id passphrase "
             "groups, BEP-9 MetadataTorrent pieces, rarest-first replication, and PEX), "
             "zero-leakage keyed-BLAKE3 join proofs, revocable Pollinator Guest Passes, "
-            "and forward-secret key epoch rotation when a member leaves or a laptop "
-            "disappears."
+            "and forward-secret key epoch rotation when someone leaves or a laptop "
+            "goes missing."
         ),
         "blocks": [
             p(
                 "Think back to the last time you tried to share a self-hosted storage "
-                "cluster with a non-technical family member. Traditional enterprise "
-                "object stores greet you with a wall of ceremony: spin up an identity "
-                "provider, create IAM policies, mint access keys, open router ports, "
-                "issue TLS certificates, and email a 40-line configuration file. "
-                "Compare that experience to BitTorrent: someone pastes a single "
-                "`magnet:?` URI into a chat window, the recipient clicks it, and "
-                "within seconds machines across continents are verifying cryptographic "
-                "Merkle roots and swapping pieces."
+                "setup with a non-technical family member. Traditional enterprise object "
+                "stores greet you with a mountain of chores: spin up an identity server, "
+                "write IAM policies, mint access keys, open router ports, issue TLS "
+                "certificates, and email a 40-line config file."
             ),
             p(
-                "S3-Hive steals the best ideas from twenty years of BitTorrent "
-                "engineering—content-addressed `info_hash` verification, BEP-9 "
+                "Now compare that headache to BitTorrent. Someone pastes a single "
+                "`magnet:?` link into a text message, you click it, and within seconds "
+                "computers on opposite sides of the planet are verifying cryptographic "
+                "hashes and trading pieces."
+            ),
+            p(
+                "S3-Hive borrows the sharpest ideas from twenty years of BitTorrent "
+                "engineering: content-addressed `info_hash` verification, BEP-9 "
                 "`ut_metadata` piece transfer, rarest-first piece selection, and Peer "
-                "Exchange (PEX)—and wraps them in authenticated group cryptography. "
-                "The result is a **Swarm Group** (`SwarmGroup` in "
+                "Exchange (PEX). Wrapping those mechanics in authenticated group "
+                "cryptography gives us a **Swarm Group** (`SwarmGroup` in "
                 "`crates/s3-fly-core/src/torrent.rs`): a private, encrypted colony of "
-                "devices that requires zero central servers, zero cloud accounts, and "
-                "zero manual IP configuration."
+                "devices with zero central servers, zero cloud accounts, and zero "
+                "manual IP setup."
             ),
             h2("Frictionless Onboarding: Magnet Links and Passphrase Synthesis"),
             p(
-                "S3-Hive supports two equally ergonomic ways to bootstrap a Swarm Group "
-                "between devices: pasting an explicit **`s3fly://join?...` Magnet Invite "
-                "Link**, or having both devices type the same `(group_name, passphrase)` "
-                "pair. Both converge onto the exact same `GroupMagnet` structure:"
+                "S3-Hive gives you two easy ways to pair devices into a Swarm Group. "
+                "You can paste an **`s3fly://join?...` Magnet Invite Link**, or both "
+                "people can simply type the same `(group_name, passphrase)` pair on "
+                "their own screens. Either way, both paths produce the exact same "
+                "`GroupMagnet` struct:"
             ),
             code(
                 "text",
@@ -833,21 +918,20 @@ def chapter_6() -> dict:
  &tr=http%3A%2F%2F192.168.1.10%3A9000            <-- Optional LAN HTTP tracker URL""",
             ),
             p(
-                "When a user creates a group *without* a passphrase (`SwarmGroup::create`), "
-                "S3-Hive draws 32 pure random bytes from `OsRng` for `secret_b64`, then "
-                "hashes `\"s3fly-group-id::\" || secret || name` with BLAKE3 and takes "
-                "the first 32 hex characters (128 bits) as the `GroupId`. Because the "
-                "group ID is cryptographically bound to the secret, two independent "
-                "colonies both named `\"Family Cloud\"` can never collide."
+                "When you create a group *without* typing a custom passphrase "
+                "(`SwarmGroup::create`), S3-Hive pulls 32 pure random bytes from `OsRng` "
+                "for `secret_b64`. Next, it hashes `\"s3fly-group-id::\" || secret || name` "
+                "with BLAKE3 and takes the first 32 hex characters (128 bits) as the "
+                "`GroupId`. Because the ID is tied straight to the secret, two unrelated "
+                "families who both name their hive `\"Family Cloud\"` will never collide."
             ),
             p(
-                "When two people sitting in different cities want to form a group over "
-                "a phone call without copy-pasting a long magnet URI, S3-Hive offers "
-                "`GroupMagnet::from_name_and_passphrase`. Rather than hashing the "
-                "passphrase with a fast hash, it normalizes the group name to lowercase, "
-                "binds it into a domain string `\"s3hive-group-passphrase-v2::{norm_name}\"`, "
-                "and stretches the passphrase through the same memory-hard **Argon2id** "
-                "KDF (`16 MiB, t=2, p=1`) we met in Chapter 5:"
+                "What if you and your sister are talking on the phone in different "
+                "cities and don't want to copy-paste a long invite URI? That's where "
+                "`GroupMagnet::from_name_and_passphrase` shines. It lowercases the group "
+                "name, mixes it into a domain string `\"s3hive-group-passphrase-v2::{norm_name}\"`, "
+                "and stretches your shared passphrase through the same memory-hard "
+                "**Argon2id** KDF (`16 MiB, t=2, p=1`) we covered in Chapter 5:"
             ),
             code(
                 "rust",
@@ -885,36 +969,53 @@ def chapter_6() -> dict:
 }""",
             ),
             p(
-                "Look at what that achieves: Alice types `Family Cloud` + "
-                "`golden-honey-2026` on her MacBook; Bob types `  family cloud ` + "
-                "`golden-honey-2026` on his Linux box. Both independently derive the "
-                "exact same 32-hex `group_id` and 256-bit `secret_b64`, so the moment "
-                "their machines discover each other via LAN UDP multicast (Chapter 7) "
-                "or exchange an `iroh` EndpointId, they already speak the same group "
-                "cryptography without ever transmitting the passphrase over the wire."
+                "Picture how neat that is in practice. Alice types `Family Cloud` and "
+                "`golden-honey-2026` on her MacBook, while Bob types `  family cloud ` "
+                "and `golden-honey-2026` on his Linux box. Both computers independently "
+                "arrive at the exact same 32-hex `group_id` and 256-bit `secret_b64`. "
+                "The second their machines spot each other over home Wi-Fi multicast "
+                "(Chapter 7) or swap an `iroh` EndpointId, they already speak the same "
+                "group encryption without ever sending the passphrase over the network."
             ),
             h2("Inside MetadataTorrent: BitTorrent BEP-9 for S3 Catalogs"),
+            analogy(
+                "Plain-English Intuition: The Shared Recipe Binder on Numbered Index Cards",
+                "Once five computers belong to the same Swarm Group, they need a way "
+                "to keep their list of buckets, filenames, and shard locations in sync "
+                "without leaning on one central master server.\n\n"
+                "Imagine your family shares a 500-page recipe binder. Every time "
+                "someone adds one new chili recipe, you don't want to photocopy and "
+                "mail all 500 pages to everyone in the family. Instead, you split the "
+                "binder into uniform 16 KiB index cards, stamp every card with a "
+                "tamper-proof fingerprint (its BLAKE3 hash), and compute one master "
+                "fingerprint across all the cards (a Merkle root).\n\n"
+                "Now when your cousin joins the group, they keep any cards they already "
+                "have, grab only the missing cards from *anyone* online, and double-check "
+                "every card against the master fingerprint. Better yet, everyone checks "
+                "which cards have the fewest copies floating around and copies those "
+                "**rarest cards first**, so no recipe ever goes extinct just because "
+                "one person shuts their laptop lid.",
+            ),
             p(
-                "Once devices belong to a Swarm Group, how do they synchronize the "
-                "group's buckets, object manifests, and shard maps without hammering a "
-                "single primary node? S3-Hive models the group's catalog itself as a "
-                "content-addressed **Metadata Torrent** (`MetadataTorrent` in "
-                "`crates/s3-fly-core/src/torrent.rs`), directly inspired by BitTorrent's "
-                "BEP-9 (`ut_metadata`) extension."
+                "That index-card trick is S3-Hive's **Metadata Torrent** "
+                "(`MetadataTorrent` in `crates/s3-fly-core/src/torrent.rs`), modeled "
+                "directly after BitTorrent's BEP-9 (`ut_metadata`) extension."
             ),
             p(
                 "Whenever a group-owned bucket changes (`HiveOrganism::publish_group_metadata`), "
-                "S3-Hive first calls `GroupRegistry::slice_catalog_for_group`. That "
-                "slicer enforces the three privacy lanes from Chapter 5: it drops every "
-                "`LocalOnly` bucket and object, preserves `Common` objects verbatim, "
-                "and rewrites every `PrivateVault` object's key to `vault/<24hex>.enc` "
-                "while clearing `user_metadata` and `tags`. Next, it serializes the "
-                "sliced `CatalogSnapshot` to JSON and feeds the byte stream into "
-                "`build_metadata_torrent`, which chops the catalog into exact "
-                "**16 KiB (`METADATA_PIECE_SIZE = 16 * 1024`)** pieces—the identical "
-                "piece size standardized by BEP-9—computes the BLAKE3 digest of each "
-                "piece, and folds the ordered list of `piece_hashes` into a single "
-                "binary BLAKE3 Merkle root called `metadata_info_hash`."
+                "S3-Hive first calls `GroupRegistry::slice_catalog_for_group`. That slicer "
+                "enforces Chapter 5's three privacy lanes right at the door: it drops "
+                "every `LocalOnly` bucket and object, keeps `Common` entries intact, "
+                "and rewrites every `PrivateVault` key to `vault/<24hex>.enc` while "
+                "clearing `user_metadata` and `tags`."
+            ),
+            p(
+                "Next, S3-Hive serializes the sliced `CatalogSnapshot` to JSON and hands "
+                "it to `build_metadata_torrent`. That function chops the byte stream into "
+                "exact **16 KiB (`METADATA_PIECE_SIZE = 16 * 1024`)** pieces, the very "
+                "same piece size defined by BEP-9. It computes a BLAKE3 digest for each "
+                "piece and folds the ordered `piece_hashes` list into one binary BLAKE3 "
+                "Merkle root called `metadata_info_hash`."
             ),
             code(
                 "rust",
@@ -980,90 +1081,94 @@ pub fn rarest_first_pieces(
 }""",
             ),
             p(
-                "Why break metadata into 16 KiB content-addressed pieces instead of "
-                "shipping one monolithic JSON file? Three reasons jump out immediately:"
+                "Splitting metadata into 16 KiB content-addressed pieces instead of "
+                "shipping one giant JSON blob pays off in three concrete ways:"
             ),
             bullets(
                 [
                     "**Unified Piece Storage**: Because every 16 KiB metadata piece is "
-                    "indexed by its BLAKE3 hash, `publish_group_metadata` stores metadata "
-                    "pieces right inside the same `DiskShardStore` that holds Reed-Solomon "
-                    "object shards. Both metadata and file data flow over the exact same "
+                    "addressed by its BLAKE3 hash, `publish_group_metadata` drops those "
+                    "pieces right into the same `DiskShardStore` that holds Reed-Solomon "
+                    "object shards. Metadata and file data travel over the exact same "
                     "`GetPiece` / `PutPiece` RPCs and share the same `have_pieces` "
                     "bitfield on each `GroupDevice`.",
-                    "**Incremental Reuse & Multi-Seeder Striping**: A joining device "
-                    "checks its local `DiskShardStore` first; any unchanged 16 KiB piece "
-                    "is reused at zero network cost, while missing pieces can be pulled "
-                    "from *any* online group member and verified independently against "
-                    "the `metadata_info_hash` Merkle root.",
-                    "**Rarest-First Anti-Extinction Replication**: Just as BitTorrent "
-                    "prevents the 'last-piece problem' when the original uploader closes "
-                    "their laptop lid, `rarest_first_pieces` counts how many online "
-                    "devices hold each piece (`d.online && d.have_pieces.contains(h)`) "
-                    "and sorts ascending by seeder count. Newly joined or healing devices "
-                    "replicate 0-seeder and 1-seeder pieces first—rapidly lifting the "
-                    "group's weakest durability link (`rarest_piece_replicas` in "
-                    "`GroupOverview`) before pulling already well-replicated shards.",
+                    "**Incremental Reuse & Multi-Seeder Striping**: A joining laptop checks "
+                    "its local `DiskShardStore` first. Any unchanged 16 KiB piece costs "
+                    "zero bandwidth, and missing pieces can be fetched from *any* online "
+                    "peer and checked on the spot against `metadata_info_hash`.",
+                    "**Rarest-First Anti-Extinction Replication**: Just like BitTorrent "
+                    "avoids the 'missing last piece' headache when the original uploader "
+                    "closes their lid, `rarest_first_pieces` counts how many online devices "
+                    "hold each piece (`d.online && d.have_pieces.contains(h)`) and sorts "
+                    "from fewest seeders to most. Newly joined or healing laptops copy "
+                    "0-seeder and 1-seeder pieces first, quickly raising the group's "
+                    "weakest durability link (`rarest_piece_replicas` in `GroupOverview`) "
+                    "before spending time on already common shards.",
                 ]
             ),
             h3("Decentralized Peer Discovery via PEX (`merge_pex_devices`)"),
             p(
-                "Suppose Alice invites Bob, and later Bob invites Carol while Alice's "
-                "laptop is asleep on a flight. When Alice lands and wakes up, how does "
-                "she learn about Carol's `iroh` EndpointId and piece bitfield without "
-                "a central tracker? Every `TorrentSyncMsg` carries the sender's "
-                "complete `peers: Vec<GroupDevice>` roster—BitTorrent's **Peer Exchange "
-                "(PEX)**. Upon receiving a sync reply, `GroupRegistry::merge_pex_devices` "
-                "merges the incoming device table using monotonic `last_seen` timestamps, "
-                "unions each peer's `have_pieces` set, preserves both LAN HTTP URLs "
-                "and global `iroh_node_id` addresses, and—crucially—**skips any device "
-                "present in `group.revoked_devices`** so a stale peer can never "
-                "resurrect an evicted laptop through gossip!"
+                "Imagine Alice invites Bob, and later Bob invites Carol while Alice's "
+                "MacBook is asleep in an overhead bin on a flight. When Alice lands and "
+                "opens her laptop, how does she learn Carol's `iroh` EndpointId without "
+                "calling a central tracker?"
             ),
             p(
-                "Trace a complete `join_group_by_magnet` session end-to-end when Bob's "
-                "MacBook Pro pastes Alice's `s3fly://join?...` URI from a coffee shop "
-                "across town (`organism.rs` lines 3601–3720):"
+                "S3-Hive handles this by word of mouth, using BitTorrent's **Peer "
+                "Exchange (PEX)**. Every `TorrentSyncMsg` bundles the sender's current "
+                "`peers: Vec<GroupDevice>` phonebook. When Alice receives Bob's reply, "
+                "`GroupRegistry::merge_pex_devices` merges the incoming roster using "
+                "monotonic `last_seen` timestamps, unions each device's `have_pieces` "
+                "set, and keeps both LAN HTTP URLs and global `iroh_node_id` addresses. "
+                "Just as important: it **skips any device listed in `group.revoked_devices`** "
+                "so an outdated peer can never accidentally bring a kicked-out laptop "
+                "back into the group."
+            ),
+            p(
+                "Let's trace a full `join_group_by_magnet` flow from start to finish "
+                "when Bob pastes Alice's `s3fly://join?...` URI at a coffee shop across "
+                "town (`organism.rs` lines 3601 to 3720):"
             ),
             bullets(
                 [
-                    "**Step 1 — Parse & Prove Without Leaking**: `GroupMagnet::parse` "
-                    "validates `xt=urn:s3fly:<id>` (at least 16 hex chars) and `sk`, "
-                    "then immediately calls `magnet.compute_join_proof(&self.local_node_id)` "
-                    "so the raw `secret_b64` stays strictly in local RAM.",
-                    "**Step 2 — Transport Priority (`iroh` QUIC First, LAN HTTP Fallback)**: "
-                    "Bob constructs a `TorrentHandshakeReq` carrying his own `iroh_node_id`, "
-                    "LAN `addr`, and `join_proof`. He tries every `peer_id` in "
-                    "`magnet.iroh_peers` over NAT-traversing QUIC first; only if no QUIC "
-                    "seeder responds does he fall back to `POST /_peer/torrent/handshake` "
-                    "against `magnet.trackers`.",
-                    "**Step 3 — PEX Expansion & Merkle Catalog Pull**: Alice verifies "
-                    "Bob's proof, registers Bob in her PEX roster, and returns the live "
-                    "`SwarmGroup`. Bob harvests every online member's `iroh_node_id` and "
-                    "HTTP URL from the returned PEX roster, fetches each missing 16 KiB "
-                    "`MetadataTorrent` piece, verifies `merkle_root(&torrent.piece_hashes) "
-                    "== torrent.metadata_info_hash`, merges the catalog into his local "
-                    "`redb` store, and starts pulling the rarest-first RS shards.",
-                    "**Step 4 — Seeder Promotion**: Once Bob's local `DiskShardStore` "
-                    "holds metadata and object pieces, he calls `publish_group_metadata` "
-                    "and `push_torrent_sync_to_peers`, advertising his updated "
-                    "`have_pieces` bitfield so future joiners can download from *both* "
-                    "Alice and Bob simultaneously!",
+                    "**Step 1: Parse & Prove Without Leaking**: `GroupMagnet::parse` checks "
+                    "`xt=urn:s3fly:<id>` (at least 16 hex chars) and `sk`, then immediately "
+                    "calls `magnet.compute_join_proof(&self.local_node_id)` so the raw "
+                    "`secret_b64` never leaves local RAM.",
+                    "**Step 2: Transport Priority (`iroh` QUIC First, LAN HTTP Fallback)**: "
+                    "Bob builds a `TorrentHandshakeReq` holding his `iroh_node_id`, LAN "
+                    "`addr`, and `join_proof`. He tries every `peer_id` in `magnet.iroh_peers` "
+                    "over NAT-traversing QUIC first. Only if no QUIC seeder answers does "
+                    "he fall back to `POST /_peer/torrent/handshake` against `magnet.trackers`.",
+                    "**Step 3: PEX Expansion & Merkle Catalog Pull**: Alice verifies Bob's "
+                    "proof, adds Bob to her PEX roster, and sends back the live `SwarmGroup`. "
+                    "Bob grabs every online member's `iroh_node_id` and HTTP URL from that "
+                    "roster, pulls each missing 16 KiB `MetadataTorrent` piece, verifies "
+                    "`merkle_root(&torrent.piece_hashes) == torrent.metadata_info_hash`, "
+                    "merges the catalog into his local `redb` store, and starts fetching "
+                    "rarest-first Reed-Solomon shards.",
+                    "**Step 4: Seeder Promotion**: Once Bob's `DiskShardStore` holds "
+                    "metadata and shard pieces, he calls `publish_group_metadata` and "
+                    "`push_torrent_sync_to_peers`. Now his updated `have_pieces` bitfield "
+                    "advertises him as a seeder too, so the next person who joins can "
+                    "download from *both* Alice and Bob at once.",
                 ]
             ),
             h2("Zero-Leakage Membership Proofs (compute_join_proof)"),
             p(
-                "A naive protocol would authenticate a `TorrentHandshakeReq` or "
-                "`GetPiece` RPC by sending `secret_b64` inside the request body. That "
-                "is a textbook security bug: if a peer accidentally connects to a "
-                "spoofed LAN tracker or logs an HTTP debug trace, the raw 256-bit "
-                "group secret leaks in full, granting the attacker permanent decryption "
-                "capability over every Common object in the group."
+                "Here's a classic beginner mistake in peer-to-peer protocols: proving "
+                "you belong to a group by sending the raw group secret (`secret_b64`) "
+                "inside your handshake request. Think about shouting a secret clubhouse "
+                "password across a busy hallway just to get past the bouncer. If you "
+                "accidentally dial a fake LAN tracker or someone turns on HTTP debug "
+                "logging, your 256-bit group secret leaks in plain sight, handing an "
+                "eavesdropper permanent decryption access to every Common file."
             ),
             p(
                 "S3-Hive never puts `secret_b64` on the wire during handshakes, syncs, "
-                "or piece transfers. Instead, `GroupMagnet::compute_join_proof` derives "
-                "a device-bound keyed BLAKE3 MAC:"
+                "or piece fetches. Instead, `GroupMagnet::compute_join_proof` creates a "
+                "one-way, device-specific stamp using keyed BLAKE3. You prove you know "
+                "the secret without ever revealing the secret itself:"
             ),
             eq(
                 "proof(device_id) = BLAKE3<sub>keyed</sub>(K = raw(secret_b64),&nbsp; \"s3fly-group-join-v1::\" &#x2016; group_id &#x2016; \"::\" &#x2016; device_id)",
@@ -1107,45 +1212,50 @@ pub fn verify_join_proof(&self, device_id: &str, proof: &str) -> bool {
 }""",
             ),
             p(
-                "Observe three essential properties of this handshake. First, the "
-                "proof is **device-bound**: if `iphone-16` proves membership, an "
-                "attacker who intercepts that proof cannot replay it under "
-                "`rogue-device`. Second, comparison uses `ct_eq_str` (`subtle::ConstantTimeEq`), "
-                "eliminating byte-by-byte timing side channels. Third, `verify_join_proof` "
-                "checks `self.is_device_revoked(device_id)` *before* evaluating the "
-                "MAC, ensuring revocation takes precedence over secret knowledge."
+                "Three smart details make this handshake solid. First, the proof is "
+                "**tied to one device**: if `iphone-16` proves membership, an attacker "
+                "who sniffs that proof can't replay it while pretending to be "
+                "`rogue-device`. Second, `ct_eq_str` (`subtle::ConstantTimeEq`) compares "
+                "every byte in constant time so an attacker can't guess characters by "
+                "measuring response timing. Third, `verify_join_proof` checks "
+                "`self.is_device_revoked(device_id)` *before* checking the MAC, so a "
+                "revocation always overrides secret knowledge."
             ),
             h2("Pollinator Guest Passes: Controlled Sharing Without Colony Membership"),
-            p(
-                "Not everyone you want to share a photo album with should become a "
-                "permanent storage node in your Swarm Group. When your friend Alex "
-                "visits for the weekend and wants to browse the `summer-trip` bucket "
-                "and drop in 40 photos from his phone, giving him your full group "
-                "magnet link would be wildly over-privileged: he would obtain your "
-                "256-bit group secret, join your PEX roster, and retain access forever "
-                "unless you rotated the entire group's key."
+            analogy(
+                "Plain-English Intuition: Lending a House Guest a Key That Only Opens the Guest Room",
+                "Suppose your friend Alex visits for the weekend. You want him to flip "
+                "through the `summer-trip` photo bucket and drop in 40 snapshots from "
+                "his phone. Would you hand him a permanent copy of your master house "
+                "keys, your home-office safe combination, and a deed to the garage?\n\n"
+                "Of course not! You'd hand him a guest key that only opens the guest "
+                "bedroom and living room, never unlocks the office safe, and stops "
+                "working on Monday morning. In S3-Hive, giving Alex your full Swarm "
+                "Group magnet link would be like handing over the master keys: he'd "
+                "get your 256-bit group secret, join your PEX roster, and keep access "
+                "forever unless you rotated the whole group's keys.\n\n"
+                "S3-Hive solves this with a biological metaphor: the **Pollinator Guest "
+                "Pass**. In a garden, pollinators visit open blossoms, sip nectar, and "
+                "drop off fresh pollen, yet they never enter the queen's inner brood "
+                "chambers.",
             ),
             p(
-                "S3-Hive models temporary visitors through a biological metaphor that "
-                "maps cleanly onto capability-based security: the **Pollinator Guest "
-                "Pass** (`PollinatorPass` in `crates/s3-fly-core/src/types.rs`). In a "
-                "garden, pollinators visit open blossoms, collect nectar, and drop off "
-                "new pollen—they never enter the queen's inner brood chambers. In "
-                "S3-Hive, `HiveRole` cleanly separates three identities:"
+                "Inside `crates/s3-fly-core/src/types.rs`, `PollinatorPass` and `HiveRole` "
+                "split everyone touching your hive into three clear roles:"
             ),
             bullets(
                 [
-                    "**`QueenOwner`** (local host device): Full access to `Common`, "
-                    "their own `PrivateVault`, and `LocalOnly` files, plus group "
-                    "administration and pass issuance.",
-                    "**`ColonyBee`** (peer member device in the same Swarm Group): "
-                    "Sees `Common` spaces and their *own* `PrivateVault` (when holding "
-                    "their personal key); never sees another Bee's vault or local files.",
-                    "**`Pollinator`** (invited guest holding a `pol-<10hex>` pass): "
-                    "Strictly constrained to `Common` objects inside `allowed_buckets`, "
-                    "with `vault_owner_id: None` hardcoded on every resolved "
-                    "`ViewerContext`, optional `can_upload_common`, optional "
-                    "`expires_at`, and instant one-click revocation (`revoked = true`).",
+                    "**`QueenOwner`** (the local host device): Full access to `Common`, "
+                    "their own `PrivateVault`, and `LocalOnly` files, plus group admin "
+                    "controls and guest pass creation.",
+                    "**`ColonyBee`** (a peer member in the same Swarm Group): Sees `Common` "
+                    "spaces and their *own* `PrivateVault` (using their personal key), and "
+                    "never sees another Bee's vault or local files.",
+                    "**`Pollinator`** (a visiting guest holding a `pol-<10hex>` pass): "
+                    "Strictly fenced into `Common` files inside `allowed_buckets`. Every "
+                    "resolved `ViewerContext` hardcodes `vault_owner_id: None`, with "
+                    "optional `can_upload_common`, optional `expires_at`, and instant "
+                    "one-click revocation (`revoked = true`).",
                 ]
             ),
             code(
@@ -1194,12 +1304,15 @@ pub fn resolve_viewer_by_pass(&self, pass_id: &str) -> Option<ViewerContext> {
             ),
             h3("Proving Guest Isolation Across Every Surface (S3, Browse, Search, and Upload)"),
             p(
-                "Guest-mode bugs in web storage apps almost always hide in **secondary "
-                "code paths**—the main folder listing hides private files, yet the "
-                "global search bar leaks private filenames, or a crafted `PUT` header "
-                "uploads into a private lane. Let's trace every single entry point in "
-                "S3-Hive to verify that a Pollinator presenting `?pass=pol-...` or the "
-                "`X-S3Fly-Pass` HTTP header hits an airtight wall:"
+                "Guest-mode bugs in storage apps almost always sneak in through **side "
+                "doors**. The main folder view hides your private files, yet the search "
+                "bar still spits out private filenames, or a clever `PUT` header drops "
+                "a file into a restricted lane."
+            ),
+            p(
+                "Let's check every single front door and side door in S3-Hive to verify "
+                "what happens when a guest presents `?pass=pol-...` or the `X-S3Fly-Pass` "
+                "HTTP header:"
             ),
             table(
                 "Table 6-1: Complete Enforcement Matrix for Pollinator Guest Passes (`?pass=pol-...`)",
@@ -1211,27 +1324,27 @@ pub fn resolve_viewer_by_pass(&self, pass_id: &str) -> Option<ViewerContext> {
                 [
                     [
                         "Authentication (`router.rs`)",
-                        "`resolve_ui_viewer` / `resolve_s3_viewer` → `resolve_viewer_by_pass`",
+                        "`resolve_ui_viewer` / `resolve_s3_viewer` -> `resolve_viewer_by_pass`",
                         "Checks `!pass.revoked && now < expires_at`. Expired/revoked pass returns `403 Forbidden` or S3 `AccessDenied`. Always sets `vault_owner_id: None`.",
                     ],
                     [
                         "Object Download (`GET`/`HEAD`)",
-                        "`get_object_for_viewer` → `enforce_viewer_read_boundary` → `viewer.can_view_object`",
+                        "`get_object_for_viewer` -> `enforce_viewer_read_boundary` -> `viewer.can_view_object`",
                         "`PrivateVault` and `LocalOnly` return immediate `AccessDenied`; `Common` outside `allowed_buckets` returns `AccessDenied`.",
                     ],
                     [
                         "Object Upload (`PUT`)",
-                        "`put_object_scoped` (lines 1123–1141)",
+                        "`put_object_scoped` (lines 1123 to 1141)",
                         "Rejects upload if `!viewer.can_upload_common`, if `effective_scope != StorageVisibility::Common`, or if `bucket` is not in `allowed_buckets`.",
                     ],
                     [
                         "Folder Browser (`browser.rs`)",
-                        "`browse_bucket_for_viewer` (lines 220–247)",
+                        "`browse_bucket_for_viewer` (lines 220 to 247)",
                         "Requesting `PrivateVault` or `LocalOnly` lane sets `pollinator_blocked_lane = true` (zero items). Every object checked via `viewer.can_view_object(obj)` *before* `resolve_readable_key`.",
                     ],
                     [
                         "Global Search (`browser.rs`)",
-                        "`search_for_viewer` (lines 541–562)",
+                        "`search_for_viewer` (lines 541 to 562)",
                         "Skips non-allowed buckets, skips non-replicating buckets, and checks `if !viewer.can_view_object(obj) { continue; }` *before* decrypting keys or running `fuzzy_match_score`.",
                     ],
                     [
@@ -1243,41 +1356,50 @@ pub fn resolve_viewer_by_pass(&self, pass_id: &str) -> Option<ViewerContext> {
             ),
             note(
                 "Why Order of Operations Matters in Search",
-                "Look carefully at lines 559–562 of `crates/s3-fly-swarm/src/browser.rs`: "
-                "`viewer.can_view_object(obj)` runs **before** `self.resolve_readable_key(&bcfg.name, obj)` "
-                "and **before** `fuzzy_match_score`. That ordering closes a classic "
-                "oracle attack where a guest searches for `\"passport\"` or `\"tax\"` "
-                "on the host's gateway and infers the existence of private files via "
-                "folder counts or response timing. For a Pollinator, Private Vault and "
-                "Local Only objects behave as if they do not exist on disk at all.",
+                "Look closely at lines 559 to 562 of `crates/s3-fly-swarm/src/browser.rs`: "
+                "`viewer.can_view_object(obj)` runs **before** "
+                "`self.resolve_readable_key(&bcfg.name, obj)` and **before** "
+                "`fuzzy_match_score`. That order shuts down a sneaky oracle attack where "
+                "a guest types `\"passport\"` or `\"tax\"` into your gateway's search box "
+                "and guesses whether private files exist based on folder counts or "
+                "response timing. To a Pollinator, Private Vault and Local Only files "
+                "act like they don't exist on disk at all.",
             ),
             h2("Forward-Secret Key Epoch Rotation (SwarmGroup::rotate_key)"),
-            p(
-                "Now consider the darkest day in a personal cloud's life: a family "
-                "member leaves the group, or worse, someone's MacBook Pro is stolen "
-                "out of a backpack at an airport. That laptop holds the group's "
-                "current 256-bit `secret_b64` in its local `groups.json`."
+            analogy(
+                "Plain-English Intuition: Why Changing the Lock Doesn't Erase Old Photos (and Why You Don't Re-Box Your Attic)",
+                "Now imagine the worst afternoon in a personal cloud's life: a roommate "
+                "moves out on bad terms, or someone swipes your MacBook Pro out of a "
+                "backpack at the airport. That laptop still has your group's current "
+                "256-bit `secret_b64` stored in its local `groups.json`.\n\n"
+                "Let's be straight about physics first. Changing the front-door lock on "
+                "your house today won't magically erase photos a thief already took "
+                "inside your living room yesterday. No software can un-read bytes that "
+                "a stolen machine already downloaded before it vanished. What you *can* "
+                "(and must) guarantee is that the stolen laptop can never walk through "
+                "the door again, and can't open a single *new* box packed after today.\n\n"
+                "There's a second catch, though. You've got 50,000 family photos from "
+                "the last three years sitting neatly packed in the attic. You definitely "
+                "don't want to force every laptop in the house to unpack and re-encrypt "
+                "terabytes of old archives overnight just because you changed the lock! "
+                "So S3-Hive labels every lock era with a number (**Epoch 1**, **Epoch 2**, "
+                "and so on). Trusted family members keep a tiny keyring with both old "
+                "and new epoch keys so old albums still open in milliseconds, while "
+                "every new upload locks with fresh Epoch 2 randomness that the stolen "
+                "laptop can never guess.",
             ),
             p(
-                "Let's be cryptographically realistic first: no software on Earth can "
-                "retroactively erase plaintext bytes that a compromised machine *already* "
-                "downloaded and decrypted before it was stolen. What a well-designed "
-                "storage protocol **must** guarantee is **post-compromise forward "
-                "secrecy**: from the moment you click Revoke, the stolen laptop must "
-                "(1) be permanently barred from handshaking, syncing metadata, or "
-                "fetching pieces, and (2) be mathematically incapable of decrypting "
-                "any object uploaded after revocation—even if it somehow eavesdrops on "
-                "shards stored on a shared peer or Cloud Witness."
+                "In cryptography, that guarantee is called **post-compromise forward "
+                "secrecy**. The moment you click Revoke, S3-Hive needs to do two things "
+                "at once: permanently ban the stolen device from handshaking, syncing "
+                "metadata, or fetching shards, and make it mathematically impossible "
+                "for that laptop to decrypt any object uploaded from that second on "
+                "(even if it somehow intercepts shards from a peer or Cloud Witness)."
             ),
             p(
-                "At the same time, rotating keys cannot break *honest* members' access "
-                "to the 50,000 family photos uploaded over the previous three years! "
-                "Re-encrypting terabytes of existing erasure-coded shards synchronously "
-                "on revocation would trigger a catastrophic bandwidth storm. S3-Hive "
-                "solves both requirements cleanly with **Key Epochs** "
-                "(`key_epoch: u32` and `epoch_secrets: BTreeMap<u32, String>` on "
-                "`SwarmGroup`, paired with `key_epoch: u32` stamped on every "
-                "`ObjectMetadata`)."
+                "S3-Hive pulls this off cleanly using **Key Epochs**: `key_epoch: u32` "
+                "and `epoch_secrets: BTreeMap<u32, String>` on `SwarmGroup`, paired with "
+                "a `key_epoch: u32` stamp on every `ObjectMetadata` record."
             ),
             code(
                 "rust",
@@ -1320,7 +1442,7 @@ pub fn sse_key_for_epoch(&self, epoch: u32) -> SseKey {
 }""",
             ),
             p(
-                "Trace the exact lifecycle of a revocation event triggered via "
+                "Walk through what happens on the timeline when you call "
                 "`HiveOrganism::revoke_group_device(group_id, \"stolen-laptop\")`:"
             ),
             code(
@@ -1344,33 +1466,54 @@ pub fn sse_key_for_epoch(&self, epoch: u32) -> SseKey {
             ),
             clever(
                 "Why Fresh OsRng Entropy Beats Hash-Chain Ratcheting Alone",
-                "Notice how `rotate_key` generates `next_secret` from `OsRng.fill_bytes(&mut next_secret)` "
-                "instead of merely hashing `BLAKE3(old_secret)`. A deterministic "
-                "hash-chain ratchet gives *backward* secrecy (knowing Epoch 2 doesn't "
-                "reveal Epoch 1), which is the wrong direction for a stolen laptop! "
-                "A stolen laptop already knows Epoch 1—if Epoch 2 were a deterministic "
-                "hash of Epoch 1, the thief could compute Epoch 2 offline! Injecting "
-                "256 fresh bits from `OsRng` makes Epoch 2 information-theoretically "
-                "unpredictable from Epoch 1, guaranteeing true **post-compromise "
-                "forward secrecy** while `epoch_secrets` keeps pre-revocation archives "
-                "instantly readable for remaining colony members.",
+                "Look at how `rotate_key` creates `next_secret`: it calls "
+                "`OsRng.fill_bytes(&mut next_secret)` instead of simply hashing "
+                "`BLAKE3(old_secret)`. Why does that matter so much?\n\n"
+                "A deterministic hash chain gives you *backward* secrecy (knowing "
+                "Epoch 2 won't reveal Epoch 1), which is completely backwards for a "
+                "stolen laptop! The thief already has Epoch 1 sitting on the hard drive. "
+                "If Epoch 2 were just a hash of Epoch 1, the thief could compute Epoch 2 "
+                "offline in microseconds. Pouring in 256 brand-new random bits from "
+                "`OsRng` makes Epoch 2 impossible to predict from Epoch 1, delivering "
+                "true **post-compromise forward secrecy** while `epoch_secrets` keeps "
+                "older archives readable with zero re-encryption storm.",
             ),
             p(
-                "Observe also the belt-and-suspenders check verified right in S3-Hive's "
-                "unit test (`torrent.rs` line 700): even if the stolen laptop somehow "
-                "eavesdropped on a newly minted Epoch 2 magnet URI and computed a "
-                "mathematically valid Epoch 2 `join_proof`, `verify_join_proof` *still* "
-                "rejects it because `self.is_device_revoked(\"stolen-laptop\")` returns "
-                "`true` before the MAC is even inspected. And because `merge_pex_devices` "
-                "ignores any PEX record whose `device_id` sits in `revoked_devices`, "
-                "the evicted device is quarantined across the entire swarm."
+                "S3-Hive's unit test (`torrent.rs` line 700) also verifies a nice "
+                "belt-and-suspenders backstop. Even if the thief somehow intercepted a "
+                "newly minted Epoch 2 magnet link and computed a valid Epoch 2 "
+                "`join_proof`, `verify_join_proof` *still* slams the door because "
+                "`self.is_device_revoked(\"stolen-laptop\")` fires before the MAC even "
+                "gets checked. And since `merge_pex_devices` drops any PEX entry listed "
+                "in `revoked_devices`, the evicted device stays quarantined across the "
+                "entire swarm."
+            ),
+            h2("Quick Recap"),
+            bullets(
+                [
+                    "**Zero-server group onboarding**: Join a `SwarmGroup` with either an "
+                    "`s3fly://join?...` magnet link or a shared `(group_name, passphrase)` "
+                    "stretched through Argon2id (`16 MiB, t=2, p=1`), with zero central "
+                    "brokers.",
+                    "**BitTorrent-style metadata sync**: Group catalogs slice into 16 KiB "
+                    "`MetadataTorrent` pieces verified by a BLAKE3 Merkle root "
+                    "(`metadata_info_hash`), discover peers via PEX (`merge_pex_devices`), "
+                    "and pull `rarest_first_pieces` first.",
+                    "**Zero-leakage handshakes**: `compute_join_proof` proves membership "
+                    "with a device-bound keyed-BLAKE3 MAC verified in constant time "
+                    "(`ct_eq_str`), so `secret_b64` never travels across the wire.",
+                    "**Scoped guest passes & forward-secret revocation**: `PollinatorPass` "
+                    "badges lock visitors strictly into allowed `Common` buckets across "
+                    "S3, browse, search, and upload, while `rotate_key` rolls forward to "
+                    "fresh `OsRng` key epochs without forcing a terabyte re-encryption storm.",
+                ]
             ),
             p(
-                "We now have zero-knowledge encryption, frictionless BitTorrent groups, "
-                "airtight guest passes, and forward-secret key epochs. Yet none of this "
-                "matters if two MacBooks sitting behind residential Wi-Fi routers "
-                "cannot actually send a packet to one another across the internet. In "
-                "Chapter 7, we descend straight down to the wire."
+                "We now have zero-knowledge encryption, easy BitTorrent groups, airtight "
+                "guest passes, and forward-secret key epochs. Yet none of that helps if "
+                "two MacBooks sitting behind everyday home Wi-Fi routers can't actually "
+                "reach each other across the internet. In Chapter 7, let's head straight "
+                "down to the wire."
             ),
         ],
     }
@@ -1381,63 +1524,84 @@ def chapter_7() -> dict:
         "part": 2,
         "part_title": "Zero-Knowledge Cryptography & Peer-to-Peer Swarms",
         "number": 7,
-        "title": "Speaking Wire & Piercing NATs — iroh QUIC v2, Delta Gossip & Mutual Auth",
+        "title": "Speaking Wire & Piercing NATs: iroh QUIC v2, Delta Gossip & Mutual Auth",
         "epigraph": (
-            "The internet was designed as a symmetrical peer-to-peer mesh, and then "
-            "spent thirty years hiding every home computer behind two layers of "
-            "stateful firewalls. Modern P2P storage begins by taking the network "
-            "back.",
+            "The internet was designed as a flat peer-to-peer mesh, and then spent "
+            "thirty years hiding every home computer behind two layers of firewalls. "
+            "Modern P2P storage starts by taking the network back.",
             "Systems Networking Field Note",
         ),
         "summary": (
-            "Plain HTTP peer meshes work effortlessly inside a Docker Compose bridge "
-            "and fail instantaneously the moment a laptop walks out of the living "
-            "room. This chapter dissects S3-Hive's dual-transport wire stack: "
-            "NAT-traversing iroh 1.6 QUIC with Ed25519 endpoint identity and DERP "
-            "relay fallback, zero-config BEP-14 UDP multicast LAN discovery, the "
-            "zero-packet routing-table LAN IP trick, the binary v2 postcard frame "
-            "protocol that eliminates >3x JSON bloat, Merkle-delta SWIM gossip with "
-            "privacy scrubbing, and constant-time X-Hive-Auth mutual authentication."
+            "Plain HTTP peer meshes work great inside a Docker Compose bridge and "
+            "break the second a laptop walks out the front door. This chapter opens "
+            "up S3-Hive's dual-transport wire stack: NAT-traversing iroh 1.6 QUIC "
+            "with Ed25519 endpoint identity and DERP relay fallback, zero-config "
+            "BEP-14 UDP multicast LAN discovery, the zero-packet routing-table LAN "
+            "IP trick, the binary v2 postcard frame protocol that wipes out >3x JSON "
+            "bloat, Merkle-delta SWIM gossip with privacy scrubbing, and "
+            "constant-time X-Hive-Auth mutual authentication."
         ),
         "blocks": [
             p(
-                "Every distributed storage textbook shows a tidy diagram of five nodes "
-                "connected by straight arrows labeled `10.0.0.1:9000` through "
-                "`10.0.0.5:9000`. That diagram is a comfortable fiction borrowed from "
-                "datacenter VPCs. In the real world where S3-Hive lives—apartments, "
-                "coffee shops, parents' houses across the country, and cellular "
-                "tethers—no two consumer machines have static public IPv4 addresses."
+                "Open almost any distributed systems textbook and you'll see a clean "
+                "diagram of five nodes linked by tidy arrows labeled `10.0.0.1:9000` "
+                "through `10.0.0.5:9000`. That diagram is a cozy datacenter fantasy. "
+                "Out in the real world where S3-Hive lives (apartments, coffee shops, "
+                "your parents' house across the country, and phone hotspots), almost no "
+                "two home computers have static public IPv4 addresses."
             ),
             p(
-                "Your home router performs Network Address Translation (NAT), hiding "
-                "your Mac Studio behind `192.168.1.42`. Your mobile carrier stacks a "
-                "**second** layer of Carrier-Grade NAT (CGNAT) on top, sharing one "
-                "public IPv4 address across thousands of subscribers. Worse, corporate "
-                "and hotel Wi-Fi gateways deploy *symmetric NATs* that assign a "
-                "brand-new external UDP port for every destination IP, defeating naive "
-                "STUN port prediction, while your residential ISP quietly rotates your "
-                "public IP every Tuesday at 3:00 AM. Asking a normal user to configure "
-                "UPnP port forwarding, Dynamic DNS, and reverse proxies just to back "
-                "up family photos is a non-starter."
+                "Your home router runs Network Address Translation (NAT), tucking your "
+                "Mac Studio behind `192.168.1.42`. Your cell carrier piles a **second** "
+                "layer called Carrier-Grade NAT (CGNAT) on top, sharing a single public "
+                "IP across thousands of phones. Worse yet, hotel and office Wi-Fi "
+                "gateways use *symmetric NATs* that hand out a fresh external UDP port "
+                "for every destination, breaking basic port prediction, while your home "
+                "ISP quietly changes your public IP at 3:00 AM on a Tuesday."
             ),
             p(
-                "S3-Hive solves home networking at the transport layer by layering "
-                "**three complementary mechanisms**: global NAT-traversing **`iroh 1.6` "
-                "QUIC** for anywhere-on-Earth connectivity, **BEP-14 UDP Multicast LAN "
-                "Peer Discovery** for zero-config instant local pairing, and a "
-                "**mutually authenticated HTTP `/_peer/*` fallback** for Docker bridges "
-                "and high-speed wired LANs."
+                "Asking regular people to configure router port forwarding, Dynamic DNS, "
+                "and reverse proxies just to sync family photos is dead on arrival. "
+                "S3-Hive solves home networking right at the transport layer by combining "
+                "**three complementary tools**: global NAT-traversing **`iroh 1.6` QUIC** "
+                "for anywhere-on-Earth connections, **BEP-14 UDP Multicast LAN Peer "
+                "Discovery** for instant zero-config home pairing, and a **mutually "
+                "authenticated HTTP `/_peer/*` fallback** for Docker bridges and fast "
+                "wired LANs."
+            ),
+            analogy(
+                "Plain-English Intuition: Mailing Letters Between Two Apartments Behind Locked Lobby Doors",
+                "Picture two friends who live in apartment buildings with strict locked "
+                "lobbies (that's NAT and CGNAT). You can't just walk up from the street "
+                "and knock on Apartment 4B, because the front buzzer blocks strangers who "
+                "weren't invited out first.\n\n"
+                "How do the two apartments start talking right away? First, both friends "
+                "already keep an open line to a friendly neighborhood mailroom (an "
+                "encrypted **DERP relay**). They can immediately trade wax-sealed "
+                "envelopes through the mailroom without waiting, and the mailroom clerk "
+                "can't read a word inside because the envelopes are locked with end-to-end "
+                "TLS 1.3.\n\n"
+                "Meanwhile, in the background, both friends glance at their watches and "
+                "walk out their own side doors toward each other at the exact same "
+                "second (**UDP hole-punching**). Because both lobby firewalls saw an "
+                "*outgoing* step first, both doors click open! The instant that direct "
+                "side-door path works, QUIC smoothly moves their ongoing conversation off "
+                "the mailroom relay onto the fast direct path without dropping a single "
+                "syllable.",
             ),
             h2("Piercing NATs with iroh 1.6 QUIC and Ed25519 Identity"),
             p(
-                "Instead of addressing peers by fragile IP:port tuples that go stale "
-                "the moment you close your laptop and walk into a café, S3-Hive "
-                "addresses every node by a persistent, self-certifying **Ed25519 "
-                "`EndpointId`** managed by `IrohP2pNode` (`crates/s3-fly-swarm/src/p2p.rs`). "
+                "Instead of addressing computers by brittle `IP:port` pairs that break "
+                "the moment you walk into a cafe, S3-Hive gives every node a permanent, "
+                "self-certifying **Ed25519 `EndpointId`** managed by `IrohP2pNode` "
+                "(`crates/s3-fly-swarm/src/p2p.rs`)."
+            ),
+            p(
                 "On first boot, `load_or_create_secret_key` generates a 32-byte Ed25519 "
-                "keypair and seals it into `<data_dir>/iroh.key` using the `0o600` "
-                "AES-256-GCM keystore from Chapter 5 (label `\"iroh-ed25519\"`). That "
-                "public key *is* the node's permanent global address."
+                "keypair and seals it into `<data_dir>/iroh.key` using Chapter 5's "
+                "`0o600` AES-256-GCM keystore (label `\"iroh-ed25519\"`). That public key "
+                "*is* your node's permanent global address, no matter which Wi-Fi network "
+                "you join."
             ),
             code(
                 "rust",
@@ -1471,52 +1635,53 @@ impl IrohP2pNode {
 }""",
             ),
             p(
-                "Notice how much heavy lifting that single line "
-                "`Endpoint::builder(presets::N0)` performs beneath the surface. The "
-                "`presets::N0` profile wires S3-Hive into `iroh`'s global discovery "
-                "(Pkarr/DNS endpoint records) and encrypted DERP (Designated Encrypted "
-                "Relay for Packets) relay network:"
+                "That single line `Endpoint::builder(presets::N0)` does an astonishing "
+                "amount of work under the hood. The `presets::N0` profile plugs S3-Hive "
+                "into `iroh`'s global discovery (Pkarr/DNS endpoint records) and its "
+                "encrypted DERP (Designated Encrypted Relay for Packets) network:"
             ),
             bullets(
                 [
-                    "**Step 1 — Mutual TLS 1.3 via Ed25519**: Every QUIC handshake "
-                    "authenticates both endpoints directly against their Ed25519 public "
-                    "keys—no Certificate Authority, no expired Let's Encrypt certs, and "
-                    "no possibility of a MITM impersonating a peer's `EndpointId`.",
-                    "**Step 2 — Instant Relay Bootstrap + Parallel UDP Hole-Punching**: "
-                    "When your MacBook dials your Mac Studio at home, `iroh` does not "
-                    "stall waiting for NAT hole-punching to finish. It immediately opens "
-                    "an end-to-end encrypted QUIC stream through the nearest N0 DERP "
-                    "relay (which sees *only* opaque TLS 1.3 ciphertext—never plaintext "
-                    "or even ALPN payloads) while simultaneously exchanging STUN/ICE "
-                    "candidate addresses to punch a direct UDP hole between both routers.",
-                    "**Step 3 — Seamless Path Migration**: The instant direct UDP "
-                    "packets flow between the two NATs, QUIC Connection Migration "
-                    "promotes the live connection off the relay onto the direct peer-to-peer "
-                    "UDP path with zero dropped streams. If a ruthless corporate firewall "
-                    "blocks all non-443 UDP, the connection transparently stays on the "
-                    "HTTPS/DERP relay and still delivers your files!",
+                    "**Step 1: Mutual TLS 1.3 via Ed25519**: Every QUIC handshake verifies "
+                    "both ends directly against their Ed25519 public keys. There's no "
+                    "Certificate Authority to configure, no expired Let's Encrypt certs, "
+                    "and no way for a middleman to fake a peer's `EndpointId`.",
+                    "**Step 2: Instant Relay Bootstrap + Parallel UDP Hole-Punching**: "
+                    "When your MacBook dials your Mac Studio at home, `iroh` doesn't sit "
+                    "around waiting for hole-punching to finish. It opens an end-to-end "
+                    "encrypted QUIC stream right away through the nearest N0 DERP relay "
+                    "(which sees *only* opaque TLS 1.3 ciphertext, never plaintext or ALPN "
+                    "payloads), while running STUN/ICE address checks in parallel to punch "
+                    "a direct UDP lane between both routers.",
+                    "**Step 3: Smooth Path Migration**: The millisecond direct UDP packets "
+                    "get through between both NATs, QUIC Connection Migration promotes the "
+                    "live connection off the relay onto the direct peer-to-peer UDP path "
+                    "with zero dropped streams. And if a stubborn corporate firewall blocks "
+                    "all non-443 UDP, the connection stays on the HTTPS/DERP relay and your "
+                    "files still arrive safely.",
                 ]
             ),
             h2("Zero-Config LAN Discovery: BEP-14 Multicast & the 8.8.8.8 Socket Trick"),
             p(
-                "When two Macs *are* sitting on the same home Wi-Fi network, you want "
-                "them to discover each other automatically—even if the home ISP cable "
-                "was severed by a backhoe outside! S3-Hive implements a lightweight "
-                "BitTorrent **BEP-14 Local Peer Discovery (LPD)** layer in "
-                "`crates/s3-fly-swarm/src/lpd.rs`."
+                "When two Macs *are* sitting on the same home Wi-Fi, you shouldn't need "
+                "the outside internet at all. Calling out across your living room "
+                "('Hey, any other Family Cloud laptops here?') works even if a backhoe "
+                "slices your neighborhood fiber cable outside."
             ),
             p(
-                "On every group sync tick (`sync_group`), each node broadcasts a tiny "
-                "JSON `LpdBeacon` datagram to UDP multicast address "
-                "**`239.192.152.143:6772`** (closely echoing BitTorrent's classic "
-                "`239.192.152.143:6771` assignment). Every node on the LAN runs a "
-                "background listener bound to `0.0.0.0:6772` joined to that multicast "
-                "group (`organism.rs` lines 2888–2935). When a Mac receives a beacon "
-                "whose `group_id` matches a Swarm Group it already belongs to, it "
-                "immediately updates that device's LAN `http_url` and `iroh_node_id` "
-                "in its PEX table—without leaking any group secret on the LAN multicast "
-                "wire!"
+                "S3-Hive adds a lightweight BitTorrent **BEP-14 Local Peer Discovery "
+                "(LPD)** layer in `crates/s3-fly-swarm/src/lpd.rs`. On every group sync "
+                "tick (`sync_group`), each node sends a tiny JSON `LpdBeacon` datagram "
+                "to UDP multicast address **`239.192.152.143:6772`** (right next door to "
+                "BitTorrent's classic `239.192.152.143:6771`)."
+            ),
+            p(
+                "Every node on the LAN runs a background listener bound to `0.0.0.0:6772` "
+                "and joined to that multicast group (`organism.rs` lines 2888 to 2935). "
+                "When your Mac catches a beacon whose `group_id` matches a Swarm Group "
+                "it already belongs to, it immediately records that peer's local "
+                "`http_url` and `iroh_node_id` in its PEX table, without putting any "
+                "group secret on the multicast wire."
             ),
             code(
                 "rust",
@@ -1552,40 +1717,49 @@ pub fn detect_lan_ip() -> Option<String> {
             ),
             clever(
                 "The Zero-Packet connect(\"8.8.8.8:80\") Routing-Table Trick",
-                "Enumerating a laptop's active LAN IPv4 address across macOS, Linux, "
-                "and Windows is notoriously messy: a typical MacBook exposes `lo0`, "
-                "`en0` (Wi-Fi), `en1` (Thunderbolt bridge), `utun0..4` (VPN/Apple "
-                "Private Relay), and `bridge100` (Docker). Parsing `ifconfig` output "
-                "or pulling in platform-specific `getifaddrs` FFI crates is fragile.\n\n"
-                "Look at `detect_lan_ip()` in Listing 7-2—just ten lines of pure Rust "
-                "`std::net`. Calling `connect()` on a connectionless **UDP** socket "
-                "never transmits a single packet onto the wire! Instead, it asks the "
-                "OS kernel's own routing table: *'If I were going to send a UDP datagram "
-                "toward the default internet gateway (`8.8.8.8:80`), which local "
-                "interface source IP would you pick?'* The kernel instantly binds the "
-                "socket to `192.168.1.42` (or `10.0.0.15`), and `sock.local_addr()` "
-                "reads back the exact primary Wi-Fi/Ethernet IP in microseconds with "
-                "zero external traffic and zero dependencies.",
+                "Figuring out a laptop's active LAN IPv4 address across macOS, Linux, "
+                "and Windows is usually a pain. A typical MacBook lists `lo0`, `en0` "
+                "(Wi-Fi), `en1` (Thunderbolt bridge), `utun0..4` (VPN or Apple Private "
+                "Relay), and `bridge100` (Docker). Parsing `ifconfig` or dragging in "
+                "OS-specific `getifaddrs` C bindings breaks all the time.\n\n"
+                "Look at `detect_lan_ip()` in Listing 7-2: just ten lines of plain "
+                "Rust `std::net`. Calling `connect()` on a connectionless **UDP** "
+                "socket never sends a single packet onto the network! It simply asks "
+                "your OS kernel's routing table: *'Hey, if I were about to send a UDP "
+                "packet toward `8.8.8.8:80`, which local network card IP would you "
+                "stamp on it?'* The kernel binds the socket to `192.168.1.42` (or "
+                "`10.0.0.15`) in microseconds, and `sock.local_addr()` reads back your "
+                "exact active Wi-Fi or Ethernet IP with zero traffic and zero extra crates.",
             ),
             h2("Designing the Binary v2 Wire Protocol (s3-hive/p2p/2)"),
-            p(
-                "Early S3-Hive builds serialized `P2pRequest` enums directly with "
-                "`serde_json`. That worked fine for tiny heartbeats—and proved "
-                "disastrous the instant real 4 MiB Reed-Solomon shards crossed the wire! "
-                "Why? Because in `serde_json`, a Rust `Vec<u8>` serializes as a **JSON "
-                "array of decimal integers** (`[171,171,171,...]`) averaging **3.57 "
-                "bytes per raw byte** (each byte `0..255` takes 1–3 ASCII digits plus "
-                "a comma!). Even Base64 adds a mandatory 33% bandwidth penalty plus "
-                "CPU encode/decode overhead. Shipping a 64 KiB shard as a JSON byte "
-                "array explodes to ~260 KiB—an absurd **4× wire bloat**!"
+            analogy(
+                "Plain-English Intuition: Shipping a Brick vs. Describing Every Grain of Sand",
+                "Suppose you need to mail a clay brick across town. The sensible way is "
+                "to put a tiny sticker on the box that says '1 brick inside', drop the "
+                "brick in, and tape it shut.\n\n"
+                "The absurd way is to weigh every single grain of sand and print a long "
+                "comma-separated list of numbers on paper (`[171,171,171,...]`). That's "
+                "what happens when you send raw binary `Vec<u8>` data through standard "
+                "`serde_json`! Every single raw byte (`0` to `255`) turns into one to "
+                "three ASCII digits plus a comma, averaging **3.57 bytes per byte**. "
+                "A 64 KiB shard balloons to ~262 KiB on the wire, wasting four times "
+                "the bandwidth for nothing.\n\n"
+                "S3-Hive v2 throws out JSON byte arrays and switches to a tiny 8-byte "
+                "shipping label plus **`postcard`**, a compact binary encoder built for "
+                "embedded devices that writes raw byte slices verbatim.",
             ),
             p(
-                "S3-Hive v2 eliminates JSON bloat completely by introducing a crisp "
-                "length-prefixed binary framing protocol negotiated via QUIC ALPN "
-                "`\"s3-hive/p2p/2\"` and serialized with **`postcard`**—a compact, "
-                "`serde`-native, varint-encoded binary format originally built for "
-                "embedded microcontrollers where raw `Vec<u8>` slices are written "
-                "verbatim after a varint length prefix."
+                "Early S3-Hive prototypes encoded `P2pRequest` enums directly with "
+                "`serde_json`. That felt convenient for small heartbeats, yet it fell "
+                "flat the instant real 4 MiB Reed-Solomon shards hit the network. Even "
+                "Base64 adds a fixed 33% size tax plus CPU work to encode and decode."
+            ),
+            p(
+                "S3-Hive v2 solves this with a clean length-prefixed binary protocol "
+                "negotiated via QUIC ALPN `\"s3-hive/p2p/2\"` and serialized with "
+                "`postcard`. Because `postcard` is `serde`-native and uses varint "
+                "prefixes before raw `Vec<u8>` slices, shard bytes cross the wire "
+                "untouched."
             ),
             code(
                 "text",
@@ -1604,14 +1778,14 @@ pub fn detect_lan_ip() -> Option<String> {
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+""",
             ),
             p(
-                "Why include the 4-byte `WIRE_MAGIC_V2` header (`SH\\x02\\x00`) when "
-                "QUIC already negotiates the ALPN string `s3-hive/p2p/2`? Two practical "
-                "defenses: first, the `Flags` byte (`0x00`) reserves room for future "
-                "per-frame zstd compression or streaming chunk flags without breaking "
-                "ALPN compatibility; second, validating `hdr[0..4] == WIRE_MAGIC_V2` "
-                "and `len <= MAX_FRAME_BYTES` (`64 * 1024 * 1024` bytes) *before* "
-                "calling `vec![0u8; len]` prevents a malformed or hostile peer from "
-                "triggering a 4 GiB out-of-memory allocation on the receiver!"
+                "Why keep the 4-byte `WIRE_MAGIC_V2` header (`SH\\x02\\x00`) when QUIC "
+                "already negotiates `s3-hive/p2p/2`? Two practical guards make it well "
+                "worth four bytes. First, the `Flags` byte (`0x00`) saves space for "
+                "future per-frame zstd compression or streaming flags without breaking "
+                "the ALPN. Second, checking `hdr[0..4] == WIRE_MAGIC_V2` and "
+                "`len <= MAX_FRAME_BYTES` (`64 * 1024 * 1024` bytes) *before* calling "
+                "`vec![0u8; len]` stops a buggy or hostile peer from tricking your node "
+                "into allocating 4 GiB of RAM and crashing."
             ),
             code(
                 "rust",
@@ -1642,13 +1816,13 @@ pub fn encode_wire_v2<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 }""",
             ),
             p(
-                "Every claim in a systems book deserves a concrete measurement. In "
-                "`p2p.rs`'s unit test `binary_postcard_wire_eliminates_json_bloat_on_shards`, "
-                "encoding a 65,536-byte (64 KiB) `PutShard` payload containing a "
-                "64-char BLAKE3 hash and an `auth_tag` produces **~65,640 bytes** on "
-                "the wire—an overhead ratio of **1.0016×** (< 1.02×), saving more than "
-                "**3×** bandwidth compared to JSON (~262 KiB) and cutting serialization "
-                "CPU overhead to near-`memcpy` speed."
+                "Numbers beat hand-waving, so `p2p.rs` locks this down with a unit test "
+                "named `binary_postcard_wire_eliminates_json_bloat_on_shards`. Encoding "
+                "a 65,536-byte (64 KiB) `PutShard` message complete with a 64-character "
+                "BLAKE3 hash and an `auth_tag` comes out to **~65,640 bytes** on the "
+                "wire. That's an overhead ratio of just **1.0016×** (< 1.02×), saving "
+                "more than **3×** bandwidth compared to JSON (~262 KiB) while running "
+                "at near-`memcpy` speed."
             ),
             table(
                 "Table 7-1: Wire Size Comparison for a 64 KiB `PutShard` RPC",
@@ -1686,34 +1860,47 @@ pub fn encode_wire_v2<T: Serialize>(value: &T) -> Result<Vec<u8>> {
                 ],
             ),
             p(
-                "Notice one intentionally pragmatic hybrid detail in `P2pRequest::Gossip`: "
-                "its payload field is `msg_json: Vec<u8>` wrapped *inside* the binary "
-                "`postcard` frame. Why? Because binary shard traffic accounts for 99.9% "
-                "of bytes moved, whereas `GossipMessage` evolves rapidly across minor "
-                "releases (adding optional `#[serde(default)]` telemetry fields). "
-                "Keeping `GossipMessage` self-describing JSON inside `msg_json` gives "
-                "S3-Hive painless rolling-upgrade forward compatibility without "
-                "sacrificing binary efficiency on shard transfers!"
+                "Spot one clever pragmatic detail inside `P2pRequest::Gossip`: its "
+                "payload field is `msg_json: Vec<u8>` tucked *inside* the binary "
+                "`postcard` frame. Why mix JSON inside binary? Because binary shards "
+                "make up 99.9% of your traffic, while `GossipMessage` frequently gains "
+                "optional `#[serde(default)]` telemetry fields across minor releases. "
+                "Keeping `GossipMessage` as self-describing JSON inside `msg_json` lets "
+                "older and newer nodes upgrade smoothly without giving up binary speed "
+                "on shard transfers."
             ),
             h2("SWIM Gossip & Merkle Delta Synchronization"),
+            analogy(
+                "Plain-English Intuition: Checking In With Friends Without Spamming the Group Chat",
+                "Keeping a hive of laptops and desktops in sync comes down to two "
+                "everyday habits.\n\n"
+                "First, suppose you knock on a neighbor's door and nobody answers right "
+                "away. Do you immediately assume they moved to another country and start "
+                "emptying their garage? No! Maybe they were in the shower. You wait and "
+                "knock a second time (`Suspect`) before calling them gone (`Dead`).\n\n"
+                "Second, suppose you and your sister both keep a 50,000-photo archive "
+                "sorted by album. Every five minutes, you don't text her all 50,000 "
+                "filenames to make sure your lists match. Instead, you compare a tiny "
+                "one-line fingerprint for each album (`CatalogDigest`). If every album "
+                "fingerprint matches, you send **zero** photo listings. If only the "
+                "`photos` album changed, you send only `photos`.",
+            ),
             p(
-                "Across a living hive of laptops, NAS boxes, and servers, every node "
-                "needs two pieces of shared awareness: (1) **liveness** (which peers "
-                "are alive, suspect, or dead so Macrophage healing can replace lost "
-                "shards), and (2) **catalog convergence** (which buckets, versions, "
-                "and shard locations exist across the swarm). S3-Hive combines a "
-                "**SWIM-inspired failure detector** with **Merkle-delta catalog "
-                "anti-entropy** inside `HiveOrganism::gossip_tick`."
+                "Inside `HiveOrganism::gossip_tick`, S3-Hive turns those two habits into "
+                "a **SWIM-inspired failure detector** paired with **Merkle-delta catalog "
+                "anti-entropy**. Every node tracks both **liveness** (who is alive, "
+                "suspect, or dead so Macrophage healing knows when to rebuild shards) "
+                "and **catalog convergence** (which buckets, object versions, and shard "
+                "locations exist across the hive)."
             ),
             h3("The `Alive → Suspect → Dead` State Machine and Incarnation CRDTs"),
             p(
-                "Residential Wi-Fi drops packets. A MacBook briefly stalls for 800 ms "
-                "while waking from Dark Wake. If a single missed heartbeat immediately "
-                "declared a peer `Dead` and kicked off terabytes of Reed-Solomon "
-                "re-replication, every Wi-Fi hiccup would trigger a devastating repair "
-                "storm. SWIM (Scalable Weakly-consistent Infection-style Process Group "
-                "Membership Protocol) prevents false positives by inserting an "
-                "intermediate **`Suspect`** quarantine state:"
+                "Home Wi-Fi drops packets all the time, and a MacBook waking from Dark "
+                "Wake can easily pause for 800 ms. If one missed ping immediately marked "
+                "a laptop `Dead` and kicked off terabytes of Reed-Solomon repairs, every "
+                "microwave oven or Wi-Fi hiccup would set off a bandwidth storm. SWIM "
+                "(Scalable Weakly-consistent Infection-style Process Group Membership "
+                "Protocol) prevents false alarms by adding a middle **`Suspect`** state:"
             ),
             code(
                 "text",
@@ -1734,33 +1921,35 @@ pub fn encode_wire_v2<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     [Immune Path]: Bad BLAKE3 shard -> trust_score < 0.25 -> Quarantined""",
             ),
             p(
-                "How do two peers resolve conflicting rumors during gossip—say, Node A "
-                "thinks Node C is `Suspect` while Node B just talked to Node C and "
-                "knows it is `Alive`? Every `NodeInfo` carries a monotonic "
-                "`incarnation: u64` counter. Whenever a peer recovers from `Suspect` "
-                "or `Dead` (`update_peer_rtt`, lines 3078–3081 of `organism.rs`), its "
-                "`incarnation` increments (`entry.info.incarnation += 1`). During "
-                "`merge_gossip`, S3-Hive applies the classic SWIM CRDT rule: "
+                "What happens when rumors disagree? Say Node A thinks Node C is `Suspect`, "
+                "while Node B just talked to Node C and knows it's `Alive`. Every "
+                "`NodeInfo` carries a strictly increasing `incarnation: u64` counter. "
+                "Whenever a peer bounces back from `Suspect` or `Dead` (`update_peer_rtt`, "
+                "lines 3078 to 3081 of `organism.rs`), its `incarnation` bumps by one "
+                "(`entry.info.incarnation += 1`)."
+            ),
+            p(
+                "During `merge_gossip`, S3-Hive runs the classic SWIM conflict rule: "
                 "`if peer.incarnation > existing.info.incarnation { existing.info.state = peer.state; existing.info.incarnation = peer.incarnation; }`. "
-                "A higher incarnation always refutes stale suspicion without needing "
-                "synchronized wall clocks or Raft consensus."
+                "A higher incarnation number always overrules stale suspicion, with no "
+                "synchronized wall clocks or Raft elections needed."
             ),
             h3("Zero-Waste Merkle Delta Catalog Sync (`CatalogDigest`)"),
             p(
-                "Early gossip implementations shipped the entire `CatalogSnapshot` on "
-                "every 5-second heartbeat tick. With 50,000 objects across 10 peers, "
-                "that burns tens of megabytes per minute just re-confirming that "
-                "nothing changed! S3-Hive eliminates idle catalog chatter using a "
-                "two-level deterministic BLAKE3 **`CatalogDigest`** computed in "
+                "Early gossip loops mailed the entire `CatalogSnapshot` on every "
+                "5-second heartbeat. With 50,000 objects across 10 machines, that burns "
+                "tens of megabytes every minute just repeating 'nothing changed!' "
+                "S3-Hive cuts idle gossip down to almost nothing using a two-level "
+                "deterministic BLAKE3 **`CatalogDigest`** in "
                 "`crates/s3-fly-storage/src/metadata.rs`."
             ),
             p(
                 "For each bucket, `MetadataStore::catalog_digest` hashes the bucket "
                 "name, every key, every version ID, every object's `blake3_root`, its "
                 "Hybrid Logical Clock `(physical_ms, logical)`, and every shard's "
-                "`assigned_nodes` list into a 32-hex bucket digest, then rolls all "
-                "bucket digests into a `root_hash`. Each node remembers the last "
-                "`bucket_digests` map reported by every peer in `self.peer_digests`."
+                "`assigned_nodes` list into a 32-hex bucket digest. It then rolls all "
+                "bucket digests into one `root_hash`. Each node remembers the last "
+                "`bucket_digests` map every peer reported in `self.peer_digests`."
             ),
             code(
                 "rust",
@@ -1806,39 +1995,46 @@ fn export_gossip_catalog_filtered(
 }""",
             ),
             p(
-                "Trace the steady-state bandwidth cost: once two nodes converge, every "
-                "bucket digest in `remote_digests` matches `local_digest.bucket_digests`. "
-                "`export_delta_for_digests` returns an empty `CatalogSnapshot`—**zero "
-                "objects and zero buckets transmitted**. The gossip tick reduces to a "
-                "sub-kilobyte vector of 32-byte bucket hashes plus node liveness stats. "
-                "The instant a file is uploaded into bucket `photos`, *only* `photos`'s "
-                "digest flips, so *only* `photos` is transmitted on the very next tick, "
-                "and `export_gossip_catalog_filtered` scrubs every `LocalOnly` and "
-                "`PrivateVault` entry before the reply leaves the node. Finally, "
+                "Once two nodes catch up, every bucket hash in `remote_digests` matches "
+                "`local_digest.bucket_digests`. `export_delta_for_digests` returns an "
+                "empty `CatalogSnapshot`: **zero objects and zero buckets sent**. A "
+                "steady-state gossip tick shrinks to a tiny sub-kilobyte list of "
+                "32-byte bucket hashes plus liveness stats."
+            ),
+            p(
+                "The instant you drop a new photo into `photos`, *only* the `photos` "
+                "digest changes, so *only* `photos` goes out on the next tick. Before "
+                "the packet leaves, `export_gossip_catalog_filtered` scrubs every "
+                "`LocalOnly` and `PrivateVault` record. On the receiving end, "
                 "`MetadataStore::merge_snapshot` merges the delta deterministically "
-                "using Hybrid Logical Clocks (`HlcTimestamp`) so skewed laptop clocks "
-                "never lose a write."
+                "using Hybrid Logical Clocks (`HlcTimestamp`), so slightly skewed "
+                "laptop clocks never clobber a newer write."
             ),
             h2("Mutual Peer Mesh Authentication (PeerAuthKey)"),
             p(
-                "One crucial threat remains on local networks. While `iroh` QUIC "
-                "mutually authenticates peers via Ed25519 TLS, S3-Hive also exposes "
-                "high-throughput LAN HTTP `/_peer/*` endpoints (`/_peer/ping`, "
-                "`/_peer/shard/{hash}`, `/_peer/gossip`) for local Wi-Fi and Docker "
-                "deployments—and even over `iroh` QUIC, any node on the internet who "
-                "learns your public `EndpointId` can dial your QUIC socket! How do we "
-                "stop a random device on your home Wi-Fi or an internet scanner from "
-                "pushing fake shards or injecting poisoned gossip?"
+                "Let's close one last network gap. While `iroh` QUIC already verifies "
+                "peer identities with Ed25519 TLS, S3-Hive also listens on fast LAN "
+                "HTTP `/_peer/*` endpoints (`/_peer/ping`, `/_peer/shard/{hash}`, "
+                "`/_peer/gossip`) for local Wi-Fi and Docker networks. Even over `iroh` "
+                "QUIC, anyone on the internet who discovers your public `EndpointId` "
+                "can still knock on your QUIC socket!"
             ),
             p(
-                "S3-Hive authenticates **every single inter-node RPC**—across both "
-                "HTTP (`X-Hive-Auth` header, `PEER_AUTH_HEADER = \"x-hive-auth\"`) and "
-                "`iroh` QUIC (`auth_tag` inside `Ping`, `PutShard`, `GetShard`, and "
-                "`Gossip`)—using **`PeerAuthKey`** (`crates/s3-fly-core/src/crypto.rs`). "
-                "Derived from the cluster secret via domain-separated "
+                "Think of `PeerAuthKey` like stamping every postcard with the current "
+                "time and a secret wax seal tied to the exact message text. Anyone on "
+                "coffee-shop Wi-Fi can see the postcard fly by, yet they can't forge "
+                "a fake shard upload, change a single byte of the body, or mail a "
+                "captured copy back to you ten minutes later."
+            ),
+            p(
+                "S3-Hive authenticates **every single inter-node RPC**, over both HTTP "
+                "(`X-Hive-Auth` header, `PEER_AUTH_HEADER = \"x-hive-auth\"`) and `iroh` "
+                "QUIC (`auth_tag` inside `Ping`, `PutShard`, `GetShard`, and `Gossip`), "
+                "using **`PeerAuthKey`** (`crates/s3-fly-core/src/crypto.rs`). Derived "
+                "from your cluster secret via domain-separated "
                 "`blake3::derive_key(\"s3-hive-peer-mesh-auth-v2\", cluster_secret)`, "
-                "`PeerAuthKey::sign` computes a keyed BLAKE3 MAC binding four exact "
-                "request dimensions:"
+                "`PeerAuthKey::sign` locks four exact request dimensions into one "
+                "keyed BLAKE3 MAC:"
             ),
             eq(
                 "tag = ts &#x2016; \":\" &#x2016; hex(BLAKE3<sub>keyed</sub>(K<sub>mesh</sub>,&nbsp; \"s3hive-peer-auth-v2::\" &#x2016; method &#x2016; \"::\" &#x2016; path &#x2016; \"::\" &#x2016; ts &#x2016; \"::\" &#x2016; blake3(body)))",
@@ -1901,18 +2097,20 @@ impl PeerAuthKey {
 }""",
             ),
             p(
-                "Both the HTTP gateway (`verify_peer_http_auth` in `router.rs`) and "
-                "the `iroh` QUIC accept loop (`handle_p2p_request` in `p2p.rs`) invoke "
-                "`hive.peer_auth.verify(..., now_secs, 120)`. That enforces a strict "
-                "**±120-second replay window**: if an attacker captures a signed "
-                "`PUT /_peer/shard/...` or `POST /_peer/gossip` frame on a shared LAN, "
-                "they cannot modify a single byte of the body (`blake3(body)` fails), "
-                "cannot re-target the hash path (`path` fails), cannot downgrade a "
-                "`GET` to a `PUT` (`method` fails), and cannot replay the captured "
-                "packet two minutes later (`(now_secs - ts).abs() > 120` fails). And "
-                "because `ct_eq_str` delegates to `subtle::ConstantTimeEq`, comparing "
-                "the 64-hex MAC leaks zero timing information about matching prefix "
-                "bytes."
+                "Both the HTTP gateway (`verify_peer_http_auth` in `router.rs`) and the "
+                "`iroh` QUIC accept loop (`handle_p2p_request` in `p2p.rs`) run "
+                "`hive.peer_auth.verify(..., now_secs, 120)`. That locks down a strict "
+                "**±120-second replay window**."
+            ),
+            p(
+                "If an eavesdropper grabs a signed `PUT /_peer/shard/...` or "
+                "`POST /_peer/gossip` packet on shared Wi-Fi, they're boxed in on all "
+                "four sides: they can't alter a byte of the payload (`blake3(body)` fails), "
+                "can't redirect it to another shard path (`path` fails), can't flip a "
+                "`GET` into a `PUT` (`method` fails), and can't replay the packet two "
+                "minutes later (`(now_secs - ts).abs() > 120` fails). And `ct_eq_str` "
+                "(`subtle::ConstantTimeEq`) prevents timing side channels when checking "
+                "the 64-hex MAC."
             ),
             code(
                 "http",
@@ -1925,16 +2123,15 @@ Content-Length: 699056
 <699,056 raw encrypted Reed-Solomon shard bytes>""",
             ),
             p(
-                "When the receiving node accepts that HTTP request, `peer_put_shard` "
-                "computes `blake3_hex(&body)`, checks `X-Hive-Auth` against "
+                "When the receiving node gets that request, `peer_put_shard` computes "
+                "`blake3_hex(&body)`, checks `X-Hive-Auth` against "
                 "`(\"PUT\", \"/_peer/shard/ab92f4...\", body_hash)` within ±120 seconds, "
-                "and—only after constant-time MAC verification succeeds—persists the "
+                "and only *after* constant-time verification passes does it save the "
                 "shard via `store.put_shard(&hash, &body)` (which independently verifies "
-                "that `blake3(&body) == hash` before `fsync` + atomic rename). If a "
-                "Macrophage repair is overwriting a bit-rotted shard (`?heal=1`), notice "
-                "that the MAC still signs the canonical path `/_peer/shard/{hash}` "
-                "(`peer.rs` line 348) so both normal writes and healing overwrites "
-                "follow the exact same authentication invariant."
+                "`blake3(&body) == hash` before `fsync` and atomic rename). Even when "
+                "Macrophage healing overwrites a bit-rotted shard (`?heal=1`), the MAC "
+                "still signs the canonical path `/_peer/shard/{hash}` (`peer.rs` line "
+                "348) so normal writes and repairs obey the exact same rule."
             ),
             table(
                 "Table 7-2: S3-Hive's Four Peer Transport Backends (`PeerBackend` in `peer.rs`)",
@@ -1962,7 +2159,7 @@ Content-Length: 699056
                     ],
                     [
                         "`PeerBackend::Remote`",
-                        "HTTP/1.1–2 over LAN (`/_peer/*`)",
+                        "HTTP/1.1 or HTTP/2 over LAN (`/_peer/*`)",
                         "`X-Hive-Auth` keyed-BLAKE3 MAC (±120s window)",
                         "Yes",
                         "Zero-latency home LAN, wired Ethernet, Docker clusters",
@@ -1978,22 +2175,44 @@ Content-Length: 699056
             ),
             warning(
                 "Clock Skew and the ±120s Replay Window",
-                "Because `PeerAuthKey::verify` rejects timestamps differing by more "
-                "than 120 seconds from `Utc::now().timestamp()`, machines joining a "
-                "cluster must have reasonably accurate NTP clocks (within two minutes). "
-                "On modern macOS, Linux (`systemd-timesyncd`), and Windows hosts, NTP "
-                "stays within tens of milliseconds; however, an air-gapped Raspberry "
-                "Pi with no RTC battery booting after a blackout will fail peer auth "
-                "until NTP syncs. S3-Hive intentionally refuses to widen the replay "
-                "window further—preferring loud `401 Unauthorized` diagnostics over "
-                "silent replay vulnerability.",
+                "Because `PeerAuthKey::verify` rejects timestamps more than 120 seconds "
+                "away from `Utc::now().timestamp()`, machines in your cluster need "
+                "reasonably accurate NTP clocks (within two minutes). Modern macOS, "
+                "Linux (`systemd-timesyncd`), and Windows machines stay within tens of "
+                "milliseconds automatically. Just keep an eye on an air-gapped "
+                "Raspberry Pi with no RTC battery after a blackout: its peer auth will "
+                "fail until NTP syncs. S3-Hive intentionally refuses to stretch the "
+                "replay window wider, preferring loud `401 Unauthorized` errors over "
+                "quiet replay holes.",
+            ),
+            h2("Quick Recap"),
+            bullets(
+                [
+                    "**NAT-piercing QUIC with Ed25519 identity**: `IrohP2pNode` (`iroh 1.6`, "
+                    "`presets::N0`) addresses peers by sealed Ed25519 `EndpointId`, starts "
+                    "instantly over encrypted DERP relays, and migrates onto direct "
+                    "hole-punched UDP paths mid-stream.",
+                    "**Zero-config LAN pairing**: BEP-14 multicast (`239.192.152.143:6772`) "
+                    "finds same-Wi-Fi peers even with the internet out, and the ten-line "
+                    "UDP `connect(\"8.8.8.8:80\")` trick asks the kernel for your LAN IP "
+                    "without sending a single packet.",
+                    "**Zero-bloat binary framing**: `s3-hive/p2p/2` wraps `postcard` inside "
+                    "an 8-byte `WIRE_MAGIC_V2` (`SH\\x02\\x00`) + length header (capped at "
+                    "64 MiB), cutting a 64 KiB shard frame from ~262 KiB JSON down to "
+                    "~65.6 KiB (1.002× raw).",
+                    "**Quiet delta gossip & mutual MACs**: SWIM `Alive -> Suspect -> Dead` "
+                    "plus `incarnation` counters prevent repair storms, `CatalogDigest` "
+                    "transfers zero bytes when buckets match, and `PeerAuthKey` "
+                    "(`X-Hive-Auth`) guards every RPC with a ±120s constant-time MAC.",
+                ]
             ),
             p(
-                "Look at the bottom row of Table 7-2: `PeerBackend::S3Witness`. Notice "
-                "that `SWIM Gossip?` says `No`. Why does S3-Hive intentionally connect "
-                "a *dumb, non-gossiping* external S3 bucket to our self-organizing P2P "
-                "swarm? To find out, we return to the unresolved cliffhanger from "
-                "Chapter 3—the house fire that kills every laptop at once."
+                "Glance back at the bottom row of Table 7-2: `PeerBackend::S3Witness`. "
+                "Notice that under `SWIM Gossip?`, it says `No`. Why does S3-Hive "
+                "deliberately wire a *dumb, non-gossiping* external S3 bucket into our "
+                "self-organizing P2P swarm? To find out, let's revisit the cliffhanger "
+                "we left hanging in Chapter 3: the house fire that kills every laptop "
+                "at once."
             ),
         ],
     }
@@ -2004,92 +2223,93 @@ def chapter_8() -> dict:
         "part": 2,
         "part_title": "Zero-Knowledge Cryptography & Peer-to-Peer Swarms",
         "number": 8,
-        "title": "The Sealed Offsite Witness — Breaking Correlated Failure with S3",
+        "title": "The Sealed Offsite Witness: Breaking Correlated Failure with S3",
         "epigraph": (
-            "Independent failure rates multiply; correlated failure rates collapse "
-            "to the single roof above your head. One cheap offsite witness breaks "
-            "the spell without handing anyone the keys to your kingdom.",
+            "Independent failure rates multiply. Correlated failure rates collapse "
+            "down to the single roof over your head. One cheap offsite witness "
+            "breaks that spell without handing anyone the keys to your kingdom.",
             "S3-Hive Durability Architecture",
         ),
         "summary": (
-            "Remember Chapter 3's uncomfortable mathematical truth: ten laptops "
-            "running RS(6, 4) inside a single apartment still suffer a ~2-nine "
-            "real-world durability ceiling because fire, theft, power outages, and "
-            "closed laptop lids strike all local devices together. This chapter "
-            "introduces S3-Hive's Dumb Encrypted Cloud Witness (PeerBackend::S3Witness), "
-            "proves its zero-knowledge opacity, walks line-by-line through the "
-            "pure-Rust AWS Signature Version 4 engine, explains auto-bucket "
-            "provisioning and sealed 0o600 witnesses.json persistence, and quantifies "
-            "the dramatic leap in durability and 24/7 read availability."
+            "Remember Chapter 3's sobering math: ten laptops running RS(6, 4) inside "
+            "one apartment still hit a ~2-nine real-world durability ceiling because "
+            "fire, theft, power surges, and closed laptop lids strike all local "
+            "machines together. This chapter introduces S3-Hive's Dumb Encrypted "
+            "Cloud Witness (PeerBackend::S3Witness), proves its zero-knowledge "
+            "opacity, walks line by line through the pure-Rust AWS Signature Version "
+            "4 engine, explains auto-bucket creation and sealed 0o600 witnesses.json "
+            "storage, and measures the huge jump in durability and 24/7 read availability."
         ),
         "blocks": [
             p(
-                "At the close of Chapter 3, we left you with an unsettling mathematical "
-                "verdict from `crates/s3-fly-core/src/durability.rs`. Under naive "
-                "textbook Markov math assuming independent failures, `RS(6, 4)` across "
-                "ten disks promises an intoxicating **15.9 nines** of annual durability "
-                "(`99.99999999999999%`). Yet when `compute_realistic_durability_report` "
-                "inspected a realistic home swarm—say, four MacBooks and a Mac mini "
-                "all sitting in the same house—it slammed on the brakes and emitted a "
-                "blunt warning:"
+                "Back at the end of Chapter 3, we left you with a sobering reality check "
+                "from `crates/s3-fly-core/src/durability.rs`. Under textbook Markov math "
+                "assuming every drive fails independently, `RS(6, 4)` across ten disks "
+                "promises a jaw-dropping **15.9 nines** of annual durability "
+                "(`99.99999999999999%`)."
+            ),
+            p(
+                "Yet when `compute_realistic_durability_report` looked at a typical home "
+                "swarm (four MacBooks and a Mac mini all sitting under one roof), it hit "
+                "the brakes and printed a blunt warning:"
             ),
             code(
                 "text",
                 "Listing 8-1: Honest correlated-failure warning from durability.rs",
-                r"""All shards share 1 failure domain — correlated site/disk loss caps real
+                r"""All shards share 1 failure domain: correlated site/disk loss caps real
 durability near ~2 nines; add an offsite peer or Cloud Witness""",
             ),
             p(
-                "Two distinct failure modes conspire against single-house personal "
-                "clouds. The first is **catastrophic correlated loss**: a house fire, "
-                "a burst pipe, a lightning surge through the breaker panel, or a "
-                "burglary does not politely destroy one MacBook while leaving the "
-                "other four untouched—it wipes out *every* device in `distinct_failure_domains == 1` "
-                "simultaneously, pinning real annual survival near `1 - 10⁻²` (~2 nines). "
-                "The second is **diurnal sleep correlation**: at 11:30 PM on a Tuesday "
-                "(or during a family weekend trip), everyone closes their laptop lids "
-                "at the exact same time. With `MacLaptop` averaging `uptime_score = 0.72` "
-                "(`device.rs` line 185), read quorum stalls the moment you try to pull "
-                "a boarding pass from your iPhone at the airport!"
+                "Two real-life hazards gang up on single-house personal clouds. The "
+                "first is **correlated disaster**: putting five copies of your house "
+                "deed in five different desk drawers inside the *same* house still loses "
+                "everything in one fire, burst pipe, lightning surge, or burglary. When "
+                "`distinct_failure_domains == 1`, all those extra drives collapse down "
+                "to one physical location, pinning real yearly survival near `1 - 10⁻²` "
+                "(~2 nines, or roughly a 1-in-100 bad year)."
             ),
             p(
-                "The obvious remedy—moving everything into AWS S3, Google Drive, or "
-                "iCloud—forces you right back into the trap that inspired S3-Hive in "
-                "the first place: paying recurring cloud rent for 100% of your data "
-                "volume and trusting a third-party cloud provider with your family's "
-                "filenames, folder trees, and plaintext media. Can we get **24/7 "
-                "offsite durability and read quorum for pennies a month** while "
-                "trusting the cloud provider with *zero* readable data? Yes. Meet the "
-                "**Sealed Offsite Cloud Witness**."
+                "The second hazard is **bedtime correlation**. At 11:30 PM on a Tuesday, "
+                "or during a family weekend trip, everybody closes their laptop lids at "
+                "the exact same hour. Because `MacLaptop` averages `uptime_score = 0.72` "
+                "(`device.rs` line 185), your read quorum stalls right when you're trying "
+                "to pull up a boarding pass on your phone at the airport!"
+            ),
+            p(
+                "The obvious answer (dumping everything into AWS S3, Google Drive, or "
+                "iCloud) drags you right back into the trap S3-Hive was built to escape: "
+                "paying monthly rent on 100% of your terabytes and trusting a cloud "
+                "vendor with your family's filenames, folders, and private files. Can we "
+                "get **24/7 offsite survival and read quorum for pocket change** while "
+                "giving the cloud provider *zero* readable data? Yes! Meet the **Sealed "
+                "Offsite Cloud Witness**."
             ),
             analogy(
                 "The Safety-Deposit Box That Holds Only Shredded Ciphertext",
-                "Suppose you own a priceless manuscript and want protection against "
-                "a house fire, yet you refuse to let a bank manager read your book. "
-                "Instead of storing the manuscript at the bank, you encrypt every "
-                "chapter with AES-256-GCM, run Reed-Solomon `RS(6, 4)` to produce "
-                "ten indistinguishable scrambled strips, keep most of them across "
-                "your home computers and a relative's Mac across town, and rent a "
-                "tiny bank safety-deposit box across the continent to hold just one "
-                "or two opaque strips labeled solely with random hex IDs like "
-                "`ab/ab92f4...shard`.\n\n"
-                "The bank stays open 24 hours a day (`uptime_score = 0.999`) in a "
-                "completely different earthquake zone and power grid. Yet even if the "
-                "bank is subpoenaed, breached, or run by curious insiders, all they "
-                "hold is an anonymous fraction of ciphertext that reveals neither your "
-                "filenames, your folder structure, nor a single recoverable bit of "
-                "plaintext.",
+                "Suppose you wrote a priceless manuscript and want to protect it from a "
+                "house fire, yet you refuse to let a bank manager read a single page. "
+                "Instead of dropping the book at the bank, you encrypt every chapter "
+                "with AES-256-GCM and run Reed-Solomon `RS(6, 4)` to turn it into ten "
+                "identical-looking scrambled strips.\n\n"
+                "You keep most of those strips across your home computers and a "
+                "relative's Mac across town. Then you rent a tiny bank safety-deposit "
+                "box across the country to hold just one or two opaque strips labeled "
+                "with meaningless hex names like `ab/ab92f4...shard`.\n\n"
+                "That bank stays open 24 hours a day (`uptime_score = 0.999`) on a "
+                "different power grid and earthquake zone. Even if the bank gets "
+                "subpoenaed, hacked, or peeked at by a nosy employee, all they hold is "
+                "one locked fraction of ciphertext that reveals zero filenames, zero "
+                "folders, and zero readable bytes.",
             ),
             h2("Architecture of PeerBackend::S3Witness"),
             p(
-                "One of S3-Hive's cleanest architectural choices is that a Cloud "
-                "Witness requires **zero custom server software** to run in the cloud. "
-                "You do not need to rent a Linux VPS, patch SSH, configure systemd, "
-                "or maintain a remote S3-Hive daemon! Instead, **`PeerBackend::S3Witness`** "
-                "(`crates/s3-fly-swarm/src/peer.rs`) turns *any* commodity S3-compatible "
-                "object bucket—Backblaze B2, Cloudflare R2, AWS S3, Hetzner Object "
-                "Storage, MinIO, or even a friend's S3-Hive node—into a first-class "
-                "peer inside the colony's placement ring."
+                "One of the cleanest choices in S3-Hive is that a Cloud Witness needs "
+                "**zero custom server software** running in the cloud. You don't rent a "
+                "Linux VPS, patch SSH, babysit systemd, or keep a remote S3-Hive daemon "
+                "alive. Instead, **`PeerBackend::S3Witness`** (`crates/s3-fly-swarm/src/peer.rs`) "
+                "turns *any* plain S3-compatible bucket (Backblaze B2, Cloudflare R2, "
+                "AWS S3, Hetzner Object Storage, MinIO, or even a friend's S3-Hive node) "
+                "into a first-class member of your placement ring."
             ),
             code(
                 "rust",
@@ -2135,44 +2355,42 @@ info.device_profile = DeviceProfile::preset(
 );""",
             ),
             p(
-                "Inspect the hardware profile assigned to `DeviceClass::CloudWitness` "
+                "Take a look at the hardware profile S3-Hive gives `DeviceClass::CloudWitness` "
                 "in `crates/s3-fly-core/src/device.rs`:"
             ),
             bullets(
                 [
-                    "**`uptime_score = 0.999`** (99.9% continuous availability—never "
-                    "closes its lid at midnight, never runs out of battery).",
-                    "**`base_afr = 0.005`** (0.5% annual failure rate—the lowest AFR "
-                    "of any device class in S3-Hive, beating even `MacDesktop`'s 0.8% "
-                    "and `MacLaptop`'s 1.1%).",
-                    "**`base_weight = 0.99`** (second only to `MacDesktop`'s `1.00`), "
-                    "with `age_years = 0.2` and `storage_eligible = true`.",
-                    "**Distinct Failure Zone (`zone`, e.g. `offsite-b2` or `cloud-witness`)**: "
-                    "Because `select_placement_nodes` (`placement.rs` Pass 1) strictly "
-                    "maximizes **zone diversity first** (picking one node from each "
-                    "distinct failure domain before placing a second shard in any zone), "
-                    "every striped object automatically places at least one encrypted "
-                    "shard into each attached Cloud Witness zone!",
+                    "**`uptime_score = 0.999`**: 99.9% round-the-clock availability. It "
+                    "never closes its lid at midnight and never runs out of battery.",
+                    "**`base_afr = 0.005`**: 0.5% annual failure rate, the lowest of any "
+                    "device class in S3-Hive (beating both `MacDesktop`'s 0.8% and "
+                    "`MacLaptop`'s 1.1%).",
+                    "**`base_weight = 0.99`**: Second only to `MacDesktop`'s `1.00`, with "
+                    "`age_years = 0.2` and `storage_eligible = true`.",
+                    "**Distinct Failure Zone (`zone`, like `offsite-b2` or `cloud-witness`)**: "
+                    "Because Pass 1 of `select_placement_nodes` (`placement.rs`) maximizes "
+                    "**zone diversity first** (picking one node from every distinct "
+                    "failure domain before placing a second shard anywhere), every striped "
+                    "file automatically lands at least one encrypted shard in each "
+                    "attached Cloud Witness zone.",
                 ]
             ),
             p(
-                "Meanwhile, on the **read path** (`rank_peers_for_read` in `placement.rs`), "
-                "ant-colony pheromone routing weights peers by "
-                "`latency_factor = 1.0 / (1.0 + ewma_rtt_ms / 10.0)`. Because your "
-                "local LAN Macs answer in ~1–3 ms while an offsite B2 or R2 bucket "
-                "answers in ~35–80 ms, normal day-to-day reads automatically satisfy "
-                "their `k`-shard quorum from **free, ultra-fast local LAN peers**—incurring "
-                "virtually **zero cloud egress fees**! The Cloud Witness only gets "
-                "pulled into a read when local laptops are asleep, dead, or traveling, "
-                "or when Macrophage healing needs a pristine parity shard after local "
-                "bit-rot."
+                "Even better, check out what happens when you *read* files back. Inside "
+                "`rank_peers_for_read` (`placement.rs`), ant-colony pheromone routing "
+                "scores peers using `latency_factor = 1.0 / (1.0 + ewma_rtt_ms / 10.0)`. "
+                "Because your local Macs on Wi-Fi reply in 1 to 3 ms while an offsite B2 "
+                "or R2 bucket replies in 35 to 80 ms, normal everyday reads automatically "
+                "grab their `k` shards from **free, instant local LAN peers**, leaving "
+                "your cloud egress bill near zero! The witness only steps in when local "
+                "laptops are asleep, dead, or away from home, or when Macrophage healing "
+                "needs a clean parity shard after local bit-rot."
             ),
             h2("Proving Zero-Knowledge Opacity on the Witness"),
             p(
-                "How can you be *mathematically certain* that attaching an AWS S3 or "
-                "Backblaze B2 bucket as a witness never leaks your private life to the "
-                "cloud provider? Examine the exact protocol boundary enforced by "
-                "`PeerHandle` in `crates/s3-fly-swarm/src/peer.rs`:"
+                "How do you know for sure that wiring up an AWS S3 or Backblaze B2 "
+                "bucket never leaks your private life to the cloud vendor? Look at the "
+                "hard protocol wall inside `PeerHandle` (`crates/s3-fly-swarm/src/peer.rs`):"
             ),
             code(
                 "rust",
@@ -2196,51 +2414,74 @@ pub async fn gossip_exchange(&self, msg: &GossipMessage) -> Result<GossipMessage
 }""",
             ),
             p(
-                "Combine that code with our encrypt-before-sharding pipeline from "
-                "Chapter 5 and you obtain a four-layer zero-knowledge proof of opacity:"
+                "Pair that code with Chapter 5's encrypt-before-sharding pipeline, and "
+                "you get four stacked layers of zero-knowledge protection:"
             ),
             bullets(
                 [
                     "**1. Zero Catalog or Filename Exposure**: Because `is_gossip_peer()` "
-                    "returns `false`, `gossip_tick` only ever runs `ping_rtt_ms()` (`HEAD /{bucket}`) "
-                    "against the witness and *never* invokes `gossip_exchange`. The "
-                    "witness never receives `CatalogSnapshot`, never receives "
-                    "`MetadataTorrent` pieces, and never learns a single bucket name, "
-                    "folder path, filename, tag, or `ObjectMetadata` field from your hive.",
-                    "**2. Content-Addressed Hash Paths Only**: Every object written to "
-                    "the witness lands at `/{bucket}/[prefix/]shards/{hash[..2]}/{hash}.shard` "
-                    "(256 two-hex-char fanout prefixes mirroring Git and DiskShardStore). "
-                    "The hash is the BLAKE3 digest of an *already-encrypted* Reed-Solomon "
-                    "shard—leaking zero correlation to plaintext hashes or filenames.",
+                    "returns `false`, `gossip_tick` only ever sends `ping_rtt_ms()` "
+                    "(`HEAD /{bucket}`) to check liveness and *never* calls `gossip_exchange`. "
+                    "The cloud bucket never sees a `CatalogSnapshot`, never receives a "
+                    "`MetadataTorrent`, and never learns a single bucket name, folder path, "
+                    "filename, tag, or metadata field from your hive.",
+                    "**2. Content-Addressed Hash Paths Only**: Every shard written to the "
+                    "witness lands at `/{bucket}/[prefix/]shards/{hash[..2]}/{hash}.shard` "
+                    "(256 two-hex-char subdirectories, just like Git and DiskShardStore). "
+                    "That hash is the BLAKE3 digest of an *already-encrypted* Reed-Solomon "
+                    "shard, revealing zero link to plaintext hashes or filenames.",
                     "**3. Sub-Threshold Erasure Fraction**: Under Pass 1 zone-diverse "
-                    "placement, a single Cloud Witness zone receives at most **1 of `k + m` "
-                    "shards** per stripe (e.g., 1 of 10 shards in `RS(6, 4)`). Even if "
-                    "encryption were disabled (which it never is for Private Vaults), "
-                    "1 shard of a `k = 6` Reed-Solomon stripe cannot reconstruct a single "
-                    "stripe without 5 additional shards from your private home nodes.",
-                    "**4. AES-256-GCM Ciphertext Before Sharding**: Every byte inside "
-                    "that `.shard` file is a GF(2⁸) linear projection of AES-256-GCM "
-                    "ciphertext encrypted under either your Swarm Group epoch key (Common) "
-                    "or your 128-bit Argon2id `PersonalVaultKey` (Private Vault). To the "
-                    "cloud provider, the witness bucket looks like a flat directory of "
-                    "uniformly distributed pseudorandom binary blobs.",
+                    "placement, one Cloud Witness zone holds at most **1 of `k + m` shards** "
+                    "per stripe (for example, 1 of 10 shards in `RS(6, 4)`). Even if "
+                    "encryption weren't turned on (and it always is for Private Vaults), "
+                    "1 shard of a `k = 6` stripe can't reconstruct anything without 5 more "
+                    "shards sitting back on your private home devices.",
+                    "**4. AES-256-GCM Ciphertext Before Sharding**: Every byte inside that "
+                    "`.shard` file is a GF(2⁸) linear mix of AES-256-GCM ciphertext locked "
+                    "under your Swarm Group epoch key (Common) or your 128-bit Argon2id "
+                    "`PersonalVaultKey` (Private Vault). To the cloud vendor, your bucket "
+                    "looks like a flat folder of random static blobs.",
                 ]
             ),
             h2("Pure-Rust AWS Signature Version 4 (sign_sigv4_headers)"),
-            p(
-                "One might expect talking to AWS S3, Backblaze B2, Cloudflare R2, and "
-                "Hetzner Object Storage to require pulling in the massive multi-hundred-crate "
-                "`aws-sdk-s3` dependency tree. S3-Hive refuses that bloat. Because the "
-                "witness only needs three standard REST verbs (`PUT` shard, `GET` shard, "
-                "`HEAD` bucket, plus an occasional `PUT` bucket for auto-provisioning), "
-                "S3-Hive implements authentic **AWS Signature Version 4 (`AWS4-HMAC-SHA256`)** "
-                "from scratch in ~110 lines of audited, zero-unsafe Rust inside "
-                "`crates/s3-fly-core/src/crypto.rs`!"
+            analogy(
+                "Plain-English Intuition: Why AWS Chains Four Stamps Instead of Using One Master Key",
+                "If you've never looked under the hood of AWS S3 authentication, "
+                "**Signature Version 4 (`AWS4-HMAC-SHA256`)** can look intimidating at "
+                "first glance. In plain English, it works just like a smart hotel "
+                "security desk.\n\n"
+                "First, you never send your master `SecretKey` across the internet. You "
+                "don't even use your master key directly to stamp every request! "
+                "Instead, each morning you run your master key through four quick "
+                "one-way stamps (HMAC-SHA256) to mint a single-day, single-region, "
+                "single-service disposable key: fold in today's date (`kDate`), fold in "
+                "the datacenter region (`kRegion`), fold in the service `"
+                "\"s3\"` (`kService`), and finish with `\"aws4_request\"` (`kSigning`). "
+                "Even if a bug leaked today's `kSigning` key, it wouldn't work tomorrow "
+                "or in any other region.\n\n"
+                "Second, you write a strict summary of your exact HTTP request (the "
+                "verb, path, key headers, and the SHA-256 fingerprint of the file body) "
+                "called a `CanonicalRequest`. You hash that summary into a short "
+                "`StringToSign`, stamp it with today's `kSigning` key, and mail the "
+                "64-character signature in the `Authorization` header. When Backblaze "
+                "or AWS receives your request, it repeats the exact same recipe; if "
+                "the two stamps match, it knows the request is genuinely yours and "
+                "wasn't tweaked in transit.",
             ),
             p(
-                "Even better, the *exact same* SigV4 cryptographic engine powers **both "
-                "directions** of S3-Hive: outbound client signing (`sign_sigv4_headers`) "
-                "when talking to remote Cloud Witnesses, and inbound server verification "
+                "You might assume talking to AWS S3, Backblaze B2, Cloudflare R2, and "
+                "Hetzner Object Storage means dragging in the massive `aws-sdk-s3` "
+                "dependency tree (hundreds of crates!). S3-Hive skips all that weight. "
+                "Because a witness only uses three standard REST verbs (`PUT` shard, "
+                "`GET` shard, `HEAD` bucket, plus an occasional `PUT` bucket to "
+                "auto-create it), S3-Hive implements authentic **AWS Signature Version 4 "
+                "(`AWS4-HMAC-SHA256`)** from scratch in ~110 lines of clean, zero-unsafe "
+                "Rust inside `crates/s3-fly-core/src/crypto.rs`."
+            ),
+            p(
+                "Best of all, that *exact same* SigV4 engine works in **both directions**: "
+                "outbound client signing (`sign_sigv4_headers`) when S3-Hive talks to "
+                "remote Cloud Witnesses, and inbound server verification "
                 "(`verify_sigv4_header` and `verify_presigned_query`) when `aws s3`, "
                 "`rclone`, and `restic` talk to S3-Hive itself."
             ),
@@ -2336,39 +2577,38 @@ pub fn sign_sigv4_headers(
             ),
             h3("Operational Polish: 404 Auto-Bucket Creation, Health Probes & Sealed Credentials"),
             p(
-                "Getting SigV4 cryptography right is only half the battle; making "
-                "cloud witnesses painless to operate in production requires handling "
-                "four gritty real-world edge cases cleanly inside `peer.rs` and `organism.rs`:"
+                "Getting SigV4 math right is only half the job. Making cloud witnesses "
+                "genuinely pleasant to run day after day means handling four gritty "
+                "real-world quirks inside `peer.rs` and `organism.rs`:"
             ),
             bullets(
                 [
-                    "**Auto-Bucket Creation on HTTP 404 Retry (`s3_witness_put`)**: When "
-                    "a user attaches a fresh MinIO, Hetzner, or peer S3-Hive endpoint "
+                    "**Auto-Bucket Creation on HTTP 404 Retry (`s3_witness_put`)**: If you "
+                    "attach a brand-new MinIO, Hetzner, or friend's S3-Hive endpoint "
                     "without manually pre-creating the witness bucket, the first shard "
-                    "`PUT` returns `404 NoSuchBucket`. Rather than failing the upload, "
-                    "`s3_witness_put` signs a `PUT /{bucket}` creation request, fires it, "
-                    "re-signs the shard `PUT` with a fresh timestamp, and retries once "
-                    "automatically!",
+                    "`PUT` comes back `404 NoSuchBucket`. Instead of failing your upload, "
+                    "`s3_witness_put` automatically signs a `PUT /{bucket}` creation call, "
+                    "fires it, re-signs the shard `PUT` with a fresh timestamp, and retries "
+                    "once on its own.",
                     "**Non-Destructive `HEAD` Liveness Probes (`ping_rtt_ms`)**: During "
-                    "SWIM liveness ticks, a witness responds to a signed `HEAD /{bucket}` "
-                    "request (0 bytes transferred). Notice line 534 of `peer.rs`: status "
-                    "codes `200`, `204`, *and* `404` all count as alive—because a `404` "
-                    "proves the S3 endpoint is reachable and authenticated, and the "
-                    "bucket simply hasn't received its first auto-created shard yet!",
-                    "**Not Double-Sending the `host` Header**: `reqwest` automatically "
-                    "populates the HTTP `Host` header from the URL. Sending a duplicate "
-                    "`host` header causes strict S3 proxies to return `400 Bad Request`. "
-                    "Therefore `s3_witness_put`, `get_shard_raw`, and `ping_rtt_ms` all "
-                    "include `host` inside the SigV4 signature calculation while "
-                    "skipping `if k != \"host\"` when attaching headers onto `reqwest`.",
+                    "SWIM liveness ticks, a witness answers a signed `HEAD /{bucket}` call "
+                    "(0 bytes transferred). Check line 534 of `peer.rs`: status codes `200`, "
+                    "`204`, *and* `404` all count as alive! Why accept `404`? Because it "
+                    "proves the S3 server is reachable and your keys are valid, and the "
+                    "bucket just hasn't received its first auto-created shard yet.",
+                    "**Not Double-Sending the `host` Header**: `reqwest` fills in the HTTP "
+                    "`Host` header from the URL automatically. Adding a second `host` header "
+                    "makes strict S3 proxies reject the call with `400 Bad Request`. So "
+                    "`s3_witness_put`, `get_shard_raw`, and `ping_rtt_ms` include `host` "
+                    "inside the SigV4 calculation while skipping `if k != \"host\"` when "
+                    "copying headers onto `reqwest`.",
                     "**Sealed `witnesses.json` (`0o600`) & Redacted API Views**: Witness "
-                    "credentials are never written to plaintext JSON. `save_s3_witnesses` "
-                    "encrypts the entire `BTreeMap<String, S3WitnessConfig>` through "
+                    "keys never touch disk in plaintext. `save_s3_witnesses` seals the "
+                    "whole `BTreeMap<String, S3WitnessConfig>` through "
                     "`seal_secret_file(data_dir, &path, \"s3-witnesses\", &json)` using "
-                    "the `S3HIVE-SEALED-V2:` envelope from Chapter 5. Meanwhile, "
-                    "`GET /_fly/witnesses` maps every config into `S3WitnessView`, which "
-                    "drops `secret_key` completely and truncates `access_key` to its "
-                    "first 6 characters (`AKIA4X…`).",
+                    "Chapter 5's `S3HIVE-SEALED-V2:` envelope. Meanwhile, `GET /_fly/witnesses` "
+                    "converts every entry into an `S3WitnessView` that strips `secret_key` "
+                    "completely and trims `access_key` to its first 6 characters (`AKIA4X…`).",
                 ]
             ),
             code(
@@ -2395,15 +2635,19 @@ curl -X POST http://127.0.0.1:9000/_fly/witnesses \
             ),
             h2("The Quantitative Leap: Breaking the 2-Nine House-Fire Ceiling"),
             p(
-                "Let's plug real numbers into `compute_realistic_durability_report` "
-                "(`crates/s3-fly-core/src/durability.rs`) to see what attaching one or "
-                "more offsite Cloud Witnesses actually buys you—both in **correlated "
-                "annual durability** and in **Poisson-Binomial 24/7 read availability**."
+                "Before we plug numbers into the equations, let's translate 'nines' into "
+                "gut-level human odds. **2 nines** (99%) means roughly a 1-in-100 chance "
+                "of losing data in a given year (way too scary for baby photos!). **4 nines** "
+                "(99.99%) drops that to 1-in-10,000, a hundred times safer. **11 nines** "
+                "(99.999999999%) puts you right alongside enterprise cloud object stores."
             ),
             p(
-                "Recall how S3-Hive computes realistic effective durability across "
-                "`D = distinct_failure_domains` physical/cloud zones for an `RS(k, m)` "
-                "profile (`n = k + m`):"
+                "Let's run real topologies through `compute_realistic_durability_report` "
+                "(`crates/s3-fly-core/src/durability.rs`) to see how much attaching one "
+                "or two offsite Cloud Witnesses boosts both **correlated annual "
+                "durability** and **24/7 read availability**. For `D = distinct_failure_domains` "
+                "independent locations and an `RS(k, m)` profile (`n = k + m`), S3-Hive "
+                "caps realistic durability with an explicit correlated-failure floor:"
             ),
             eq(
                 "P<sub>loss,eff</sub> = max(P<sub>Markov,IID</sub>,&nbsp; P<sub>floor</sub>(D)), &nbsp;&nbsp;where&nbsp; "
@@ -2414,11 +2658,13 @@ curl -X POST http://127.0.0.1:9000/_fly/witnesses \
                 "Correlated-failure ceiling in durability.rs: adding independent offsite zones unlocks orders-of-magnitude higher effective nines.",
             ),
             p(
-                "Equally dramatic is the availability jump computed by S3-Hive's exact "
-                "**Poisson-Binomial dynamic program** (`durability.rs` lines 163–190), "
-                "which models heterogeneous device uptime probabilities "
-                "`u₁, u₂, …, uₙ` directly instead of pretending sleeping laptops behave "
-                "like 99.9%-uptime servers:"
+                "The availability jump is just as dramatic. Instead of pretending sleepy "
+                "laptops act like 99.9%-uptime rack servers, S3-Hive runs an exact "
+                "**Poisson-Binomial dynamic program** (`durability.rs` lines 163 to 190). "
+                "In plain English, it takes each device's real awake probability "
+                "`u₁, u₂, …, uₙ` and asks: *at any random hour of the night, what are "
+                "the odds that enough hosts are awake together to hand back at least `k` "
+                "shards?*"
             ),
             eq(
                 "A<sub>quorum</sub> = 1 &minus; &Sigma;<sub>f = n&minus;k+1</sub><sup>n</sup> P(exactly f of n hosts offline simultaneously), &nbsp;&nbsp; N<sub>avail</sub> = &minus;log<sub>10</sub>(1 &minus; A<sub>quorum</sub>)",
@@ -2438,7 +2684,7 @@ curl -X POST http://127.0.0.1:9000/_fly/witnesses \
                         "5 MacBooks in 1 house (`uptime = 0.72`)",
                         "1",
                         "~2.0 nines (house-fire ceiling!)",
-                        "86.2% (0.86 nines — stalls at night!)",
+                        "86.2% (0.86 nines: stalls at night!)",
                         "0 GB · $0.00 / mo",
                     ],
                     [
@@ -2460,57 +2706,55 @@ curl -X POST http://127.0.0.1:9000/_fly/witnesses \
                         "3 (≥ `k = 3`!)",
                         "**> 9.5 nines** (multi-site survival)",
                         "99.95% (3.3 nines)",
-                        "~667 GB · ~$4–$7 / mo",
+                        "~667 GB · ~$4 to $7 / mo",
                     ],
                     [
                         "Multi-home family swarm (3 houses) + **2 Cloud Witnesses** (B2 + Hetzner)",
                         "5 (`D = n`)",
-                        "**11–12.5 nines** (enterprise SLA!)",
+                        "**11 to 12.5 nines** (enterprise SLA!)",
                         "**> 99.999%** (> 5 nines)",
-                        "~667 GB · ~$4–$5 / mo",
+                        "~667 GB · ~$4 to $5 / mo",
                     ],
                 ],
             ),
             p(
-                "*Cost note*: With `RS(3, 2)` across 5 nodes, each individual witness "
-                "holds only `1 / k = 1/3` of the logical dataset (333 GB per 1 TB of "
-                "photos)—or with `RS(6, 4)` across 10 nodes, just `1 / 6 = 167 GB` per "
-                "1 TB! At Backblaze B2's $6/TB-month (~$0.006/GB) or Hetzner Object "
-                "Storage's ~€5/TB-month, a single witness protecting an entire 1 TB "
-                "family archive under `RS(6, 4)` costs roughly **$1.00 per month**, "
-                "and Cloudflare R2 charges **$0.00 egress** when you do recover after "
-                "a disaster."
+                "*Cost note*: Under `RS(3, 2)` across 5 nodes, each witness stores only "
+                "`1 / k = 1/3` of your dataset (333 GB per 1 TB of photos). Under "
+                "`RS(6, 4)` across 10 nodes, it drops to just `1 / 6 = 167 GB` per 1 TB! "
+                "At Backblaze B2's $6/TB-month (~$0.006/GB) or Hetzner Object Storage's "
+                "~€5/TB-month, one offsite witness guarding an entire 1 TB family archive "
+                "under `RS(6, 4)` runs about **$1.00 per month**. And Cloudflare R2 "
+                "charges **$0.00 egress** if you ever have to restore after a disaster."
             ),
             h3("Worked Example: A Midnight Private-Vault Read Under Sleeping Laptops"),
             p(
-                "To watch every mechanism in Part II click together like clockwork, "
-                "trace a real midnight scenario on a 5-node `RS(3, 2)` family colony "
-                "(1 always-on Mac mini at home, 3 MacBooks, and 1 Backblaze B2 Cloud "
-                "Witness in `zone = \"offsite-b2\"`). At 1:15 AM from a hotel room, "
-                "you open your MacBook Air to fetch `taxes/2026-return.pdf` from your "
-                "**Private Vault**:"
+                "Let's watch every piece of Part II click together in one real-world "
+                "moment. Suppose you run a 5-node `RS(3, 2)` family hive: 1 always-on "
+                "Mac mini at home, 3 MacBooks, and 1 Backblaze B2 Cloud Witness in "
+                "`zone = \"offsite-b2\"`. At 1:15 AM from a hotel room, you open your "
+                "MacBook Air to grab `taxes/2026-return.pdf` from your **Private Vault**:"
             ),
             bullets(
                 [
-                    "**1. Identity & Key Resolution**: Your MacBook Air loads its "
-                    "unsealed `vault.phrase` (Argon2id → `PersonalVaultKey`), verifies "
+                    "**1. Identity & Key Resolution**: Your MacBook Air unseals its local "
+                    "`vault.phrase` (Argon2id -> `PersonalVaultKey`), passes "
                     "`ViewerContext::can_view_object`, and decrypts `encrypted_key_b64` "
-                    "back to `taxes/2026-return.pdf` to reconstruct the exact stripe "
+                    "back to `taxes/2026-return.pdf` so it can rebuild the exact stripe "
                     "AAD `my-vault/taxes/2026-return.pdf/v1#s=0`.",
-                    "**2. Hedged Quorum Fanout**: Two of the family's three MacBooks "
-                    "have their lids closed at 1:15 AM. Your MacBook Air holds 1 shard "
-                    "locally (0.3 ms), dials the home Mac mini through two NATs over "
-                    "`iroh 1.6` QUIC (`s3-hive/p2p/2`, binary `postcard` frame + "
-                    "`PeerAuthKey` MAC) to collect Shard #2 (~24 ms), and fires a "
-                    "signed SigV4 `GET /hive-witness-shards/family/shards/ab/ab92...shard` "
-                    "to Backblaze B2 to collect Parity Shard #3 (~48 ms).",
-                    "**3. Zero-Knowledge Reconstruction**: All three shards pass "
-                    "BLAKE3 digest verification (`blake3_hex(&bytes) == expected_hash`). "
-                    "`erasure::decode` recovers the ciphertext stripe from 2 data + 1 "
-                    "parity shard, AES-256-GCM authenticates the tag and AAD, and your "
-                    "decrypted tax return opens in **under 55 milliseconds**—while "
-                    "Backblaze B2 still has no idea whether it just served a tax return, "
-                    "a baby video, or a Linux ISO!",
+                    "**2. Hedged Quorum Fanout**: Two of the family's three MacBooks are "
+                    "closed and asleep at 1:15 AM. Your MacBook Air reads Shard #1 right "
+                    "off its own disk (0.3 ms), dials the home Mac mini through two NATs "
+                    "over `iroh 1.6` QUIC (`s3-hive/p2p/2`, binary `postcard` frame + "
+                    "`PeerAuthKey` MAC) to grab Shard #2 (~24 ms), and fires a signed "
+                    "SigV4 `GET /hive-witness-shards/family/shards/ab/ab92...shard` to "
+                    "Backblaze B2 to pull Parity Shard #3 (~48 ms).",
+                    "**3. Zero-Knowledge Reconstruction**: All three shards pass BLAKE3 "
+                    "verification (`blake3_hex(&bytes) == expected_hash`). `erasure::decode` "
+                    "rebuilds the ciphertext stripe from 2 data shards plus 1 parity shard, "
+                    "AES-256-GCM verifies the tag and AAD, and your tax return opens on "
+                    "screen in **under 55 milliseconds**. Meanwhile, Backblaze B2 still "
+                    "hasn't the slightest clue whether it just handed you a tax return, "
+                    "a baby video, or a Linux ISO.",
                 ]
             ),
             table(
@@ -2556,43 +2800,68 @@ curl -X POST http://127.0.0.1:9000/_fly/witnesses \
             ),
             clever(
                 "Reciprocal Friend Witnesses: The Zero-Dollar Offsite Backup Pact",
-                "Look at the final row of Table 8-2: because S3-Hive itself exposes "
-                "an authentic AWS SigV4 S3 server, **your best friend's S3-Hive node "
-                "in another city can act as your `PeerBackend::S3Witness`—and your "
-                "Mac mini can act as theirs!** Neither friend can read the other's "
-                "files, filenames, or catalogs; each simply donates a bounded storage "
-                "quota (`storage_quota_bytes`) of encrypted `.shard` blobs in a "
-                "geographically separate failure domain for literally zero dollars "
-                "per month.",
+                "Check out the last row of Table 8-2. Because S3-Hive itself runs an "
+                "authentic AWS SigV4 S3 server, **your best friend's S3-Hive node in "
+                "another city can act as your `PeerBackend::S3Witness`, and your Mac "
+                "mini can act as theirs!**\n\n"
+                "Neither of you can read the other's files, filenames, or catalogs. "
+                "Each of you simply sets aside a capped slice of spare disk "
+                "(`storage_quota_bytes`) to hold encrypted `.shard` blobs in a separate "
+                "city for literally zero dollars a month.",
+            ),
+            h2("Quick Recap"),
+            bullets(
+                [
+                    "**Breaking the single-roof ceiling**: Even ten drives in one home "
+                    "cap out near ~2 nines against fire or theft, and sleeping laptops "
+                    "hurt nighttime read quorum. Adding one offsite witness jumps "
+                    "durability 100× to 4.0 nines (and 2 witnesses push past 9.5 nines).",
+                    "**Zero custom cloud servers**: `PeerBackend::S3Witness` talks straight "
+                    "to any commodity S3 bucket (B2, R2, AWS, Hetzner, MinIO, or a friend's "
+                    "S3-Hive) with `uptime_score = 0.999` and `base_afr = 0.005`, while "
+                    "latency-aware reads keep everyday traffic on your free local LAN.",
+                    "**Four-layer zero-knowledge guarantee**: `is_gossip_peer() == false` "
+                    "keeps catalogs and filenames off the witness completely, leaving only "
+                    "sub-quorum, content-addressed `.shard` blobs of AES-256-GCM ciphertext.",
+                    "**Pure-Rust AWS SigV4 & smooth operations**: ~110 lines of zero-unsafe "
+                    "Rust (`derive_sigv4_signing_key`, `sign_sigv4_headers`) handle both "
+                    "outbound witnesses and inbound S3 tools, complete with 404 auto-bucket "
+                    "creation, non-destructive `HEAD` probes, and `0o600` sealed `witnesses.json`.",
+                ]
             ),
             h2("Part II Retrospect: From Isolated Disks to a Zero-Knowledge Swarm"),
             p(
-                "Pause and look at the cryptographic and networking stack we have "
-                "assembled across Chapters 5 through 8. Every file enters one of three "
-                "strict lanes (`Common`, `PrivateVault`, `LocalOnly`). Private Vault "
-                "phrases carry 128 bits of bias-free OS entropy stretched through "
-                "memory-hard Argon2id (`16 MiB, t=2, p=1`), scrubbed on drop via "
-                "`ZeroizeOnDrop`, and sealed at rest in `0o600` AES-256-GCM host "
-                "keystores. Stripes are encrypted *before* Reed-Solomon sharding with "
-                "exact context-bound AAD, while filenames disappear behind "
-                "`vault/<24hex>.enc` aliases. Devices join Swarm Groups effortlessly "
-                "via `s3fly://join?...` magnet URIs or Argon2id passphrases, share "
-                "16 KiB Merkle-verified `MetadataTorrent` catalogs, welcome temporary "
-                "friends with airtight `PollinatorPass` badges, and slam the door on "
-                "stolen laptops via fresh-entropy `key_epoch` rotation. Bytes pierce "
-                "NATs over `iroh 1.6` QUIC using <1.02× binary `postcard` framing, "
-                "converge with zero-waste `CatalogDigest` delta gossip under ±120s "
-                "`X-Hive-Auth` MACs, and defeat house fires via zero-knowledge AWS "
-                "SigV4 Cloud Witnesses."
+                "Take a step back and look at what we've built together across Chapters "
+                "5 through 8. Every file enters one of three strict lanes (`Common`, "
+                "`PrivateVault`, `LocalOnly`). Private Vault phrases pack 128 bits of "
+                "bias-free OS entropy stretched through memory-hard Argon2id "
+                "(`16 MiB, t=2, p=1`), scrub themselves from RAM via `ZeroizeOnDrop`, "
+                "and lock down at rest inside `0o600` `S3HIVE-SEALED-V2:` host keystores."
             ),
             p(
-                "Yet a distributed organism is only as resilient as its **autonomous "
-                "metabolism** once the cluster has been running for months. Disks "
-                "silently flip bits, laptops age along the bathtub wear-out curve, "
-                "hot media goes viral across the LAN, and ransomware tries to wipe "
-                "buckets in milliseconds. In Part III, we step inside S3-Hive's "
-                "biological runtime—its Adaptive Immune System, Macrophage self-healing, "
-                "LEDBAT repair pacing, Youth Migration, and Neuro-Endocrine AI Cortex."
+                "Stripes get encrypted *before* Reed-Solomon sharding with exact "
+                "context-bound AAD, while private filenames disappear behind "
+                "`vault/<24hex>.enc` aliases. Devices join Swarm Groups with `s3fly://join?...` "
+                "magnet links or Argon2id passphrases, sync 16 KiB Merkle-verified "
+                "`MetadataTorrent` catalogs, welcome guests with tight `PollinatorPass` "
+                "badges, and lock out stolen laptops with fresh-entropy `key_epoch` "
+                "rotation."
+            ),
+            p(
+                "Down on the wire, packets pierce residential NATs over `iroh 1.6` QUIC "
+                "in <1.02× binary `postcard` frames, stay quiet via `CatalogDigest` "
+                "delta gossip under ±120s `X-Hive-Auth` MACs, and survive house fires "
+                "thanks to zero-knowledge AWS SigV4 Cloud Witnesses."
+            ),
+            p(
+                "Still, a living storage swarm is only as tough as its **autonomous "
+                "metabolism** once it's been running for months on end. Hard drives "
+                "quietly flip bits, older laptops wear down along the bathtub curve, "
+                "popular videos go viral on the home Wi-Fi, and ransomware tries to "
+                "wipe whole buckets in milliseconds. In Part III, we step inside "
+                "S3-Hive's biological runtime: its Adaptive Immune System, Macrophage "
+                "self-healing, LEDBAT repair pacing, Youth Migration, and Neuro-Endocrine "
+                "AI Cortex."
             ),
         ],
     }
