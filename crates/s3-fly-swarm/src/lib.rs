@@ -15,8 +15,8 @@ pub use browser::{
 };
 pub use folder_sync::{FolderSyncManager, FolderSyncReport, FolderSyncRule};
 pub use groups::{
-    DeviceBitfieldView, GroupOverview, GroupRegistry, GroupTorrentInspection, TorrentHandshakeReq,
-    TorrentHandshakeResp, TorrentSyncMsg,
+    DeviceBitfieldView, GroupOverview, GroupRegistry, GroupStorageBreakdown, GroupTorrentInspection,
+    TorrentHandshakeReq, TorrentHandshakeResp, TorrentSyncMsg,
 };
 pub use latency::{LatencyStats, LatencyTracker};
 pub use organism::{

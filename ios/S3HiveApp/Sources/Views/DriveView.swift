@@ -11,6 +11,11 @@ struct DriveView: View {
     @State private var previewData: Data?
     @State private var showPreviewSheet = false
     @State private var isUploading = false
+    @State private var showNewSpaceSheet = false
+    @State private var newSpaceName = ""
+    @State private var newSpaceHiveID = ""
+    @State private var newSpaceLane: StorageLane = .common
+    @FocusState private var spaceNameFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -43,12 +48,16 @@ struct DriveView: View {
                     }
                 }
 
-                // Space selector
-                if !engine.buckets.isEmpty {
-                    Section("Space") {
+                // Unified Space & Hive selector
+                Section {
+                    if !engine.buckets.isEmpty {
                         Picker("Active Space", selection: $engine.selectedBucket) {
                             ForEach(engine.buckets) { bucket in
-                                Text(bucket.name).tag(bucket.name)
+                                if let hive = engine.hiveName(forBucket: bucket.name) {
+                                    Text("\(bucket.name) · \(hive)").tag(bucket.name)
+                                } else {
+                                    Text("\(bucket.name) · This iPhone").tag(bucket.name)
+                                }
                             }
                         }
                         .onChange(of: engine.selectedBucket) { _, _ in
@@ -56,6 +65,17 @@ struct DriveView: View {
                             Task { await engine.refreshBrowse() }
                         }
                     }
+                    Button {
+                        newSpaceName = ""
+                        newSpaceHiveID = engine.groups.first?.id ?? ""
+                        newSpaceLane = engine.groups.isEmpty ? .localOnly : .common
+                        showNewSpaceSheet = true
+                    } label: {
+                        Label("New Space in a Hive", systemImage: "folder.badge.plus")
+                            .font(.subheadline)
+                    }
+                } header: {
+                    Text("Hive & Space")
                 }
 
                 // Folders
@@ -226,6 +246,68 @@ struct DriveView: View {
                     }
                 }
             }
+            .sheet(isPresented: $showNewSpaceSheet) {
+                NavigationStack {
+                    Form {
+                        Section("Space Name") {
+                            TextField("e.g. family-photos or work-docs", text: $newSpaceName)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.done)
+                                .focused($spaceNameFocused)
+                                .onSubmit { spaceNameFocused = false }
+                        }
+                        Section {
+                            Picker("Belongs to Hive", selection: $newSpaceHiveID) {
+                                ForEach(engine.groups) { grp in
+                                    Text(grp.name).tag(grp.id)
+                                }
+                                Text("This iPhone Only").tag("")
+                            }
+                            Picker("Privacy Lane", selection: $newSpaceLane) {
+                                ForEach(StorageLane.allCases) { lane in
+                                    Text(lane.title).tag(lane)
+                                }
+                            }
+                        } header: {
+                            Text("Where Should This Space Sync?")
+                        } footer: {
+                            Text("Spaces inside a Hive automatically encrypt and sync across every device in that Hive.")
+                        }
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .navigationTitle("New Space")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showNewSpaceSheet = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Create") {
+                                spaceNameFocused = false
+                                let chosenHive = newSpaceHiveID.isEmpty ? nil : newSpaceHiveID
+                                let chosenLane = chosenHive == nil ? .localOnly : newSpaceLane
+                                let name = newSpaceName
+                                showNewSpaceSheet = false
+                                Task {
+                                    await engine.createSpace(name: name, lane: chosenLane, hiveID: chosenHive)
+                                }
+                            }
+                            .disabled(newSpaceName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button {
+                                spaceNameFocused = false
+                            } label: {
+                                Label("Done", systemImage: "keyboard.chevron.compact.down")
+                                    .labelStyle(.titleAndIcon)
+                            }
+                        }
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 

@@ -88,6 +88,7 @@ pub struct S3FlyDesktopApp {
     pub show_new_folder: bool,
     pub show_new_space: bool,
     pub new_space_vis: StorageVisibility,
+    pub new_space_group_id: Option<String>,
     pub group_form_mode: GroupFormMode,
     pub search_open: bool,
     pub search_query: String,
@@ -166,6 +167,7 @@ impl S3FlyDesktopApp {
             show_new_folder: false,
             show_new_space: false,
             new_space_vis: StorageVisibility::Common,
+            new_space_group_id: groups.first().map(|g| g.group.id.clone()),
             group_form_mode: GroupFormMode::Create,
             search_open: false,
             search_query: String::new(),
@@ -615,6 +617,46 @@ impl S3FlyDesktopApp {
         .detach();
     }
 
+    pub fn action_open_new_space_in_hive(
+        &mut self,
+        group_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_tab = NavTab::Buckets;
+        self.show_new_space = true;
+        self.new_space_group_id = group_id.or_else(|| self.groups.first().map(|g| g.group.id.clone()));
+        if self.new_space_group_id.is_none() {
+            self.new_space_vis = StorageVisibility::LocalOnly;
+        } else if self.new_space_vis == StorageVisibility::LocalOnly {
+            self.new_space_vis = StorageVisibility::Common;
+        }
+        self.focus_input(ActiveInput::NewSpace, window, cx);
+    }
+
+    pub fn action_set_group_quota(
+        &mut self,
+        group_id: &str,
+        quota_bytes: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.core.set_group_quota_bytes(group_id, quota_bytes) {
+            Ok(ov) => {
+                let label = match ov.storage.quota_bytes {
+                    Some(b) => format_bytes(b),
+                    None => "Unlimited".to_string(),
+                };
+                self.set_toast(
+                    format!("Set storage cap for '{}' to {label}", ov.group.name),
+                    false,
+                );
+            }
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
     pub fn action_submit_new_space(&mut self, cx: &mut Context<Self>) {
         let raw = self.input_space.trim().to_string();
         if raw.is_empty() {
@@ -622,9 +664,18 @@ impl S3FlyDesktopApp {
             cx.notify();
             return;
         }
+        let target_gid = if self.new_space_vis == StorageVisibility::LocalOnly {
+            None
+        } else {
+            self.new_space_group_id.clone()
+        };
+        let hive_label = target_gid
+            .as_deref()
+            .and_then(|gid| self.groups.iter().find(|g| g.group.id == gid))
+            .map(|g| g.group.name.clone());
         match self
             .core
-            .create_bucket_with_visibility(&raw, self.new_space_vis)
+            .create_bucket_with_visibility(&raw, self.new_space_vis, target_gid.as_deref())
         {
             Ok(name) => {
                 self.selected_bucket = name.clone();
@@ -633,10 +684,10 @@ impl S3FlyDesktopApp {
                 self.input_space.clear();
                 self.show_new_space = false;
                 self.active_input = ActiveInput::None;
-                self.set_toast(
-                    format!("Created '{}' ({})", name, self.new_space_vis.label()),
-                    false,
-                );
+                let where_msg = hive_label
+                    .map(|h| format!("in Hive '{h}'"))
+                    .unwrap_or_else(|| "on This Mac only".to_string());
+                self.set_toast(format!("Created '{name}' {where_msg}"), false);
             }
             Err(e) => self.set_toast(e, true),
         }
@@ -1260,6 +1311,7 @@ impl S3FlyDesktopApp {
         .detach();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn action_add_group_device(&mut self, group_id: &str, cx: &mut Context<Self>) {
         let rx = self.core.spawn_add_group_device(group_id.to_string());
         self.set_toast("Connecting new device & syncing group pieces...", false);
@@ -1612,60 +1664,216 @@ impl S3FlyDesktopApp {
         }
 
         // Clean Title-Case Spaces list
-        let mut spaces_list = div().w_full().flex().flex_col().gap(px(2.0));
-        for (idx, b) in self.buckets.iter().enumerate() {
-            let active = self.active_tab == NavTab::Buckets && self.selected_bucket == b.name;
-            let bname = b.name.clone();
-            let pretty = humanize_space_name(&b.name);
-            let count = self.core.object_count_for_viewer(&b.name, &viewer);
-            spaces_list = spaces_list.child(
+        // Unified HIVES & SPACES tree (no confusing separate bucket vs. hive lists!)
+        let mut spaces_list = div().w_full().flex().flex_col().gap(px(6.0));
+        let mut rendered_buckets: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+
+        for (gidx, ov) in self.groups.iter().enumerate() {
+            let gid_add = ov.group.id.clone();
+            let dev_count = ov.group.devices.len();
+            let mut grp_col = div().w_full().flex().flex_col().gap(px(2.0)).child(
                 div()
-                    .id(SharedString::from(format!("ev-space-{idx}")))
-                    .cursor_pointer()
                     .w_full()
-                    .px_3()
-                    .py(px(7.0))
-                    .rounded(px(9.0))
-                    .bg(if active {
-                        rgb(LIGHT_WELL)
-                    } else {
-                        rgb(LIGHT_SIDEBAR)
-                    })
-                    .hover(|s| s.bg(rgb(LIGHT_WELL)))
+                    .px_2()
+                    .py(px(4.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action_select_bucket(&bname, "", cx);
-                    }))
                     .child(
                         div()
+                            .id(SharedString::from(format!("ev-hive-hdr-{gidx}")))
+                            .cursor_pointer()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(rgb(if active {
-                                LIGHT_INK_PRIMARY
-                            } else {
-                                LIGHT_INK_SECONDARY
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_tab = NavTab::Groups;
+                                this.refresh();
+                                cx.notify();
                             }))
-                            .child(pretty),
+                            .child(
+                                div()
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(rgb(APPLE_AMBER_DOT)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .child(ov.group.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(rgb(LIGHT_INK_MUTED))
+                                    .child(format!("{dev_count}d")),
+                            ),
                     )
                     .child(
                         div()
-                            .flex_shrink_0()
+                            .id(SharedString::from(format!("ev-hive-plus-{gidx}")))
+                            .cursor_pointer()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(5.0))
+                            .hover(|s| s.bg(rgb(LIGHT_WELL)))
                             .text_xs()
-                            .text_color(rgb(LIGHT_INK_MUTED))
-                            .child(format!("{count}")),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(APPLE_BLUE))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.action_open_new_space_in_hive(Some(gid_add.clone()), window, cx);
+                            }))
+                            .child("+"),
                     ),
             );
+
+            for (bidx, bname_ref) in ov.group.buckets.iter().enumerate() {
+                rendered_buckets.insert(bname_ref.clone());
+                let active =
+                    self.active_tab == NavTab::Buckets && self.selected_bucket == *bname_ref;
+                let bname = bname_ref.clone();
+                let pretty = humanize_space_name(bname_ref);
+                let count = self.core.object_count_for_viewer(bname_ref, &viewer);
+                grp_col = grp_col.child(
+                    div()
+                        .id(SharedString::from(format!("ev-hsp-{gidx}-{bidx}")))
+                        .cursor_pointer()
+                        .w_full()
+                        .pl(px(22.0))
+                        .pr_3()
+                        .py(px(6.0))
+                        .rounded(px(9.0))
+                        .bg(if active {
+                            rgb(LIGHT_WELL)
+                        } else {
+                            rgb(LIGHT_SIDEBAR)
+                        })
+                        .hover(|s| s.bg(rgb(LIGHT_WELL)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_select_bucket(&bname, "", cx);
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(rgb(if active {
+                                    LIGHT_INK_PRIMARY
+                                } else {
+                                    LIGHT_INK_SECONDARY
+                                }))
+                                .child(pretty),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(rgb(LIGHT_INK_MUTED))
+                                .child(format!("{count}")),
+                        ),
+                );
+            }
+            spaces_list = spaces_list.child(grp_col);
+        }
+
+        // Any local/unattached spaces cleanly grouped at the bottom
+        let local_only_buckets: Vec<&BucketConfig> = self
+            .buckets
+            .iter()
+            .filter(|b| !rendered_buckets.contains(&b.name))
+            .collect();
+        if !local_only_buckets.is_empty() {
+            let mut loc_col = div().w_full().flex().flex_col().gap(px(2.0)).child(
+                div()
+                    .w_full()
+                    .px_2()
+                    .pt_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(LIGHT_INK_MUTED))
+                    .child("THIS MAC ONLY"),
+            );
+            for (idx, b) in local_only_buckets.iter().enumerate() {
+                let active = self.active_tab == NavTab::Buckets && self.selected_bucket == b.name;
+                let bname = b.name.clone();
+                let pretty = humanize_space_name(&b.name);
+                let count = self.core.object_count_for_viewer(&b.name, &viewer);
+                loc_col = loc_col.child(
+                    div()
+                        .id(SharedString::from(format!("ev-loc-sp-{idx}")))
+                        .cursor_pointer()
+                        .w_full()
+                        .pl(px(16.0))
+                        .pr_3()
+                        .py(px(6.0))
+                        .rounded(px(9.0))
+                        .bg(if active {
+                            rgb(LIGHT_WELL)
+                        } else {
+                            rgb(LIGHT_SIDEBAR)
+                        })
+                        .hover(|s| s.bg(rgb(LIGHT_WELL)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_select_bucket(&bname, "", cx);
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(rgb(if active {
+                                    LIGHT_INK_PRIMARY
+                                } else {
+                                    LIGHT_INK_SECONDARY
+                                }))
+                                .child(pretty),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(rgb(LIGHT_INK_MUTED))
+                                .child(format!("{count}")),
+                        ),
+                );
+            }
+            spaces_list = spaces_list.child(loc_col);
         }
 
         // Bottom Apple Protection Pill
@@ -1787,7 +1995,7 @@ impl S3FlyDesktopApp {
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(LIGHT_INK_MUTED))
-                                            .child("SPACES"),
+                                            .child("HIVES & SPACES"),
                                     )
                                     .child(
                                         div()
@@ -2182,124 +2390,40 @@ impl S3FlyDesktopApp {
     // =========================================================================
 
     fn render_left_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut spaces_list = div().flex().flex_col().gap(px(3.0));
         let viewer = self.current_viewer();
-        for (idx, b) in self.buckets.iter().enumerate() {
-            let active = self.active_tab == NavTab::Buckets && self.selected_bucket == b.name;
-            let bname = b.name.clone();
-            let count = self.core.object_count_for_viewer(&b.name, &viewer);
+        // Unified HIVES & SPACES tree (no separate S3 Buckets vs Swarm Groups split!)
+        let mut unified_tree = div().flex().flex_col().gap(px(8.0));
+        let mut seen_buckets: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-            spaces_list = spaces_list.child(
+        for (gidx, ov) in self.groups.iter().enumerate() {
+            let gid_add = ov.group.id.clone();
+            let used_lbl = format_bytes(ov.storage.total_local_bytes);
+            let mut hive_sec = div().flex().flex_col().gap(px(2.0)).child(
                 div()
-                    .id(SharedString::from(format!("rail-space-{idx}")))
-                    .cursor_pointer()
-                    .px_3()
-                    .py(px(7.0))
-                    .rounded(px(9.0))
-                    .bg(if active {
-                        rgba(TINT_BLUE_BG)
-                    } else {
-                        rgba(0x00000000)
-                    })
-                    .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
-                    .border_1()
-                    .border_color(if active {
-                        rgba(TINT_BLUE_BD)
-                    } else {
-                        rgba(0x00000000)
-                    })
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .flex_shrink_0()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action_select_bucket(&bname, "", cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .w(px(7.0))
-                                    .h(px(7.0))
-                                    .rounded(px(3.0))
-                                    .bg(rgb(match b.visibility {
-                                        StorageVisibility::PrivateVault => ACCENT_VIOLET,
-                                        StorageVisibility::LocalOnly => INK_MUTED,
-                                        StorageVisibility::Common => {
-                                            if active { ACCENT_BLUE } else { ACCENT_EMERALD }
-                                        }
-                                    }))
-                                    .flex_shrink_0(),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
-                                    .child(if self.is_tech() {
-                                        b.name.clone()
-                                    } else {
-                                        humanize_space_name(&b.name)
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(INK_MUTED))
-                            .flex_shrink_0()
-                            .child(format!("{count}")),
-                    ),
-            );
-        }
-
-        let mut groups_list = div().flex().flex_col().gap(px(3.0));
-        for (idx, ov) in self.groups.iter().enumerate() {
-            let active = self.active_tab == NavTab::Groups;
-            let primary_bucket = ov.group.buckets.first().cloned();
-            groups_list = groups_list.child(
-                div()
-                    .id(SharedString::from(format!("rail-grp-{idx}")))
-                    .cursor_pointer()
-                    .px_3()
-                    .py(px(7.0))
-                    .rounded(px(9.0))
+                    .px_2()
+                    .py(px(4.0))
+                    .rounded(px(8.0))
                     .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .flex_shrink_0()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(b) = &primary_bucket {
-                            this.selected_bucket = b.clone();
-                        }
-                        this.active_tab = NavTab::Groups;
-                        this.refresh();
-                        cx.notify();
-                    }))
+                    .gap_2()
                     .child(
                         div()
+                            .id(SharedString::from(format!("rail-hive-{gidx}")))
+                            .cursor_pointer()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .flex_1()
-                            .min_w_0()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_tab = NavTab::Groups;
+                                this.refresh();
+                                cx.notify();
+                            }))
                             .child(
                                 div()
                                     .w(px(7.0))
@@ -2313,19 +2437,182 @@ impl S3FlyDesktopApp {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_sm()
-                                    .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK_PRIMARY))
                                     .child(ov.group.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_MUTED))
+                                    .flex_shrink_0()
+                                    .child(format!("{}d · {used_lbl}", ov.group.devices.len())),
                             ),
                     )
                     .child(
                         div()
+                            .id(SharedString::from(format!("rail-hive-plus-{gidx}")))
+                            .cursor_pointer()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(5.0))
+                            .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
                             .text_xs()
-                            .text_color(rgb(INK_MUTED))
-                            .flex_shrink_0()
-                            .child(format!("{}d", ov.group.devices.len())),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(ACCENT_BLUE))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.action_open_new_space_in_hive(Some(gid_add.clone()), window, cx);
+                            }))
+                            .child("+"),
                     ),
             );
+
+            for (bidx, bname_ref) in ov.group.buckets.iter().enumerate() {
+                seen_buckets.insert(bname_ref.clone());
+                let active =
+                    self.active_tab == NavTab::Buckets && self.selected_bucket == *bname_ref;
+                let bname = bname_ref.clone();
+                let count = self.core.object_count_for_viewer(bname_ref, &viewer);
+                let vis = self
+                    .buckets
+                    .iter()
+                    .find(|b| &b.name == bname_ref)
+                    .map(|b| b.visibility)
+                    .unwrap_or(StorageVisibility::Common);
+                hive_sec = hive_sec.child(
+                    div()
+                        .id(SharedString::from(format!("rail-hsp-{gidx}-{bidx}")))
+                        .cursor_pointer()
+                        .pl(px(20.0))
+                        .pr_3()
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(if active {
+                            rgba(TINT_BLUE_BG)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
+                        .border_1()
+                        .border_color(if active {
+                            rgba(TINT_BLUE_BD)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_select_bucket(&bname, "", cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded(px(2.0))
+                                        .bg(rgb(match vis {
+                                            StorageVisibility::PrivateVault => ACCENT_VIOLET,
+                                            StorageVisibility::LocalOnly => INK_MUTED,
+                                            StorageVisibility::Common => {
+                                                if active { ACCENT_BLUE } else { ACCENT_EMERALD }
+                                            }
+                                        }))
+                                        .flex_shrink_0(),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(if active {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
+                                        .child(if self.is_tech() {
+                                            bname_ref.clone()
+                                        } else {
+                                            humanize_space_name(bname_ref)
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(INK_MUTED))
+                                .flex_shrink_0()
+                                .child(format!("{count}")),
+                        ),
+                );
+            }
+            unified_tree = unified_tree.child(hive_sec);
+        }
+
+        let unattached: Vec<&BucketConfig> = self
+            .buckets
+            .iter()
+            .filter(|b| !seen_buckets.contains(&b.name))
+            .collect();
+        if !unattached.is_empty() {
+            let mut loc_sec = div().flex().flex_col().gap(px(2.0)).child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK_MUTED))
+                    .child("THIS MAC ONLY"),
+            );
+            for (idx, b) in unattached.iter().enumerate() {
+                let active = self.active_tab == NavTab::Buckets && self.selected_bucket == b.name;
+                let bname = b.name.clone();
+                let count = self.core.object_count_for_viewer(&b.name, &viewer);
+                loc_sec = loc_sec.child(
+                    div()
+                        .id(SharedString::from(format!("rail-loc-{idx}")))
+                        .cursor_pointer()
+                        .pl(px(16.0))
+                        .pr_3()
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(if active { rgba(TINT_BLUE_BG) } else { rgba(0x00000000) })
+                        .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_select_bucket(&bname, "", cx);
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(if active { INK_PRIMARY } else { INK_SECONDARY }))
+                                .child(if self.is_tech() {
+                                    b.name.clone()
+                                } else {
+                                    humanize_space_name(&b.name)
+                                }),
+                        )
+                        .child(div().text_xs().text_color(rgb(INK_MUTED)).child(format!("{count}"))),
+                );
+            }
+            unified_tree = unified_tree.child(loc_sec);
         }
 
         // Bottom status card (calm plain English in Everyday; full telemetry in Standard/Pro)
@@ -2605,7 +2892,7 @@ impl S3FlyDesktopApp {
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .gap_1()
+                .gap_2()
                 .child(
                     div()
                         .px_2()
@@ -2619,13 +2906,7 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(INK_MUTED))
-                                .child(if ev {
-                                    "FOLDERS"
-                                } else if self.is_tech() {
-                                    "S3 BUCKETS"
-                                } else {
-                                    "SPACES"
-                                }),
+                                .child("HIVES & SPACES"),
                         )
                         .child(
                             div()
@@ -2638,61 +2919,17 @@ impl S3FlyDesktopApp {
                                 .text_xs()
                                 .text_color(rgb(ACCENT_BLUE))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.active_tab = NavTab::Buckets;
-                                    this.show_new_space = !this.show_new_space;
-                                    if this.show_new_space {
-                                        this.focus_input(ActiveInput::NewSpace, window, cx);
-                                    } else {
-                                        cx.notify();
-                                    }
+                                    this.action_open_new_space_in_hive(
+                                        this.new_space_group_id.clone(),
+                                        window,
+                                        cx,
+                                    );
                                 }))
-                                .child("+ New"),
+                                .child("+ Space"),
                         ),
                 )
-                .child(spaces_list),
+                .child(unified_tree),
         );
-
-        if !ev {
-            rail_scroll = rail_scroll.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .px_2()
-                            .pb_1()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK_MUTED))
-                                    .child("SWARM GROUPS"),
-                            )
-                            .child(
-                                div()
-                                    .id("rail-new-grp")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py(px(2.0))
-                                    .rounded(px(6.0))
-                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                    .text_xs()
-                                    .text_color(rgb(ACCENT_HONEY))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.action_create_group(cx);
-                                    }))
-                                    .child("+ New"),
-                            ),
-                    )
-                    .child(groups_list),
-            );
-        }
 
         div()
             .flex()

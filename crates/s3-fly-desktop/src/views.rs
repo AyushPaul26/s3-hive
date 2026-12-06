@@ -402,6 +402,60 @@ impl S3FlyDesktopApp {
 
         // Collapsible Create New Space bar (triggered by "+ New" in left rail)
         if self.show_new_space {
+            let mut hive_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_MUTED))
+                        .child("Belongs to Hive:"),
+                );
+            for (hidx, ov) in self.groups.iter().enumerate() {
+                let gid = ov.group.id.clone();
+                let sel = self.new_space_vis != StorageVisibility::LocalOnly
+                    && self.new_space_group_id.as_deref() == Some(gid.as_str());
+                hive_row = hive_row.child(
+                    div()
+                        .id(SharedString::from(format!("ns-hive-{hidx}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.new_space_group_id = Some(gid.clone());
+                            if this.new_space_vis == StorageVisibility::LocalOnly {
+                                this.new_space_vis = StorageVisibility::Common;
+                            }
+                            cx.notify();
+                        }))
+                        .child(if sel {
+                            soft_chip(ov.group.name.clone(), TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                        } else {
+                            neutral_chip(ov.group.name.clone())
+                        }),
+                );
+            }
+            let loc_sel = self.new_space_vis == StorageVisibility::LocalOnly
+                || self.new_space_group_id.is_none();
+            hive_row = hive_row.child(
+                div()
+                    .id("ns-hive-local")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.new_space_group_id = None;
+                        this.new_space_vis = StorageVisibility::LocalOnly;
+                        cx.notify();
+                    }))
+                    .child(if loc_sel {
+                        soft_chip("This Mac Only", TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE)
+                    } else {
+                        neutral_chip("This Mac Only")
+                    }),
+            );
+
             page = page.child(
                 glass_panel()
                     .px_5()
@@ -420,7 +474,7 @@ impl S3FlyDesktopApp {
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(INK_PRIMARY))
-                                    .child("Create New Storage Space"),
+                                    .child("Create New Space / S3 Bucket"),
                             )
                             .child(
                                 div()
@@ -435,12 +489,15 @@ impl S3FlyDesktopApp {
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.new_space_vis = StorageVisibility::Common;
+                                                if this.new_space_group_id.is_none() {
+                                                    this.new_space_group_id = this.groups.first().map(|g| g.group.id.clone());
+                                                }
                                                 cx.notify();
                                             }))
                                             .child(if self.new_space_vis == StorageVisibility::Common {
-                                                soft_chip("Common (Group)", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
+                                                soft_chip("Shared in Hive", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
                                             } else {
-                                                neutral_chip("Common (Group)")
+                                                neutral_chip("Shared in Hive")
                                             }),
                                     )
                                     .child(
@@ -449,6 +506,9 @@ impl S3FlyDesktopApp {
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.new_space_vis = StorageVisibility::PrivateVault;
+                                                if this.new_space_group_id.is_none() {
+                                                    this.new_space_group_id = this.groups.first().map(|g| g.group.id.clone());
+                                                }
                                                 cx.notify();
                                             }))
                                             .child(if self.new_space_vis == StorageVisibility::PrivateVault {
@@ -463,6 +523,7 @@ impl S3FlyDesktopApp {
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.new_space_vis = StorageVisibility::LocalOnly;
+                                                this.new_space_group_id = None;
                                                 cx.notify();
                                             }))
                                             .child(if self.new_space_vis == StorageVisibility::LocalOnly {
@@ -473,6 +534,7 @@ impl S3FlyDesktopApp {
                                     ),
                             ),
                     )
+                    .child(hive_row)
                     .child(
                         div()
                             .flex()
@@ -2292,9 +2354,135 @@ impl S3FlyDesktopApp {
         );
         page = page.child(form_card);
 
+        // Visual Summary Card: This Mac's Storage Breakdown Across ALL Hives (Apple Storage style!)
+        let sum_my: u64 = self.groups.iter().map(|o| o.storage.my_data_bytes).sum();
+        let sum_others: u64 = self.groups.iter().map(|o| o.storage.others_data_bytes).sum();
+        let sum_parity: u64 = self.groups.iter().map(|o| o.storage.parity_and_meta_bytes).sum();
+        let sum_total: u64 = sum_my.saturating_add(sum_others).saturating_add(sum_parity);
+        let sum_quota: u64 = self
+            .groups
+            .iter()
+            .filter_map(|o| o.storage.quota_bytes)
+            .sum();
+        let denom_all = if sum_quota > sum_total {
+            sum_quota as f32
+        } else {
+            sum_total.max(1) as f32
+        };
+        let all_my_frac = (sum_my as f32 / denom_all).clamp(0.0, 1.0);
+        let all_oth_frac = (sum_others as f32 / denom_all).clamp(0.0, (1.0 - all_my_frac).max(0.0));
+        let all_par_frac = (sum_parity as f32 / denom_all).clamp(0.0, (1.0 - all_my_frac - all_oth_frac).max(0.0));
+
+        page = page.child(
+            glass_panel()
+                .p_5()
+                .gap_4()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child("This Mac's Storage Across All Hives"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child("See exactly how much disk holds your own files vs. shards hosted for other people, and cap each Hive independently."),
+                                ),
+                        )
+                        .child(soft_chip(
+                            format!(
+                                "{} used across {} Hive(s)",
+                                format_bytes(sum_total),
+                                self.groups.len()
+                            ),
+                            TINT_BLUE_BG,
+                            TINT_BLUE_BD,
+                            ACCENT_BLUE,
+                        )),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(12.0))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(rgb(SURFACE_WELL))
+                        .flex()
+                        .flex_row()
+                        .child(div().h_full().w(gpui::relative(all_my_frac)).bg(rgb(ACCENT_BLUE)))
+                        .child(div().h_full().w(gpui::relative(all_oth_frac)).bg(rgb(ACCENT_VIOLET)))
+                        .child(div().h_full().w(gpui::relative(all_par_frac)).bg(rgb(ACCENT_HONEY))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_4()
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(px(9.0)).h(px(9.0)).rounded_full().bg(rgb(ACCENT_BLUE)))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!("My Data: {}", format_bytes(sum_my))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(px(9.0)).h(px(9.0)).rounded_full().bg(rgb(ACCENT_VIOLET)))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!("Hosted for Others: {}", format_bytes(sum_others))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(px(9.0)).h(px(9.0)).rounded_full().bg(rgb(ACCENT_HONEY)))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!("Parity & Metadata: {}", format_bytes(sum_parity))),
+                                ),
+                        ),
+                ),
+        );
+
         for (gidx, ov) in self.groups.iter().enumerate() {
             let g = &ov.group;
-            let gid_add = g.id.clone();
+            let gid_space = g.id.clone();
             let gid_sync = g.id.clone();
             let magnet_copy = ov.magnet_uri.clone();
             let primary_bucket = g
@@ -2303,188 +2491,331 @@ impl S3FlyDesktopApp {
                 .cloned()
                 .unwrap_or_else(|| self.selected_bucket.clone());
             let b_open = primary_bucket.clone();
-            let short_info = &g.metadata_torrent.metadata_info_hash
-                [..12.min(g.metadata_torrent.metadata_info_hash.len())];
+            let st = &ov.storage;
+            let bar_denom = st
+                .quota_bytes
+                .filter(|&q| q > 0)
+                .unwrap_or_else(|| st.total_local_bytes.max(1)) as f32;
+            let my_frac = (st.my_data_bytes as f32 / bar_denom).clamp(0.0, 1.0);
+            let oth_frac = (st.others_data_bytes as f32 / bar_denom).clamp(0.0, (1.0 - my_frac).max(0.0));
+            let par_frac = (st.parity_and_meta_bytes as f32 / bar_denom)
+                .clamp(0.0, (1.0 - my_frac - oth_frac).max(0.0));
+            let cap_lbl = st
+                .quota_bytes
+                .map(format_bytes)
+                .unwrap_or_else(|| "Unlimited".to_string());
 
-            let mut card = glass_panel().p_5().gap_4().child(
+            let mut spaces_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_MUTED))
+                        .child("Spaces in this Hive:"),
+                );
+            for (sidx, bname_ref) in g.buckets.iter().enumerate() {
+                let bclick = bname_ref.clone();
+                spaces_row = spaces_row.child(
+                    div()
+                        .id(SharedString::from(format!("grp-sp-{gidx}-{sidx}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_select_bucket(&bclick, "", cx);
+                        }))
+                        .child(soft_chip(
+                            if tech {
+                                bname_ref.clone()
+                            } else {
+                                humanize_space_name(bname_ref)
+                            },
+                            TINT_BLUE_BG,
+                            TINT_BLUE_BD,
+                            ACCENT_BLUE,
+                        )),
+                );
+            }
+            let gid_sp_chip = gid_space.clone();
+            spaces_row = spaces_row.child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .flex_1()
-                            .min_w_0()
-                            .child(render_3d_layered_badge("GRP", 0xfbbf24, 0xe879f9))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.0))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .text_base()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(rgb(INK_PRIMARY))
-                                                    .whitespace_nowrap()
-                                                    .child(g.name.clone()),
-                                            )
-                                            .child(soft_chip(
-                                                format!("Seeding {:.0}%", ov.local_seed_percent),
-                                                TINT_GREEN_BG,
-                                                TINT_GREEN_BD,
-                                                ACCENT_EMERALD,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .text_xs()
-                                            .text_color(rgb(INK_MUTED))
-                                            .child(if tech {
-                                                format!(
-                                                    "info_hash:{short_info}.. · rev #{} · {} meta + {} object pieces",
-                                                    g.metadata_torrent.revision,
-                                                    ov.metadata_pieces,
-                                                    ov.object_pieces
-                                                )
-                                            } else {
-                                                format!(
-                                                    "Space '{}' · {} connected device(s)",
-                                                    primary_bucket,
-                                                    g.devices.len()
-                                                )
-                                            }),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .flex_shrink_0()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("grp-open-{gidx}")))
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py(px(6.0))
-                                    .rounded(px(8.0))
-                                    .bg(rgba(GLASS_BTN_BG))
-                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                    .border_1()
-                                    .border_color(rgba(RIM_SUBTLE))
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(INK_PRIMARY))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.selected_bucket = b_open.clone();
-                                        this.active_tab = NavTab::Buckets;
-                                        this.refresh();
-                                        cx.notify();
-                                    }))
-                                    .child("Open Files"),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("grp-dev-{gidx}")))
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py(px(6.0))
-                                    .rounded(px(8.0))
-                                    .bg(rgba(GLASS_BTN_BG))
-                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                    .border_1()
-                                    .border_color(rgba(RIM_SUBTLE))
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(INK_SECONDARY))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_add_group_device(&gid_add, cx);
-                                    }))
-                                    .child("+ Add Device"),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("grp-sync-{gidx}")))
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py(px(6.0))
-                                    .rounded(px(8.0))
-                                    .bg(rgba(TINT_CYAN_BG))
-                                    .hover(|s| s.bg(rgba(TINT_CYAN_BD)))
-                                    .border_1()
-                                    .border_color(rgba(TINT_CYAN_BD))
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(ACCENT_CYAN))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_sync_group(&gid_sync, cx);
-                                    }))
-                                    .child("Sync"),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("grp-copy-{gidx}")))
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py(px(6.0))
-                                    .rounded(px(8.0))
-                                    .bg(rgba(TINT_GOLD_BG))
-                                    .hover(|s| s.bg(rgba(TINT_GOLD_BD)))
-                                    .border_1()
-                                    .border_color(rgba(TINT_GOLD_BD))
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(ACCENT_HONEY))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_copy_text(
-                                            magnet_copy.clone(),
-                                            "Copied s3fly:// group invite link to clipboard",
-                                            cx,
-                                        );
-                                    }))
-                                    .child("Copy Invite Link"),
-                            ),
-                    ),
+                    .id(SharedString::from(format!("grp-addsp-{gidx}")))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.action_open_new_space_in_hive(Some(gid_sp_chip.clone()), window, cx);
+                    }))
+                    .child(neutral_chip("+ New Space")),
             );
 
-            if tech {
-                card = card.child(
+            let mut quota_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_MUTED))
+                        .child("My storage cap for this Hive:"),
+                );
+            let presets: [(&str, Option<u64>); 5] = [
+                ("5 GB", Some(5 * 1024 * 1024 * 1024)),
+                ("25 GB", Some(25 * 1024 * 1024 * 1024)),
+                ("100 GB", Some(100 * 1024 * 1024 * 1024)),
+                ("500 GB", Some(500 * 1024 * 1024 * 1024)),
+                ("Unlimited", None),
+            ];
+            for (qidx, (qlbl, qval)) in presets.iter().enumerate() {
+                let is_sel = st.quota_bytes == *qval;
+                let gid_q = g.id.clone();
+                let qbytes = *qval;
+                quota_row = quota_row.child(
+                    div()
+                        .id(SharedString::from(format!("grp-quota-{gidx}-{qidx}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_set_group_quota(&gid_q, qbytes, cx);
+                        }))
+                        .child(if is_sel {
+                            soft_chip(*qlbl, TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY)
+                        } else {
+                            neutral_chip(*qlbl)
+                        }),
+                );
+            }
+
+            let mut card = glass_panel()
+                .p_5()
+                .gap_4()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
+                                .flex_1()
+                                .min_w_0()
+                                .child(render_3d_layered_badge("HIVE", 0xfbbf24, 0x3b82f6))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.0))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_base()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(rgb(INK_PRIMARY))
+                                                        .whitespace_nowrap()
+                                                        .child(g.name.clone()),
+                                                )
+                                                .child(soft_chip(
+                                                    format!(
+                                                        "{} device{}",
+                                                        g.devices.len(),
+                                                        if g.devices.len() == 1 { "" } else { "s" }
+                                                    ),
+                                                    TINT_GREEN_BG,
+                                                    TINT_GREEN_BD,
+                                                    ACCENT_EMERALD,
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .text_xs()
+                                                .text_color(rgb(INK_MUTED))
+                                                .child(format!(
+                                                    "{} used on this Mac · Cap: {cap_lbl} · {:.0}% synced",
+                                                    format_bytes(st.total_local_bytes),
+                                                    ov.local_seed_percent
+                                                )),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-open-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(6.0))
+                                        .rounded(px(8.0))
+                                        .bg(rgba(GLASS_BTN_BG))
+                                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                        .border_1()
+                                        .border_color(rgba(RIM_SUBTLE))
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_bucket = b_open.clone();
+                                            this.active_tab = NavTab::Buckets;
+                                            this.refresh();
+                                            cx.notify();
+                                        }))
+                                        .child("Open Files"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-sync-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(6.0))
+                                        .rounded(px(8.0))
+                                        .bg(rgba(TINT_CYAN_BG))
+                                        .hover(|s| s.bg(rgba(TINT_CYAN_BD)))
+                                        .border_1()
+                                        .border_color(rgba(TINT_CYAN_BD))
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(ACCENT_CYAN))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_sync_group(&gid_sync, cx);
+                                        }))
+                                        .child("Sync"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-copy-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(6.0))
+                                        .rounded(px(8.0))
+                                        .bg(rgba(TINT_GOLD_BG))
+                                        .hover(|s| s.bg(rgba(TINT_GOLD_BD)))
+                                        .border_1()
+                                        .border_color(rgba(TINT_GOLD_BD))
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(ACCENT_HONEY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_copy_text(
+                                                magnet_copy.clone(),
+                                                "Copied s3fly:// Hive invite link to clipboard",
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Copy Invite Link"),
+                                ),
+                        ),
+                )
+                // Per-Hive Visual Storage Breakdown Bar (My Data vs Hosted for Others vs Parity)
+                .child(
                     div()
                         .w_full()
-                        .flex_shrink_0()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(8.0))
+                        .px_4()
+                        .py_3()
+                        .rounded(px(12.0))
                         .bg(rgb(SURFACE_WELL))
                         .border_1()
                         .border_color(rgba(RIM_SUBTLE))
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(INK_MUTED))
-                        .child(ov.magnet_uri.clone()),
-                );
-            }
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(10.0))
+                                .rounded_full()
+                                .overflow_hidden()
+                                .bg(rgba(GLASS_BTN_BG))
+                                .flex()
+                                .flex_row()
+                                .child(div().h_full().w(gpui::relative(my_frac)).bg(rgb(ACCENT_BLUE)))
+                                .child(div().h_full().w(gpui::relative(oth_frac)).bg(rgb(ACCENT_VIOLET)))
+                                .child(div().h_full().w(gpui::relative(par_frac)).bg(rgb(ACCENT_HONEY))),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .gap_4()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(ACCENT_BLUE))
+                                                .child(format!(
+                                                    "My data: {} ({} files)",
+                                                    format_bytes(st.my_data_bytes),
+                                                    st.my_file_count
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(ACCENT_VIOLET))
+                                                .child(format!(
+                                                    "For others: {} ({} files)",
+                                                    format_bytes(st.others_data_bytes),
+                                                    st.others_file_count
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(ACCENT_HONEY))
+                                                .child(format!(
+                                                    "Parity & meta: {}",
+                                                    format_bytes(st.parity_and_meta_bytes)
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!(
+                                            "{} / {cap_lbl}",
+                                            format_bytes(st.total_local_bytes)
+                                        )),
+                                ),
+                        )
+                        .child(quota_row),
+                )
+                .child(spaces_row);
 
             let mut dev_list = div().flex().flex_col().flex_shrink_0().gap_2().w_full();
             for dev in g.devices.values() {

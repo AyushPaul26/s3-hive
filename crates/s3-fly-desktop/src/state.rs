@@ -347,12 +347,30 @@ impl DesktopCore {
         &mut self,
         raw_name: &str,
         vis: StorageVisibility,
+        group_id: Option<&str>,
     ) -> Result<String, String> {
         let slug = s3_fly_core::slugify_bucket(raw_name);
         self.next_bucket_seq += 1;
+        let cfg = self
+            .hive
+            .create_bucket_with_visibility(&slug, vis, group_id)
+            .map_err(|e| e.to_string())?;
+        if let Some(gid) = cfg.owner_group_id.clone() {
+            let hive_bg = Arc::clone(&self.hive);
+            self.rt.spawn(async move {
+                let _ = hive_bg.announce_and_discover_group_dht(&gid).await;
+            });
+        }
+        Ok(cfg.name)
+    }
+
+    pub fn set_group_quota_bytes(
+        &self,
+        group_id: &str,
+        quota_bytes: Option<u64>,
+    ) -> Result<GroupOverview, String> {
         self.hive
-            .create_bucket_with_visibility(&slug, vis, None)
-            .map(|c| c.name)
+            .set_group_quota_bytes(group_id, quota_bytes)
             .map_err(|e| e.to_string())
     }
 

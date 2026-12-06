@@ -115,6 +115,17 @@ struct HiveDeviceProfile: Codable, Hashable {
     let battery_percent: Int?
 }
 
+struct HiveGroupStorage: Codable, Hashable {
+    let my_data_bytes: UInt64
+    let others_data_bytes: UInt64
+    let parity_and_meta_bytes: UInt64
+    let total_local_bytes: UInt64
+    let my_file_count: Int?
+    let others_file_count: Int?
+    let quota_bytes: UInt64?
+    let quota_used_percent: Double?
+}
+
 struct HiveGroupItem: Identifiable, Codable, Hashable {
     let id: String
     let name: String
@@ -122,6 +133,7 @@ struct HiveGroupItem: Identifiable, Codable, Hashable {
     let total_devices: Int?
     let buckets: [String]?
     let magnet_uri: String?
+    let storage: HiveGroupStorage?
 }
 
 struct HiveSnapshotItem: Identifiable, Codable, Hashable {

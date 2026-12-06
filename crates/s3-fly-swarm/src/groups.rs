@@ -43,6 +43,30 @@ pub struct TorrentSyncMsg {
     pub join_proof: String,
 }
 
+/// Per-Hive local storage accounting on THIS device: cleanly separates your own files from
+/// encrypted shards hosted for other people/devices, plus parity/metadata overhead and quota cap!
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GroupStorageBreakdown {
+    /// Physical shard bytes stored on THIS device for objects uploaded/owned by YOU.
+    pub my_data_bytes: u64,
+    /// Physical shard bytes stored on THIS device hosted for OTHER people / devices in this Hive.
+    pub others_data_bytes: u64,
+    /// Reed-Solomon/LRC parity + metadata torrent bytes stored on THIS device for this Hive.
+    pub parity_and_meta_bytes: u64,
+    /// Total local disk bytes consumed by this Hive (`my + others + parity_and_meta`).
+    pub total_local_bytes: u64,
+    /// Logical file size of your objects in this Hive.
+    pub my_logical_bytes: u64,
+    /// Logical file size of other people's objects in this Hive.
+    pub others_logical_bytes: u64,
+    pub my_file_count: usize,
+    pub others_file_count: usize,
+    /// Configured storage cap this device allocates to this Hive (`None` = unlimited).
+    pub quota_bytes: Option<u64>,
+    /// Percentage of `quota_bytes` currently used (`0.0` when unlimited).
+    pub quota_used_percent: f64,
+}
+
 /// Summary view of a group returned by `/_fly/groups` and consumed by the Desktop App.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupOverview {
@@ -53,6 +77,8 @@ pub struct GroupOverview {
     pub object_pieces: usize,
     pub local_seed_percent: f64,
     pub rarest_piece_replicas: usize,
+    #[serde(default)]
+    pub storage: GroupStorageBreakdown,
 }
 
 /// Detailed BitTorrent inspection view of a group's metadata torrent & piece availability.
@@ -250,10 +276,110 @@ impl GroupRegistry {
         (meta_pieces, obj_pieces.into_iter().collect())
     }
 
+    /// Compute exact per-Hive local disk accounting: your data vs. other people's data vs. parity.
+    pub fn compute_storage_breakdown(
+        group: &SwarmGroup,
+        full_catalog: &CatalogSnapshot,
+        local_device_id: &str,
+        local_bee_id: Option<&str>,
+    ) -> GroupStorageBreakdown {
+        let mut out = GroupStorageBreakdown {
+            quota_bytes: group.local_quota_bytes,
+            ..Default::default()
+        };
+        let local_have = group
+            .devices
+            .get(local_device_id)
+            .map(|d| &d.have_pieces);
+
+        for bname in &group.buckets {
+            let Some(objs) = full_catalog.objects.get(bname) else {
+                continue;
+            };
+            for versions in objs.values() {
+                for v in versions {
+                    if !v.is_latest || v.is_delete_marker || !v.storage_scope.replicates_to_group() {
+                        continue;
+                    }
+                    let is_mine = if v.uploaded_by_id.is_empty() {
+                        true
+                    } else if let Some(bid) = local_bee_id {
+                        v.uploaded_by_id == bid || v.uploaded_by_id == local_device_id
+                    } else {
+                        v.uploaded_by_id == local_device_id
+                    };
+
+                    if is_mine {
+                        out.my_file_count += 1;
+                        out.my_logical_bytes = out.my_logical_bytes.saturating_add(v.size);
+                    } else {
+                        out.others_file_count += 1;
+                        out.others_logical_bytes = out.others_logical_bytes.saturating_add(v.size);
+                    }
+
+                    // Count actual physical shard bytes held on THIS device
+                    let all_shards: Vec<&s3_fly_core::ShardDescriptor> = if !v.stripes.is_empty() {
+                        v.stripes.iter().flat_map(|s| s.shards.iter()).collect()
+                    } else {
+                        v.shards.iter().collect()
+                    };
+
+                    for sh in all_shards {
+                        let held_locally = sh.assigned_nodes.iter().any(|n| n == local_device_id)
+                            || local_have.is_some_and(|h| h.contains(&sh.blake3_hash));
+                        if !held_locally {
+                            continue;
+                        }
+                        let sz = sh.size as u64;
+                        if sh.is_parity {
+                            out.parity_and_meta_bytes = out.parity_and_meta_bytes.saturating_add(sz);
+                        } else if is_mine {
+                            out.my_data_bytes = out.my_data_bytes.saturating_add(sz);
+                        } else {
+                            out.others_data_bytes = out.others_data_bytes.saturating_add(sz);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Include metadata torrent overhead held locally
+        out.parity_and_meta_bytes = out
+            .parity_and_meta_bytes
+            .saturating_add(group.metadata_torrent.total_bytes as u64);
+        out.total_local_bytes = out
+            .my_data_bytes
+            .saturating_add(out.others_data_bytes)
+            .saturating_add(out.parity_and_meta_bytes);
+
+        if let Some(q) = out.quota_bytes.filter(|&q| q > 0) {
+            out.quota_used_percent = ((out.total_local_bytes as f64 / q as f64) * 100.0).min(100.0);
+        }
+        out
+    }
+
     pub fn build_overview(
         group: &SwarmGroup,
         full_catalog: &CatalogSnapshot,
         local_device_id: &str,
+        tracker_url: &str,
+        local_iroh_id: Option<&str>,
+    ) -> GroupOverview {
+        Self::build_overview_with_owner(
+            group,
+            full_catalog,
+            local_device_id,
+            None,
+            tracker_url,
+            local_iroh_id,
+        )
+    }
+
+    pub fn build_overview_with_owner(
+        group: &SwarmGroup,
+        full_catalog: &CatalogSnapshot,
+        local_device_id: &str,
+        local_bee_id: Option<&str>,
         tracker_url: &str,
         local_iroh_id: Option<&str>,
     ) -> GroupOverview {
@@ -270,6 +396,8 @@ impl GroupRegistry {
             .unwrap_or(0.0);
         let rarest = rarest_first_pieces(&all_pieces, &group.devices);
         let rarest_piece_replicas = rarest.first().map(|(_, c)| *c).unwrap_or(0);
+        let storage =
+            Self::compute_storage_breakdown(group, full_catalog, local_device_id, local_bee_id);
 
         GroupOverview {
             magnet_uri: group.magnet_with_iroh(tracker_url, local_iroh_id).to_uri(),
@@ -279,6 +407,7 @@ impl GroupRegistry {
             object_pieces: obj_pieces.len(),
             local_seed_percent,
             rarest_piece_replicas,
+            storage,
         }
     }
 

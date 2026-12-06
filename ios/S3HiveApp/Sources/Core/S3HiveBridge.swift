@@ -449,6 +449,75 @@ final class HiveEngine: ObservableObject {
         errorBanner = "Embedded Rust core not loaded"
     }
 
+    func hiveName(forBucket bucket: String) -> String? {
+        groups.first(where: { ($0.buckets ?? []).contains(bucket) })?.name
+    }
+
+    func createSpace(name: String, lane: StorageLane, hiveID: String?) async {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        self.errorBanner = nil
+        self.isSyncing = true
+        self.statusBanner = "Creating space '\(clean)'..."
+        defer { self.isSyncing = false }
+        let vis = lane.rawValue
+        let gid = (lane == .localOnly) ? "" : (hiveID ?? "")
+        #if canImport(S3HiveFFI)
+        if let h = rustHandle {
+            let raw = await Task.detached { () -> String in
+                clean.withCString { cn in
+                    vis.withCString { cv in
+                        gid.withCString { cg in
+                            Self.consumeCString(s3hive_create_bucket_in_hive(h.raw, cn, cv, cg))
+                        }
+                    }
+                }
+            }.value
+            if raw.contains("\"ok\":true") {
+                await refreshAll()
+                let slug = clean.lowercased().replacingOccurrences(of: " ", with: "-")
+                if buckets.contains(where: { $0.name == slug }) {
+                    selectedBucket = slug
+                } else if let last = buckets.last {
+                    selectedBucket = last.name
+                }
+                await refreshBrowse()
+                let hiveLbl = groups.first(where: { $0.id == gid })?.name
+                statusBanner = hiveLbl != nil
+                    ? "Created '\(selectedBucket)' in Hive '\(hiveLbl!)'"
+                    : "Created '\(selectedBucket)' on This iPhone"
+            } else {
+                errorBanner = extractEnvelopeError(raw) ?? "Could not create space"
+            }
+            return
+        }
+        #endif
+        errorBanner = "Embedded Rust core not loaded"
+    }
+
+    func setGroupQuota(groupID: String, quotaGB: Int) async {
+        self.errorBanner = nil
+        let quotaMB = UInt64(max(0, quotaGB)) * 1024
+        #if canImport(S3HiveFFI)
+        if let h = rustHandle {
+            let raw = await Task.detached { () -> String in
+                groupID.withCString { cg in
+                    Self.consumeCString(s3hive_set_group_quota(h.raw, cg, quotaMB))
+                }
+            }.value
+            if raw.contains("\"ok\":true") {
+                await refreshAll()
+                statusBanner = quotaGB == 0
+                    ? "Set Hive storage cap to Unlimited"
+                    : "Set Hive storage cap to \(quotaGB) GB"
+            } else {
+                errorBanner = extractEnvelopeError(raw) ?? "Failed to update Hive quota"
+            }
+            return
+        }
+        #endif
+    }
+
     func syncAllGroupsNow() async {
         self.errorBanner = nil
         self.isSyncing = true

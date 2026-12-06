@@ -1214,27 +1214,53 @@ function renderChrome() {
     }).join('');
   }
 
-  // Rail spaces
-  document.getElementById('rail-spaces-label').textContent = S.tech ? 'S3 BUCKETS' : 'SPACES';
+  // Unified HIVES & SPACES sidebar (no confusing split between Buckets and Swarm Groups!)
+  document.getElementById('rail-spaces-label').textContent = 'HIVES & SPACES';
   document.getElementById('rail-new-space-btn').style.display = pol ? 'none' : 'inline';
-  document.getElementById('rail-groups-section').style.display = (pol || ev) ? 'none' : 'block';
-  document.getElementById('rail-spaces').innerHTML = S.buckets.map(b => {
-    const active = S.tab === 'files' && S.bucket === b.name;
-    const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--cyan)' : 'var(--emerald)');
-    const label = S.tech ? b.name : humanizeName(b.name);
-    return `<div class="rail-item ${active?'active':''}" onclick="selectBucket('${esc(b.name)}','')">
-      <div class="rail-item-left">${ev ? '' : `<span class="dot dot-sq" style="background:${dotCol}"></span>`}<span class="rail-name">${esc(label)}</span></div>
-      <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count}</span>
-    </div>`;
-  }).join('');
+  document.getElementById('rail-groups-section').style.display = 'none';
 
-  // Rail groups (Standard / Pro)
-  document.getElementById('rail-groups').innerHTML = S.groups.map(ov => `
-    <div class="rail-item ${S.tab==='groups'?'active':''}" onclick="setTab('groups')">
-      <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><span class="rail-name">${esc(ov.group.name)}</span></div>
-      <span class="tnum" style="font-size:11px;color:var(--ink-3)">${Object.keys(ov.group.devices).length}d</span>
-    </div>
-  `).join('');
+  const seenBuckets = new Set();
+  const bucketMap = Object.fromEntries(S.buckets.map(b => [b.name, b]));
+  let railHtml = '';
+  for (const ov of (S.groups || [])) {
+    const g = ov.group;
+    const devs = Object.keys(g.devices || {}).length;
+    const used = fmtBytes(ov.storage?.total_local_bytes || 0);
+    railHtml += `<div style="margin-bottom:8px">
+      <div class="rail-item ${S.tab==='groups'?'active':''}" style="padding:5px 8px" onclick="setTab('groups')">
+        <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><span class="rail-name" style="font-weight:600">${esc(g.name)}</span></div>
+        <div class="row" style="gap:4px">
+          <span class="tnum" style="font-size:10.5px;color:var(--ink-3)">${devs}d · ${used}</span>
+          ${pol ? '' : `<button style="color:var(--blue);font-weight:700;font-size:12px;padding:0 4px" title="New Space in ${esc(g.name)}" onclick="event.stopPropagation();openCreateSpaceModal('${esc(g.id)}')">+</button>`}
+        </div>
+      </div>`;
+    for (const bname of (g.buckets || [])) {
+      seenBuckets.add(bname);
+      const b = bucketMap[bname] || { name: bname, visibility: 'common', object_count: 0 };
+      const active = S.tab === 'files' && S.bucket === b.name;
+      const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--cyan)' : 'var(--emerald)');
+      const label = S.tech ? b.name : humanizeName(b.name);
+      railHtml += `<div class="rail-item ${active?'active':''}" style="padding-left:22px" onclick="selectBucket('${esc(b.name)}','')">
+        <div class="rail-item-left">${ev ? '' : `<span class="dot dot-sq" style="background:${dotCol}"></span>`}<span class="rail-name">${esc(label)}</span></div>
+        <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count || 0}</span>
+      </div>`;
+    }
+    railHtml += `</div>`;
+  }
+  const localOnly = S.buckets.filter(b => !seenBuckets.has(b.name));
+  if (localOnly.length) {
+    railHtml += `<div style="margin-top:6px"><div class="rail-hdr" style="padding:2px 8px"><span>THIS DEVICE ONLY</span></div>`;
+    for (const b of localOnly) {
+      const active = S.tab === 'files' && S.bucket === b.name;
+      const label = S.tech ? b.name : humanizeName(b.name);
+      railHtml += `<div class="rail-item ${active?'active':''}" style="padding-left:16px" onclick="selectBucket('${esc(b.name)}','')">
+        <div class="rail-item-left"><span class="rail-name">${esc(label)}</span></div>
+        <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count || 0}</span>
+      </div>`;
+    }
+    railHtml += `</div>`;
+  }
+  document.getElementById('rail-spaces').innerHTML = railHtml;
 
   if (S.status) {
     const st = S.status;
@@ -2183,49 +2209,100 @@ function renderGroupsView() {
       <div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Open on iPhone / Android (PWA installable): <strong style="color:var(--ink-2)">${esc(p.lan_web_ui_url || location.href)}</strong></div>
     </div>
 
+    ${(() => {
+      const sumMy = S.groups.reduce((a, o) => a + (o.storage?.my_data_bytes || 0), 0);
+      const sumOth = S.groups.reduce((a, o) => a + (o.storage?.others_data_bytes || 0), 0);
+      const sumPar = S.groups.reduce((a, o) => a + (o.storage?.parity_and_meta_bytes || 0), 0);
+      const sumTot = sumMy + sumOth + sumPar;
+      const sumQuota = S.groups.reduce((a, o) => a + (o.storage?.quota_bytes || 0), 0);
+      const denom = Math.max(sumQuota > sumTot ? sumQuota : sumTot, 1);
+      const pMy = Math.min(100, (sumMy / denom) * 100);
+      const pOth = Math.min(100 - pMy, (sumOth / denom) * 100);
+      const pPar = Math.min(100 - pMy - pOth, (sumPar / denom) * 100);
+      return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
+        <div class="row-between">
+          <div>
+            <strong style="font-size:15px">This Computer's Storage Across All Hives</strong>
+            <div style="font-size:12px;color:var(--ink-3);margin-top:2px">See how much disk holds your own files vs. encrypted shards hosted for other people, and cap each Hive independently.</div>
+          </div>
+          <span class="chip chip-blue">${fmtBytes(sumTot)} across ${S.groups.length} Hive(s)</span>
+        </div>
+        <div style="height:12px;border-radius:999px;background:var(--well);overflow:hidden;display:flex">
+          <div style="width:${pMy.toFixed(2)}%;background:var(--blue)"></div>
+          <div style="width:${pOth.toFixed(2)}%;background:var(--violet)"></div>
+          <div style="width:${pPar.toFixed(2)}%;background:var(--honey)"></div>
+        </div>
+        <div class="row" style="gap:16px;font-size:12px;flex-wrap:wrap">
+          <span><span class="dot" style="background:var(--blue);display:inline-block;margin-right:6px"></span>My Data: <strong>${fmtBytes(sumMy)}</strong></span>
+          <span><span class="dot" style="background:var(--violet);display:inline-block;margin-right:6px"></span>Hosted for Others: <strong>${fmtBytes(sumOth)}</strong></span>
+          <span><span class="dot" style="background:var(--honey);display:inline-block;margin-right:6px"></span>Parity &amp; Meta: <strong>${fmtBytes(sumPar)}</strong></span>
+        </div>
+      </div>`;
+    })()}
+
     ${S.groups.map(ov => {
       const g = ov.group;
       const devs = Object.values(g.devices);
+      const st = ov.storage || { my_data_bytes: 0, others_data_bytes: 0, parity_and_meta_bytes: 0, total_local_bytes: 0, my_file_count: 0, others_file_count: 0, quota_bytes: null };
+      const denom = Math.max(st.quota_bytes || st.total_local_bytes || 1, 1);
+      const pMy = Math.min(100, (st.my_data_bytes / denom) * 100);
+      const pOth = Math.min(100 - pMy, (st.others_data_bytes / denom) * 100);
+      const pPar = Math.min(100 - pMy - pOth, (st.parity_and_meta_bytes / denom) * 100);
+      const capLbl = st.quota_bytes ? fmtBytes(st.quota_bytes) : 'Unlimited';
+      const qPresets = [['5 GB', 5*1024**3], ['25 GB', 25*1024**3], ['100 GB', 100*1024**3], ['500 GB', 500*1024**3], ['Unlimited', null]];
       return `<div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
         <div class="row-between">
           <div class="row" style="gap:12px">
-            ${badgeHtml('GRP','#fbbf24','#e879f9')}
+            ${badgeHtml('HIVE','#fbbf24','#3b82f6')}
             <div>
               <div class="row">
                 <strong style="font-size:15px">${esc(g.name)}</strong>
-                <span class="chip chip-green">Seeding ${ov.local_seed_percent.toFixed(0)}%</span>
-                <span class="chip chip-violet">Key Epoch #${g.key_epoch || 1}</span>
-                ${(g.revoked_devices && g.revoked_devices.length) ? `<span class="chip chip-red">${g.revoked_devices.length} Revoked</span>` : ''}
+                <span class="chip chip-green">${devs.length} device(s)</span>
+                <span class="chip">${fmtBytes(st.total_local_bytes)} / ${capLbl}</span>
               </div>
-              <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Spaces: ${esc(g.buckets.join(', '))} · ${devs.length} device(s) · rev #${g.metadata_torrent.revision}</div>
+              <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">Spaces: ${g.buckets.map(b => `<a href="javascript:void(0)" style="color:var(--blue);font-weight:600;margin-right:8px" onclick="selectBucket('${esc(b)}','')">${esc(S.tech ? b : humanizeName(b))}</a>`).join('')} <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="openCreateSpaceModal('${esc(g.id)}')">+ Space</button></div>
             </div>
           </div>
           <div class="row">
             <button class="btn btn-sm" onclick="selectBucket('${esc(g.buckets[0]||S.bucket)}','')">Open Files</button>
-            <button class="btn btn-sm" onclick="addSimDevice('${esc(g.id)}')">+ Add Device</button>
             <button class="btn btn-cyan btn-sm" onclick="syncGroup('${esc(g.id)}')">Sync</button>
-            <button class="btn btn-gold btn-sm" onclick="navigator.clipboard?.writeText('${esc(ov.magnet_uri)}');toast('Copied s3fly:// internet invite link!')">Copy Invite Link</button>
+            <button class="btn btn-gold btn-sm" onclick="navigator.clipboard?.writeText('${esc(ov.magnet_uri)}');toast('Copied s3fly:// Hive invite link!')">Copy Invite Link</button>
           </div>
         </div>
-        <div class="code-well">${esc(ov.magnet_uri)}</div>
+        <div style="padding:12px 14px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;flex-direction:column;gap:9px">
+          <div style="height:10px;border-radius:999px;background:rgba(128,128,128,0.16);overflow:hidden;display:flex">
+            <div style="width:${pMy.toFixed(2)}%;background:var(--blue)"></div>
+            <div style="width:${pOth.toFixed(2)}%;background:var(--violet)"></div>
+            <div style="width:${pPar.toFixed(2)}%;background:var(--honey)"></div>
+          </div>
+          <div class="row-between" style="font-size:11.5px;flex-wrap:wrap;gap:8px">
+            <div class="row" style="gap:14px;flex-wrap:wrap">
+              <span style="color:var(--blue)">My data: <strong>${fmtBytes(st.my_data_bytes)}</strong> (${st.my_file_count} files)</span>
+              <span style="color:var(--violet)">For others: <strong>${fmtBytes(st.others_data_bytes)}</strong> (${st.others_file_count} files)</span>
+              <span style="color:var(--honey)">Parity &amp; meta: <strong>${fmtBytes(st.parity_and_meta_bytes)}</strong></span>
+            </div>
+            <strong>${fmtBytes(st.total_local_bytes)} / ${capLbl}</strong>
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap;font-size:11.5px">
+            <span style="color:var(--ink-3)">My storage cap for this Hive:</span>
+            ${qPresets.map(([lbl, val]) => `<button class="btn btn-sm ${st.quota_bytes === val ? 'btn-gold' : ''}" style="padding:3px 9px;font-size:11px" onclick="setGroupQuota('${esc(g.id)}', ${val === null ? 'null' : val})">${lbl}</button>`).join('')}
+          </div>
+        </div>
         <div style="display:flex;flex-direction:column;gap:8px">
           ${devs.map(d => {
             const pct = ov.total_pieces ? Math.min(100, Math.round((d.have_pieces.length / ov.total_pieces)*100)) : 100;
-            const wt = Math.round(deviceWeight(d.device_profile) * 100);
-            return `<div style="padding:11px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
-              <div class="row-between" style="margin-bottom:6px">
+            return `<div style="padding:10px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
+              <div class="row-between">
                 <div class="row">
                   <span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>
                   <strong>${deviceIcon(d.device_profile?.device_class)} ${esc(d.device_name)}</strong>
                   <span class="chip">${esc(d.transport || (d.is_local?'local':'peer'))}</span>
-                  <span class="chip chip-gold">Weight ${wt}%</span>
                 </div>
                 <div class="row">
-                  <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% Seeding (${d.have_pieces.length}/${ov.total_pieces} pieces)</span>
-                  ${!d.is_local ? `<button class="btn btn-sm btn-red" onclick="revokeGroupMember('${esc(g.id)}','${esc(d.device_id)}','${esc(d.device_name)}')">Revoke &amp; Rotate</button>` : ''}
+                  <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% synced</span>
+                  ${!d.is_local ? `<button class="btn btn-sm btn-red" onclick="revokeGroupMember('${esc(g.id)}','${esc(d.device_id)}','${esc(d.device_name)}')">Revoke</button>` : ''}
                 </div>
               </div>
-              <div class="meter"><div class="meter-fill" style="width:${pct}%;background:${pct>=99?'var(--emerald)':'var(--honey)'}"></div></div>
             </div>`;
           }).join('')}
         </div>
@@ -3018,11 +3095,20 @@ async function runSearch(q) {
   document.getElementById('search-results').innerHTML = html;
 }
 
-function openCreateSpaceModal() {
-  document.getElementById('new-space-group').innerHTML = S.groups.map(ov => `<option value="${esc(ov.group.id)}">${esc(ov.group.name)}</option>`).join('') || '<option value="">Default Group</option>';
+function openCreateSpaceModal(preselectGroupId = '') {
+  const sel = document.getElementById('new-space-group');
+  sel.innerHTML =
+    S.groups.map(ov => `<option value="${esc(ov.group.id)}">${esc(ov.group.name)}</option>`).join('') +
+    '<option value="">This Computer Only (No Hive)</option>';
+  if (preselectGroupId) sel.value = preselectGroupId;
   document.getElementById('new-space-name').value = '';
   document.getElementById('modal-space').classList.add('open');
   document.getElementById('new-space-name').focus();
+}
+async function setGroupQuota(groupId, quotaBytes) {
+  const ov = await apiPost(`/_fly/groups/${encodeURIComponent(groupId)}/quota`, { quota_bytes: quotaBytes });
+  toast(`Storage cap for '${ov.group.name}' set to ${quotaBytes ? fmtBytes(quotaBytes) : 'Unlimited'}`);
+  await refreshAll(false);
 }
 async function submitCreateSpace() {
   const name = document.getElementById('new-space-name').value.trim();

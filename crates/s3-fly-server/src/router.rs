@@ -151,6 +151,10 @@ pub fn build_router_with_options(
         .route("/_fly/groups/{id}/sync", post(fly_sync_group))
         .route("/_fly/groups/{id}/devices", post(fly_add_group_device))
         .route("/_fly/groups/{id}/revoke", post(fly_revoke_group_device))
+        .route(
+            "/_fly/groups/{id}/quota",
+            put(fly_set_group_quota).post(fly_set_group_quota),
+        )
         // S3-Hive v3: Constrained Optimizer, Interactive Availability Simulator, WORM Snapshots,
         // Dynamic Storage Roles, Shamir Threshold Vault Recovery, PoR Audits & Deterministic Lab
         .route("/_fly/v3/status", get(fly_v3_status))
@@ -1668,6 +1672,26 @@ async fn fly_sync_group(State(state): State<AppState>, Path(id): Path<String>) -
 }
 
 #[derive(Deserialize)]
+struct SetGroupQuotaReq {
+    quota_bytes: Option<u64>,
+}
+
+async fn fly_set_group_quota(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<SetGroupQuotaReq>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.hive.set_group_quota_bytes(&id, req.quota_bytes) {
+        Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
+        Err(e) => s3_err_response(e, "/_fly/groups/quota"),
+    }
+}
+
+#[derive(Deserialize)]
 struct AddDeviceReq {
     device_name: String,
 }
@@ -2144,7 +2168,15 @@ async fn fly_create_bucket(
         .hive
         .create_bucket_with_visibility(&slug, vis, req.group_id.as_deref())
     {
-        Ok(cfg) => (StatusCode::OK, Json(cfg)).into_response(),
+        Ok(cfg) => {
+            if let Some(gid) = cfg.owner_group_id.clone() {
+                let hive_bg = state.hive.clone();
+                tokio::spawn(async move {
+                    let _ = hive_bg.announce_and_discover_group_dht(&gid).await;
+                });
+            }
+            (StatusCode::OK, Json(cfg)).into_response()
+        }
         Err(e) => s3_err_response(e, "/_fly/buckets"),
     }
 }

@@ -250,6 +250,9 @@ pub struct SwarmGroup {
     pub devices: BTreeMap<String, GroupDevice>,
     /// Latest BitTorrent-style Metadata Torrent descriptor for this group.
     pub metadata_torrent: MetadataTorrent,
+    /// Optional per-Hive storage cap contributed by THIS device (`None` = unlimited).
+    #[serde(default)]
+    pub local_quota_bytes: Option<u64>,
 }
 
 impl SwarmGroup {
@@ -342,6 +345,7 @@ impl SwarmGroup {
             buckets: vec![default_bucket],
             devices,
             metadata_torrent: empty_torrent,
+            local_quota_bytes: None,
         }
     }
 

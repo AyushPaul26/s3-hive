@@ -41,6 +41,17 @@ char *s3hive_create_bucket(
     const char *name,
     const char *visibility
 );
+char *s3hive_create_bucket_in_hive(
+    S3HiveHandle *handle,
+    const char *name,
+    const char *visibility,
+    const char *group_id
+);
+char *s3hive_set_group_quota(
+    S3HiveHandle *handle,
+    const char *group_id,
+    uint64_t quota_mb
+);
 char *s3hive_browse_json(
     S3HiveHandle *handle,
     const char *bucket,

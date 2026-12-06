@@ -287,61 +287,119 @@ impl S3FlyDesktopApp {
 
         // Inline New Space Sheet
         if self.show_new_space {
-            page = page.child(
-                light_sheet().p_4().child(
+            let mut hive_picker = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
                     div()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_3()
-                        .child(self.render_light_input_field(
-                            "ev-new-space-input",
-                            ActiveInput::NewSpace,
-                            &self.input_space,
-                            "New space name (e.g. Family Albums)…",
-                            false,
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .id("ev-create-space-confirm")
-                                .cursor_pointer()
-                                .flex_shrink_0()
-                                .px_4()
-                                .py(px(9.0))
-                                .rounded_full()
-                                .bg(rgb(APPLE_BLUE))
-                                .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .whitespace_nowrap()
-                                .text_color(rgb(0xffffff))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.action_submit_new_space(cx);
-                                }))
-                                .child("Create"),
-                        )
-                        .child(
-                            div()
-                                .id("ev-create-space-cancel")
-                                .cursor_pointer()
-                                .flex_shrink_0()
-                                .px_3()
-                                .py(px(9.0))
-                                .rounded_full()
-                                .bg(rgb(LIGHT_WELL))
-                                .text_xs()
-                                .whitespace_nowrap()
-                                .text_color(rgb(LIGHT_INK_SECONDARY))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_new_space = false;
-                                    this.active_input = ActiveInput::None;
-                                    cx.notify();
-                                }))
-                                .child("Cancel"),
-                        ),
-                ),
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(LIGHT_INK_MUTED))
+                        .child("Belongs to Hive:"),
+                );
+            for (hidx, ov) in self.groups.iter().enumerate() {
+                let gid = ov.group.id.clone();
+                let selected = self.new_space_vis != StorageVisibility::LocalOnly
+                    && self.new_space_group_id.as_deref() == Some(gid.as_str());
+                hive_picker = hive_picker.child(
+                    div()
+                        .id(SharedString::from(format!("ev-ns-hive-{hidx}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.new_space_group_id = Some(gid.clone());
+                            if this.new_space_vis == StorageVisibility::LocalOnly {
+                                this.new_space_vis = StorageVisibility::Common;
+                            }
+                            cx.notify();
+                        }))
+                        .child(if selected {
+                            light_pill(ov.group.name.clone(), APPLE_BLUE_TINT, APPLE_BLUE)
+                        } else {
+                            light_pill(ov.group.name.clone(), LIGHT_WELL, LIGHT_INK_SECONDARY)
+                        }),
+                );
+            }
+            let local_sel = self.new_space_vis == StorageVisibility::LocalOnly
+                || self.new_space_group_id.is_none();
+            hive_picker = hive_picker.child(
+                div()
+                    .id("ev-ns-hive-local")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.new_space_group_id = None;
+                        this.new_space_vis = StorageVisibility::LocalOnly;
+                        cx.notify();
+                    }))
+                    .child(if local_sel {
+                        light_pill("This Mac Only", APPLE_BLUE_TINT, APPLE_BLUE)
+                    } else {
+                        light_pill("This Mac Only", LIGHT_WELL, LIGHT_INK_SECONDARY)
+                    }),
+            );
+
+            page = page.child(
+                light_sheet()
+                    .p_4()
+                    .gap_3()
+                    .child(hive_picker)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .child(self.render_light_input_field(
+                                "ev-new-space-input",
+                                ActiveInput::NewSpace,
+                                &self.input_space,
+                                "New space name (e.g. Photos, Backups, Work)…",
+                                false,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .id("ev-create-space-confirm")
+                                    .cursor_pointer()
+                                    .flex_shrink_0()
+                                    .px_4()
+                                    .py(px(9.0))
+                                    .rounded_full()
+                                    .bg(rgb(APPLE_BLUE))
+                                    .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(0xffffff))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.action_submit_new_space(cx);
+                                    }))
+                                    .child("Create"),
+                            )
+                            .child(
+                                div()
+                                    .id("ev-create-space-cancel")
+                                    .cursor_pointer()
+                                    .flex_shrink_0()
+                                    .px_3()
+                                    .py(px(9.0))
+                                    .rounded_full()
+                                    .bg(rgb(LIGHT_WELL))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_new_space = false;
+                                        this.active_input = ActiveInput::None;
+                                        cx.notify();
+                                    }))
+                                    .child("Cancel"),
+                            ),
+                    ),
             );
         }
 
@@ -1608,6 +1666,7 @@ impl S3FlyDesktopApp {
                 .cloned()
                 .unwrap_or_else(|| self.selected_bucket.clone());
             let invite = ov.magnet_uri.clone();
+            let gid_add_sp = ov.group.id.clone();
             let pretty_buckets = ov
                 .group
                 .buckets
@@ -1615,107 +1674,257 @@ impl S3FlyDesktopApp {
                 .map(|b| humanize_space_name(b))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let st = &ov.storage;
+            let bar_denom = st
+                .quota_bytes
+                .filter(|&q| q > 0)
+                .unwrap_or_else(|| st.total_local_bytes.max(1)) as f32;
+            let my_pct = ((st.my_data_bytes as f32 / bar_denom) * 100.0).clamp(0.0, 100.0);
+            let oth_pct = ((st.others_data_bytes as f32 / bar_denom) * 100.0)
+                .clamp(0.0, (100.0 - my_pct).max(0.0));
+            let par_pct = ((st.parity_and_meta_bytes as f32 / bar_denom) * 100.0)
+                .clamp(0.0, (100.0 - my_pct - oth_pct).max(0.0));
+            let cap_lbl = st
+                .quota_bytes
+                .map(format_bytes)
+                .unwrap_or_else(|| "Unlimited".to_string());
+
+            let mut quota_row = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(LIGHT_INK_MUTED))
+                        .child("My storage cap for this Hive:"),
+                );
+            let presets: [(&str, Option<u64>); 5] = [
+                ("5 GB", Some(5 * 1024 * 1024 * 1024)),
+                ("25 GB", Some(25 * 1024 * 1024 * 1024)),
+                ("100 GB", Some(100 * 1024 * 1024 * 1024)),
+                ("500 GB", Some(500 * 1024 * 1024 * 1024)),
+                ("Unlimited", None),
+            ];
+            for (qidx, (qlbl, qval)) in presets.iter().enumerate() {
+                let is_sel = st.quota_bytes == *qval;
+                let gid_q = ov.group.id.clone();
+                let qbytes = *qval;
+                quota_row = quota_row.child(
+                    div()
+                        .id(SharedString::from(format!("ev-gq-{idx}-{qidx}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_set_group_quota(&gid_q, qbytes, cx);
+                        }))
+                        .child(if is_sel {
+                            light_pill(*qlbl, APPLE_BLUE_TINT, APPLE_BLUE)
+                        } else {
+                            light_pill(*qlbl, LIGHT_CARD, LIGHT_INK_SECONDARY)
+                        }),
+                );
+            }
 
             groups_card = groups_card.child(
                 div()
                     .w_full()
                     .px_4()
-                    .py_3()
-                    .rounded(px(12.0))
+                    .py_4()
+                    .rounded(px(14.0))
                     .bg(rgb(LIGHT_SIDEBAR))
                     .border_1()
                     .border_color(rgba(LIGHT_RIM_SUBTLE))
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
                     .gap_3()
                     .child(
                         div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                                    .child(ov.group.name.clone()),
+                                            )
+                                            .child(light_pill(
+                                                format!(
+                                                    "{dev_count} device{}",
+                                                    if dev_count == 1 { "" } else { "s" }
+                                                ),
+                                                APPLE_GREEN_TINT,
+                                                APPLE_GREEN,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .text_xs()
+                                            .text_color(rgb(LIGHT_INK_MUTED))
+                                            .child(format!("Spaces: {pretty_buckets}")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .flex_shrink_0()
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("ev-gaddsp-{idx}")))
+                                            .cursor_pointer()
+                                            .px_3()
+                                            .py(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(LIGHT_CARD))
+                                            .border_1()
+                                            .border_color(rgba(LIGHT_RIM))
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(APPLE_BLUE))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.action_open_new_space_in_hive(
+                                                    Some(gid_add_sp.clone()),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("+ Space"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("ev-gopen-{idx}")))
+                                            .cursor_pointer()
+                                            .px_3()
+                                            .py(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(LIGHT_CARD))
+                                            .border_1()
+                                            .border_color(rgba(LIGHT_RIM))
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(LIGHT_INK_PRIMARY))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_select_bucket(&first_bucket, "", cx);
+                                            }))
+                                            .child("Open"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("ev-ginv-{idx}")))
+                                            .cursor_pointer()
+                                            .px_4()
+                                            .py(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(APPLE_BLUE))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(0xffffff))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.action_copy_text(
+                                                    invite.clone(),
+                                                    "Hive invite link copied",
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Copy Invite"),
+                                    ),
+                            ),
+                    )
+                    // Apple Storage-style visual breakdown bar (My Data vs Others vs Parity)
+                    .child(
+                        div()
+                            .w_full()
                             .flex()
                             .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.0))
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(10.0))
+                                    .rounded_full()
+                                    .overflow_hidden()
+                                    .bg(rgb(LIGHT_WELL))
+                                    .flex()
+                                    .flex_row()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(my_pct / 100.0))
+                                            .bg(rgb(APPLE_BLUE)),
+                                    )
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(oth_pct / 100.0))
+                                            .bg(rgb(ACCENT_VIOLET)),
+                                    )
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(par_pct / 100.0))
+                                            .bg(rgb(APPLE_AMBER)),
+                                    ),
+                            )
                             .child(
                                 div()
                                     .w_full()
                                     .flex()
                                     .flex_row()
+                                    .flex_wrap()
                                     .items_center()
+                                    .justify_between()
                                     .gap_2()
+                                    .text_xs()
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .child(format!(
+                                        "My data: {} ({} files) · Others: {} ({} files) · Parity: {}",
+                                        format_bytes(st.my_data_bytes),
+                                        st.my_file_count,
+                                        format_bytes(st.others_data_bytes),
+                                        st.others_file_count,
+                                        format_bytes(st.parity_and_meta_bytes),
+                                    ))
                                     .child(
                                         div()
-                                            .text_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(LIGHT_INK_PRIMARY))
-                                            .child(ov.group.name.clone()),
-                                    )
-                                    .child(light_pill(
-                                        format!(
-                                            "{dev_count} device{}",
-                                            if dev_count == 1 { "" } else { "s" }
-                                        ),
-                                        APPLE_GREEN_TINT,
-                                        APPLE_GREEN,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .text_xs()
-                                    .text_color(rgb(LIGHT_INK_MUTED))
-                                    .child(format!("Shared folders: {pretty_buckets}")),
+                                            .child(format!(
+                                                "{} / {cap_lbl}",
+                                                format_bytes(st.total_local_bytes)
+                                            )),
+                                    ),
                             ),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .flex_shrink_0()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("ev-gopen-{idx}")))
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py(px(6.0))
-                                    .rounded_full()
-                                    .bg(rgb(LIGHT_CARD))
-                                    .border_1()
-                                    .border_color(rgba(LIGHT_RIM))
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(LIGHT_INK_PRIMARY))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_select_bucket(&first_bucket, "", cx);
-                                    }))
-                                    .child("Open"),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("ev-ginv-{idx}")))
-                                    .cursor_pointer()
-                                    .px_4()
-                                    .py(px(6.0))
-                                    .rounded_full()
-                                    .bg(rgb(APPLE_BLUE))
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(0xffffff))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_copy_text(
-                                            invite.clone(),
-                                            "Family invite link copied",
-                                            cx,
-                                        );
-                                    }))
-                                    .child("Copy Invite"),
-                            ),
-                    ),
+                    .child(quota_row),
             );
         }
         page.child(groups_card)

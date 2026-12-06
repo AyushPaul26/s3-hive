@@ -257,6 +257,7 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
                 "total_devices": total_cnt,
                 "buckets": ov.group.buckets,
                 "magnet_uri": ov.magnet_uri,
+                "storage": ov.storage,
             })
         })
         .collect();
@@ -296,6 +297,65 @@ pub unsafe extern "C" fn s3hive_create_bucket(
     let res = h
         .hive
         .create_bucket_with_visibility(&bname, vis, None)
+        .map_err(|e| e.to_string());
+    to_c_json(res)
+}
+
+/// Create a new bucket/space attached to a specific Hive (`group_id` empty = local/default).
+#[no_mangle]
+pub unsafe extern "C" fn s3hive_create_bucket_in_hive(
+    handle: *mut S3HiveHandle,
+    name: *const c_char,
+    visibility: *const c_char,
+    group_id: *const c_char,
+) -> *mut c_char {
+    let Some(h) = handle.as_ref() else {
+        return to_c_json::<()>(Err("null handle".into()));
+    };
+    let Some(bname) = read_c_str(name).filter(|s| !s.trim().is_empty()) else {
+        return to_c_json::<()>(Err("space name required".into()));
+    };
+    let slug = s3_fly_core::slugify_bucket(&bname);
+    let vis = read_c_str(visibility)
+        .and_then(|s| StorageVisibility::from_str_loose(&s))
+        .unwrap_or(StorageVisibility::Common);
+    let gid = read_c_str(group_id).filter(|s| !s.trim().is_empty());
+    let res = h
+        .hive
+        .create_bucket_with_visibility(&slug, vis, gid.as_deref())
+        .map_err(|e| e.to_string());
+    if let Ok(ref cfg) = res {
+        if let Some(ref attached) = cfg.owner_group_id {
+            let gid_sync = attached.clone();
+            let _ = h
+                .rt
+                .block_on(async { h.hive.announce_and_discover_group_dht(&gid_sync).await });
+        }
+    }
+    to_c_json(res)
+}
+
+/// Set a per-Hive local storage cap in MiB on this iPhone (`0` = unlimited).
+#[no_mangle]
+pub unsafe extern "C" fn s3hive_set_group_quota(
+    handle: *mut S3HiveHandle,
+    group_id: *const c_char,
+    quota_mb: u64,
+) -> *mut c_char {
+    let Some(h) = handle.as_ref() else {
+        return to_c_json::<()>(Err("null handle".into()));
+    };
+    let Some(gid) = read_c_str(group_id).filter(|s| !s.trim().is_empty()) else {
+        return to_c_json::<()>(Err("group_id required".into()));
+    };
+    let quota_bytes = if quota_mb == 0 {
+        None
+    } else {
+        Some(quota_mb.saturating_mul(1024 * 1024))
+    };
+    let res = h
+        .hive
+        .set_group_quota_bytes(&gid, quota_bytes)
         .map_err(|e| e.to_string());
     to_c_json(res)
 }

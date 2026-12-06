@@ -3701,18 +3701,45 @@ impl HiveOrganism {
         ))
     }
 
+    /// Configure the maximum local storage (in bytes) THIS device contributes to a specific Hive
+    /// (`None` = unlimited). Enforced on incoming peer shard pushes so one Hive never fills your disk.
+    pub fn set_group_quota_bytes(
+        &self,
+        group_id: &str,
+        quota_bytes: Option<u64>,
+    ) -> Result<GroupOverview> {
+        let updated = self.groups.update(group_id, |g| {
+            g.local_quota_bytes = quota_bytes.filter(|&b| b > 0);
+            g.clone()
+        })?;
+        let catalog = self.metadata.export_snapshot();
+        let ep = self.lan_endpoint_url();
+        let iroh_id = self.iroh_node_id();
+        let bee_id = self.local_viewer().bee_id;
+        Ok(GroupRegistry::build_overview_with_owner(
+            &updated,
+            &catalog,
+            &self.local_node_id,
+            Some(&bee_id),
+            &ep,
+            iroh_id.as_deref(),
+        ))
+    }
+
     pub fn list_groups(&self) -> Vec<GroupOverview> {
         let catalog = self.metadata.export_snapshot();
         let ep = self.lan_endpoint_url();
         let iroh_id = self.iroh_node_id();
+        let bee_id = self.local_viewer().bee_id;
         self.groups
             .list()
             .into_iter()
             .map(|g| {
-                GroupRegistry::build_overview(
+                GroupRegistry::build_overview_with_owner(
                     &g,
                     &catalog,
                     &self.local_node_id,
+                    Some(&bee_id),
                     &ep,
                     iroh_id.as_deref(),
                 )
@@ -3810,6 +3837,25 @@ impl HiveOrganism {
         hash: &str,
         bytes: &[u8],
     ) -> Result<()> {
+        if let Ok(group) = self.groups.get(group_id) {
+            if let Some(cap) = group.local_quota_bytes.filter(|&c| c > 0) {
+                let catalog = self.metadata.export_snapshot();
+                let bee_id = self.local_viewer().bee_id;
+                let breakdown = GroupRegistry::compute_storage_breakdown(
+                    &group,
+                    &catalog,
+                    &self.local_node_id,
+                    Some(&bee_id),
+                );
+                if breakdown.total_local_bytes.saturating_add(bytes.len() as u64) > cap {
+                    return Err(S3FlyError::AccessDenied(format!(
+                        "Hive '{}' reached its local storage cap ({} MB)",
+                        group.name,
+                        cap / (1024 * 1024)
+                    )));
+                }
+            }
+        }
         let store = self
             .local_shard_store()
             .ok_or_else(|| S3FlyError::Internal("missing local shard store".into()))?;
