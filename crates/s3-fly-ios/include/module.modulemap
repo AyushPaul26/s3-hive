@@ -1,0 +1,4 @@
+module S3HiveFFI {
+    header "s3_hive_ios.h"
+    export *
+}

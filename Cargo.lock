@@ -6310,6 +6310,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "s3-fly-ios"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "parking_lot 0.12.5",
+ "s3-fly-core",
+ "s3-fly-cortex",
+ "s3-fly-sim",
+ "s3-fly-storage",
+ "s3-fly-swarm",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "s3-fly-server"
 version = "0.1.0"
 dependencies = [

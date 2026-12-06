@@ -211,7 +211,7 @@ Reproduce these exact bit-for-bit numbers anytime: `cargo run -p s3-fly-sim -- -
 
 ---
 
-## Workspace Architecture (8 Pure-Rust Crates)
+## Workspace Architecture (9 Pure-Rust Crates + Native iOS App)
 
 ```text
 crates/
@@ -230,10 +230,14 @@ crates/
 │                     # iroh QUIC v2 binary P2P, PeerBackend::S3Witness, 3-way BLAKE3 FolderSyncManager
 ├── s3-fly-sim/       # FoundationDB-style deterministic discrete-event simulator benchmarking 224-node
 │                     # heterogeneous fleets across MeshHold 3x, Static RS(6,4), and S3-Hive v3 Adaptive
+├── s3-fly-ios/       # Embedded pure-Rust C ABI staticlib (S3HiveCore.xcframework) for native iOS/iPadOS
 ├── s3-fly-server/    # Axum 0.8 S3 REST XML API + /_fly/* & /_fly/v3/* Control APIs + /_peer/* Mesh RPC,
 │                     # embedded Apple HIG Everyday/Standard/Pro Web PWA with live Lab & SLA simulator
 └── s3-fly-desktop/   # Pure-Rust GPU-accelerated macOS desktop app (GPUI 0.2.2 on Apple Metal),
                       # non-blocking Tokio<->GPUI bridge, 60fps 3D honeycomb + interactive v3 Lab & SLA
+ios/
+└── S3HiveApp/        # Native SwiftUI iPhone & iPad Xcode project (PhotosPicker, Face ID Keychain Vault,
+                      # BGProcessingTask overnight charging Mobile Peer, WORM Snapshots & Availability Lab)
 ```
 
 ---
@@ -243,6 +247,7 @@ crates/
 - **Wire & Security Spec**: [`PROTOCOL.md`](PROTOCOL.md) (framing, v3 adaptive storage, LRC, FastCDC, Shamir recovery, PoR, Quorum Consensus, S3 Witness, and 3-way folder sync contracts).
 - **Full Engineering Book**: [`docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf`](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf) (216-page illustrated guide with plain-English analogies, math, diagrams, charts, and Rust code).
 - **Visual Assets**: [`docs/diagrams/`](docs/diagrams/) (8 editable `.excalidraw` scenes, 8 vector `.svg` files, and 4 animated `.gif` visuals).
+- **Native iOS App**: [`ios/README.md`](ios/README.md) (SwiftUI + embedded pure-Rust `S3HiveCore.xcframework` Xcode project with Face ID Keychain Vault and `BGProcessingTask` overnight Mobile Peer support).
 - **Test Suites**:
   ```bash
   cargo test --workspace                 # 51 unit & HTTP integration tests across all 8 Rust crates
