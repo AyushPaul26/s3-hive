@@ -4,8 +4,8 @@ S3-Hive Visual Architecture Engine
 Generates:
   1. 8 editable Excalidraw v2 (.excalidraw) diagrams with rich multi-primitive
      realistic hardware objects (MacBook Pro, Mac Studio, 4-Bay NAS Tower, iPhone,
-     Cloud Witness Vault, Hexagonal RS Shards, Zero-Knowledge Safe, Finder Folder)
-     — NEVER boring plain boxes.
+     Cloud Witness Vault, Hexagonal RS Shards, Zero-Knowledge Safe, Finder Folder),
+     never boring plain boxes.
   2. 8 publication-grade, infinitely crisp vector SVGs (docs/diagrams/*.svg)
      with gradients, brushed-metal hardware shading, glowing LEDs, and O'Reilly
      editorial typography for both GitHub README and the 120+ page PDF book.
@@ -666,7 +666,7 @@ class RichSvg:
 # =============================================================================
 
 def build_01_system_architecture():
-    title = "1. S3-Hive Bio-Distributed Organism — Physical Hardware Mesh"
+    title = "1. S3-Hive Bio-Distributed Organism: Physical Hardware Mesh"
     sub = "Stateless S3 REST + iroh QUIC v2 P2P + Device-Aware RS(k,m) across Real Personal Devices & Cloud Witness"
 
     # --- Excalidraw ---
@@ -826,10 +826,10 @@ def build_02_striped_reed_solomon():
     ], accent="#b45309")
 
     svg.zone_box(612, 96, 260, 488, "3. 10 Content-Addressed Shards", "#b45309", "#fffdf5")
-    svg.add('<text x="742" y="146" text-anchor="middle" class="t-pill" font-size="11" fill="#b45309">6 DATA SHARDS (D0–D5)</text>')
+    svg.add('<text x="742" y="146" text-anchor="middle" class="t-pill" font-size="11" fill="#b45309">6 DATA SHARDS (D0 to D5)</text>')
     for i in range(6):
         svg.hex_shard(668 + (i % 3) * 74, 198 + (i // 3) * 76, 25, f"D{i}", kind="amber")
-    svg.add('<text x="742" y="366" text-anchor="middle" class="t-pill" font-size="11" fill="#1d4ed8">4 PARITY SHARDS (P0–P3)</text>')
+    svg.add('<text x="742" y="366" text-anchor="middle" class="t-pill" font-size="11" fill="#1d4ed8">4 PARITY SHARDS (P0 to P3)</text>')
     for i in range(4):
         svg.hex_shard(696 + (i % 2) * 92, 418 + (i // 2) * 76, 25, f"P{i}", kind="blue")
     svg.add('<text x="742" y="556" text-anchor="middle" class="t-mono" font-size="10.5" fill="#475569">Any 6 shards → exact 4 MiB stripe</text>')
@@ -855,7 +855,7 @@ def build_02_striped_reed_solomon():
 
 
 def build_03_three_privacy_lanes():
-    title = "3. Three Strict Privacy Lanes — Common vs Private Vault vs Local Only"
+    title = "3. Three Strict Privacy Lanes: Common vs Private Vault vs Local Only"
     sub = "Per-file scope isolation enforced cryptographically (distinct keys) and at the ViewerContext API boundary"
 
     ex = ExcalidrawDoc("03-three-privacy-lanes", 1280, 720)
@@ -1126,7 +1126,7 @@ def build_06_immune_and_healing():
     ex.mac_studio(1040, 175, "Fresh Target Node", "Receives Healed Shard", badge=("HEALED ✓", "#15803d", "#dcfce7"))
     ex.rect(60, 430, 1160, 210, stroke="#b45309", bg="#fffbeb", sw=2)
     ex.text(84, 448, "TWO AUTONOMOUS SURVIVAL LOOPS", size=14, color="#b45309", font=2)
-    ex.text(84, 482, "• Macrophage LEDBAT Repair Pacer (--repair-budget-mbps 16): Token bucket paces background RS reconstruction and yields\n  automatically whenever foreground S3 p99 latency spikes — healing never starves user video streams or backups.", size=12, color="#78350f", font=3)
+    ex.text(84, 482, "• Macrophage LEDBAT Repair Pacer (--repair-budget-mbps 16): Token bucket paces background RS reconstruction and yields\n  automatically whenever foreground S3 p99 latency spikes, so healing never starves user video streams or backups.", size=12, color="#78350f", font=3)
     ex.text(84, 550, "• Ransomware Mass-Delete Shield (s3-fly-immune): Detects anomalous delete bursts (> threshold/window), automatically\n  forces BucketVersioning = Enabled, and converts destructive DELETE calls into recoverable soft DeleteMarkers!", size=12, color="#991b1b", font=3)
     ex.arrow([(186, 232), (242, 232)], stroke="#dc2626")
     ex.arrow([(308, 232), (358, 232)], stroke="#7d4cdb", label="Alert")
@@ -1182,7 +1182,7 @@ def build_06_immune_and_healing():
 
 def build_07_cloud_witness_and_youth():
     title = "7. Live OS Hardware Telemetry, Youth Migration & Cloud Witness Quorum"
-    sub = "Real OS probes steer shards off aging/full/high-wear drives onto fresh Macs & NAS — plus 24/7 offsite S3 quorum"
+    sub = "Real OS probes steer shards off aging, full, or high-wear drives onto fresh Macs & NAS, plus 24/7 offsite S3 quorum"
 
     ex = ExcalidrawDoc("07-cloud-witness-and-youth", 1280, 700)
     ex.title_banner(title, sub)
@@ -1270,7 +1270,7 @@ def build_08_folder_sync_and_p2p():
     ex.rect(56, 420, 1160, 225, stroke="#15803d", bg="#f0fdf4", sw=2)
     ex.text(80, 438, "ZERO-DATA-LOSS CONFLICT & ATOMIC WRITE GUARANTEES", size=14, color="#15803d", font=2)
     ex.text(80, 472, "1. Atomic Downloads: Writes bytes to .s3hive.tmp.<uuid> -> fsync -> atomic POSIX rename() over target.\n   A mid-download crash or power cut NEVER leaves a half-written corrupted document in Finder.", size=12, color="#166534", font=3)
-    ex.text(80, 534, "2. Offline Concurrent Edits: If MacBook A & Mac Studio B both edit budget.xlsx offline, S3-Hive preserves\n   local edits as budget.sync-conflict-<node_id>.xlsx and writes remote canonical version cleanly — ZERO lost work!", size=12, color="#166534", font=3)
+    ex.text(80, 534, "2. Offline Concurrent Edits: If MacBook A & Mac Studio B both edit budget.xlsx offline, S3-Hive preserves\n   local edits as budget.sync-conflict-<node_id>.xlsx and writes remote canonical version cleanly with ZERO lost work!", size=12, color="#166534", font=3)
     ex.arrow([(174, 225), (248, 225)], stroke="#0071e3", start_head="arrow", label="3-Way")
     ex.arrow([(562, 245), (642, 245)], stroke="#b45309", start_head="arrow", label="S3 PUT/GET")
     ex.arrow([(938, 245), (1026, 232)], stroke="#15803d", start_head="arrow", label="QUIC v2")
@@ -1445,7 +1445,7 @@ def build_anim_reed_solomon_healing():
             phase_txt = "PHASE 2: Silent Disk Bit-Rot Detected on NAS Bay #2 (BLAKE3 Mismatch!)"
             phase_col = (220, 38, 38)
         else:
-            phase_txt = "PHASE 3: Macrophage Self-Healing — Reconstructing Shard via GF(2^8)"
+            phase_txt = "PHASE 3: Macrophage Self-Healing (Reconstructing Shard via GF(2^8))"
             phase_col = (21, 128, 61)
 
         d.text((34, 24), phase_txt, fill=phase_col, font=load_font(17, True))
@@ -1514,7 +1514,7 @@ def build_anim_hedged_quorum_read():
         d = ImageDraw.Draw(im)
         d.rounded_rectangle([14, 12, W - 14, 58], radius=10, fill=(251, 251, 253), outline=(229, 231, 235))
         d.rectangle([14, 12, 20, 58], fill=(0, 113, 227))
-        d.text((34, 24), "Hedged Speculative Quorum Read — Eliminating Tail Latency", fill=(29, 29, 31), font=load_font(17, True))
+        d.text((34, 24), "Hedged Speculative Quorum Read: Eliminating Tail Latency", fill=(29, 29, 31), font=load_font(17, True))
 
         draw_pil_macbook(d, 38, 162, 1.0, "S3 Gateway", accent=(0, 113, 227))
         draw_pil_studio(d, 695, 76, 0.88, "Mac Studio · 1.8 ms")
@@ -1550,7 +1550,7 @@ def build_anim_hedged_quorum_read():
 
         if f >= 24:
             d.rounded_rectangle([240, 358, 620, 396], radius=16, fill=(220, 252, 231), outline=(21, 128, 61), width=2)
-            d.text((262, 369), "Quorum Met (6/10) in 3.4 ms — 99.2% Tail Saved!", fill=(22, 101, 52), font=load_font(14, True))
+            d.text((262, 369), "Quorum Met (6/10) in 3.4 ms (99.2% Tail Saved!)", fill=(22, 101, 52), font=load_font(14, True))
 
         frames.append(im.quantize(colors=128))
     frames[0].save(ANIM_DIR / "anim-hedged-quorum-read.gif", save_all=True,
@@ -1619,10 +1619,10 @@ def build_anim_folder_sync():
         d.rounded_rectangle([14, 12, W - 14, 58], radius=10, fill=(251, 251, 253), outline=(229, 231, 235))
         d.rectangle([14, 12, 20, 58], fill=(2, 132, 199))
         if f < 16:
-            hdr = "3-Way BLAKE3 Folder Sync — Atomic Bidirectional Mirroring (5s Loop)"
+            hdr = "3-Way BLAKE3 Folder Sync: Atomic Bidirectional Mirroring (5s Loop)"
             hcol = (0, 113, 227)
         else:
-            hdr = "Concurrent Offline Edit Detected — Zero-Data-Loss .sync-conflict Preserved!"
+            hdr = "Concurrent Offline Edit Detected: Zero-Data-Loss .sync-conflict Saved!"
             hcol = (180, 83, 9)
         d.text((34, 24), hdr, fill=hcol, font=load_font(16, True))
 

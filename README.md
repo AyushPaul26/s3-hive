@@ -1,12 +1,12 @@
 <div align="center">
 
-# S3-Hive — Bio-Distributed Object Storage in Pure Rust
+# S3-Hive: Bio-Distributed Object Storage in Pure Rust
 
-**What if nature designed Amazon S3 — across the Macs, NAS servers, phones, and offsite cloud buckets you already own?**
+**What if nature designed Amazon S3 across the Macs, NAS servers, phones, and offsite cloud buckets you already own?**
 
 [![Rust](https://img.shields.io/badge/Rust-100%25_Pure_Rust-B83B28?style=flat-square&logo=rust)](Cargo.toml)
 [![Protocol](https://img.shields.io/badge/Protocol-v2_Binary_QUIC_%2B_S3_XML-0071E3?style=flat-square)](PROTOCOL.md)
-[![Book](https://img.shields.io/badge/Engineering_Book-147_Pages_PDF-C87D1B?style=flat-square)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
+[![Book](https://img.shields.io/badge/Engineering_Book-168_Page_PDF-C87D1B?style=flat-square)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
 [![Diagrams](https://img.shields.io/badge/Visuals-Excalidraw_v2_%2B_Animated_GIFs-1E7F43?style=flat-square)](docs/diagrams/)
 [![UI](https://img.shields.io/badge/Desktop_%2B_Web-GPUI_Metal_%2B_Apple_HIG_PWA-6D3AC7?style=flat-square)](crates/s3-fly-desktop/)
 
@@ -14,7 +14,7 @@
 
 <img src="docs/book/assets/plate_hardware_swarm.jpg" alt="S3-Hive Distributed Real Hardware Mesh" width="880" />
 
-*A leaderless, zero-knowledge, S3-compatible storage organism uniting MacBooks, Mac Studios, Linux NAS towers, iPhones (`ClientOnly`), and encrypted Backblaze B2 / Cloudflare R2 / AWS S3 Cloud Witnesses.*
+*A leaderless, zero-knowledge, S3-compatible storage swarm connecting MacBooks, Mac Studios, Linux NAS towers, iPhones (`ClientOnly`), and encrypted Backblaze B2, Cloudflare R2, or AWS S3 Cloud Witnesses.*
 
 </div>
 
@@ -22,32 +22,32 @@
 
 ## Why S3-Hive?
 
-Cloud storage forces a bad trade: pay monthly rent forever while someone else holds your metadata and indexes your files, or gamble ten years of photos on a single external hard drive.
+Saving personal or team files usually leaves you stuck between two frustrating choices. You can pay monthly rent to a cloud giant forever while they hold your metadata and index your files, or you can trust a single external USB drive and hope coffee, disk corruption, or ransomware never catches up with you.
 
-**S3-Hive** eliminates the single point of failure *and* the landlord. Inspired by how a western honeybee colony coordinates storage, repair, and defense with **zero central boss**, S3-Hive turns heterogeneous personal and team devices into a self-healing, zero-knowledge Amazon S3–compatible swarm — complete with a **pure-Rust Apple Metal desktop app** (`GPUI`, zero Electron), an embedded **Apple HIG Daylight / Dark Web PWA**, **Dropbox-style bidirectional local folder sync**, and drop-in support for `aws s3`, `restic`, and `rclone`.
+**S3-Hive** gives you a third path. Inspired by how a honeybee colony stores food, repairs broken cells, and defends itself with **no central boss**, S3-Hive pools the everyday hardware you already own into a self-healing, zero-knowledge Amazon S3 compatible swarm. It comes with a **pure-Rust Apple Metal desktop app** (`GPUI`, zero Electron), a built-in **Apple HIG Daylight and Dark Web PWA**, **Dropbox-style local folder sync**, and drop-in support for `aws s3`, `restic`, and `rclone`.
 
-| Capability | Engineering Mechanism in S3-Hive | Practical Result |
+| Capability | How S3-Hive Does It | What You Get |
 |---|---|---|
-| **Striped Reed-Solomon `RS(k,m)`** | Fixed **4 MiB** stripes over `GF(2⁸)` (`RS(6,4)` default = `1.67×` overhead, survives any **4** simultaneous failures) + BLAKE3 Merkle roots | O(1) HTTP `206` 4K video seeking without buffering full files; beats `3×` mirroring in both cost and survival |
-| **Honest Correlated Durability** | Reports *both* theoretical IID Markov nines and realistic correlated-failure `effective_durability_nines` via exact **Poisson-Binomial DP** | Surfaces sleeping-laptop and single-house power risks honestly via `quorum_warning` |
-| **Zero-Knowledge 3-Lane Privacy** | Per-file `Common`, `PrivateVault` (**16-word 128-bit Argon2id** encrypted *before* sharding), and `LocalOnly` lanes + forward-secret `key_epoch` rotation | Peers & Cloud Witnesses host opaque shards without seeing filenames or keys; Guests never see Private/Local files |
-| **Encrypted S3 Cloud Witness** | `PeerBackend::S3Witness` talking genuine **AWS SigV4** (`AWS4-HMAC-SHA256`) to Backblaze B2, Cloudflare R2, AWS S3, or MinIO | Solves sleeping-laptop quorum outages & breaks single-house failure correlation for pennies/month |
-| **NAT-Traversing P2P (`iroh` QUIC v2)** | `iroh 1.6` mutual Ed25519 QUIC hole-punching + `SH\x02\x00` binary `postcard` frames (`ALPN: s3-hive/p2p/2`) + LAN UDP LPD + `X-Hive-Auth` BLAKE3 MAC | Macs & NAS nodes sync across home routers and continents with `<1.02×` framing overhead |
-| **Hardware Empathy & Youth Migration** | Live OS probes (`df -k`, `pmset`/sysfs, `boottime`, NVMe SMART wear) + weighted HRW (`-w / ln u`) + `ClientOnly` phones | Automatically evacuates shards off aging (`≥ 4 yr`), high-wear (`≥ 75%`), or full (`≥ 90%`) drives onto newer Macs/NAS |
-| **Adaptive Immune & AI Cortex** | BLAKE3 bit-rot quarantine, LEDBAT-paced Macrophage healing, Ransomware Mass-Delete Shield (`DeleteMarkers`), & online **UCB1 Bandit** with SLA rollback | Rejects corrupt peers, stops destructive delete storms, and tunes hedge fanout/cache/scrubbing automatically |
-| **3-Way Bidirectional Folder Sync** | `FolderSyncManager` 5s loop with 3-way BLAKE3 ledger (`folder_sync.json`), atomic `.tmp → fsync → rename`, and `.sync-conflict` preservation | True Dropbox-style Finder/Linux folder mirroring with **zero data loss** on concurrent offline edits |
-| **Everyday · Standard · Pro UIs** | Unified **Apple HIG Daylight** + toggleable Dark Studio across both **Rust GPUI 60 FPS Metal Desktop** and zero-CDN **Web PWA** | Effortless for non-technical family members in *Everyday*; full 3D Hive, Cortex, Immune & S3 workbench in *Pro* |
+| **Striped Reed-Solomon `RS(k,m)`** | Splits files into **4 MiB** stripes over `GF(2⁸)` (`RS(6,4)` default = `1.67×` disk overhead, survives any **4** simultaneous losses) with BLAKE3 Merkle roots | Instant O(1) HTTP `206` seeking on 4K videos without buffering the whole file, while beating `3×` mirroring in both cost and safety |
+| **Honest Durability Math** | Reports both theoretical IID Markov nines and realistic correlated-failure `effective_durability_nines` using exact **Poisson-Binomial DP** | Clear warnings (`quorum_warning`) whenever sleeping laptops or single-house power risks threaten your files |
+| **Zero-Knowledge 3-Lane Privacy** | Per-file `Common`, `PrivateVault` (**16-word 128-bit Argon2id** encrypted *before* sharding), and `LocalOnly` lanes, plus forward-secret `key_epoch` rotation | Peers and Cloud Witnesses hold scrambled shards without seeing filenames or keys. Guests never see Private or Local files |
+| **Encrypted S3 Cloud Witness** | `PeerBackend::S3Witness` talks genuine **AWS SigV4** (`AWS4-HMAC-SHA256`) to Backblaze B2, Cloudflare R2, AWS S3, or MinIO | Keeps quorum alive when laptops close their lids and adds an offsite failure zone for pennies a month |
+| **NAT-Traversing P2P (`iroh` QUIC v2)** | `iroh 1.6` mutual Ed25519 QUIC hole-punching, `SH\x02\x00` binary `postcard` frames (`ALPN: s3-hive/p2p/2`), LAN UDP multicast discovery, and `X-Hive-Auth` BLAKE3 MACs | Macs and NAS boxes sync smoothly across home routers and continents with less than `1.02×` framing overhead |
+| **Hardware Empathy & Youth Migration** | Live OS probes (`df -k`, `pmset`/sysfs, `boottime`, NVMe SMART wear), weighted HRW (`-w / ln u`), and `ClientOnly` mode for phones | Automatically moves shards off aging (`≥ 4 yr`), worn (`≥ 75%` SMART), or nearly full (`≥ 90%`) drives onto newer Macs and NAS servers |
+| **Adaptive Immune & AI Cortex** | BLAKE3 bit-rot quarantine, LEDBAT-paced Macrophage healing, Ransomware Mass-Delete Shield (`DeleteMarkers`), and an online **UCB1 Bandit** with automatic rollback | Blocks corrupt peers, turns mass-delete storms into recoverable versions, and tunes cache/hedging automatically |
+| **3-Way Bidirectional Folder Sync** | `FolderSyncManager` 5-second loop with a 3-way BLAKE3 ledger (`folder_sync.json`), atomic `.tmp → fsync → rename` writes, and `.sync-conflict` copies | True Dropbox-style Finder and Linux folder mirroring with **zero lost edits** when two machines work offline |
+| **Everyday, Standard & Pro UIs** | Unified **Apple HIG Daylight** plus toggleable Dark Studio across both the **Rust GPUI 60 FPS Metal Desktop** and the zero-CDN **Web PWA** | Clean and jargon-free for family members in *Everyday*, with a full 3D Hive, AI Cortex, Immune lab, and S3 console in *Pro* |
 
 ---
 
 ## Animated Architecture in Motion
 
-> Every diagram in S3-Hive models **real physical hardware** (MacBook Pro, Mac Studio, 4-Bay Linux NAS, iPhone, and Encrypted Cloud Witness) rather than abstract boxes.
+> Every diagram in S3-Hive draws **real physical hardware** (MacBook Pro, Mac Studio, 4-Bay Linux NAS, iPhone, and Encrypted Cloud Witness) instead of plain boxes.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>1. Striped RS(6,4) Scatter &amp; Autonomous Macrophage Healing</b><br/><br/>
+      <b>1. Striped RS(6,4) Scatter &amp; Macrophage Self-Healing</b><br/><br/>
       <img src="docs/diagrams/animated/anim-reed-solomon-healing.gif" alt="Reed-Solomon Self-Healing Animation" width="100%" />
     </td>
     <td width="50%" align="center">
@@ -57,7 +57,7 @@ Cloud storage forces a bad trade: pay monthly rent forever while someone else ho
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>3. Three Privacy Lanes — Member vs. Pollinator Guest Isolation</b><br/><br/>
+      <b>3. Three Privacy Lanes: Member vs. Pollinator Guest Isolation</b><br/><br/>
       <img src="docs/diagrams/animated/anim-three-lanes-privacy.gif" alt="Three Privacy Lanes Animation" width="100%" />
     </td>
     <td width="50%" align="center">
@@ -69,7 +69,7 @@ Cloud storage forces a bad trade: pay monthly rent forever while someone else ho
 
 ---
 
-## Read the Engineering Book (O'Reilly-Style Monograph)
+## Read the Book (Conversational O'Reilly-Style PDF)
 
 <table>
   <tr>
@@ -79,19 +79,19 @@ Cloud storage forces a bad trade: pay monthly rent forever while someone else ho
       </a>
       <br/><br/>
       <a href="docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf">
-        <b>Download Full 147-Page PDF (10.9 MB)</b>
+        <b>Download Full 168-Page PDF (11.3 MB)</b>
       </a>
       <br/>
-      <sub><i>US Trade Edition · 14 Chapters + 4 Appendices · 19 Figures · 95 Bookmarks</i></sub>
+      <sub><i>US Trade Edition · 168 Pages · 14 Chapters + 4 Appendices · 19 Figures · Clickable Bookmarks</i></sub>
     </td>
     <td valign="top">
       <h3><i>Designing Bio-Distributed Object Storage: Inside S3-Hive</i></h3>
-      <p>A deep-dive engineering monograph written in the classic O'Reilly tradition — blending memorable real-world analogies, exact mathematical derivations, byte-level wire diagrams, realistic hardware illustrations, quantitative telemetry charts, and verbatim Rust walkthroughs straight from all 7 workspace crates.</p>
+      <p>A readable, story-driven engineering book written so both curious beginners and seasoned Rust developers can enjoy it cover to cover. Every topic opens with a plain-English mental model and everyday analogy before walking straight into the real Rust structs, equations, wire diagrams, and quantitative charts from all 7 crates.</p>
       <ul>
-        <li><b>Part I — Foundations (Ch. 1–4):</b> Leaderless hive architecture, Galois Field <code>GF(2⁸)</code> &amp; 4 MiB striped Reed-Solomon with O(1) video seeking, honest correlated-failure Markov &amp; Poisson-Binomial math, crash-safe <code>fsync</code> disks, ACID <code>redb</code>, HLC CRDTs, and safe Orphan GC.</li>
-        <li><b>Part II — Cryptography &amp; Swarms (Ch. 5–8):</b> Three strict privacy lanes, 16-word Argon2id vaults, sealed <code>0600</code> keystores, BitTorrent-style <code>MetadataTorrent</code> &amp; Pollinator passes, forward-secret key epoch rotation, <code>iroh</code> QUIC v2 binary framing, and zero-knowledge S3 Cloud Witnesses.</li>
-        <li><b>Part III — Biological Intelligence (Ch. 9–12):</b> Weighted Rendezvous placement (<code>-w / ln u</code>), hedged speculative quorum reads, viral mitosis, live OS hardware probing &amp; Youth Migration, Byzantine quarantine, LEDBAT Macrophages, the Ransomware Shield, and UCB1 evolutionary DNA.</li>
-        <li><b>Part IV &amp; Appendices (Ch. 13–14, App. A–D):</b> 3-way BLAKE3 local folder sync, full S3 REST XML gateway, pure-Rust 60 FPS GPUI Apple Metal architecture, complete API reference, 5-node Docker chaos playbook, threat model, and glossary.</li>
+        <li><b>Part I: Foundations (Ch. 1 to 4).</b> Leaderless beehive design, Galois Field <code>GF(2⁸)</code> and 4 MiB striped Reed-Solomon with O(1) video seeking, honest correlated-failure Markov and Poisson-Binomial math, crash-safe <code>fsync</code> disks, ACID <code>redb</code>, HLC CRDTs, and safe Orphan GC.</li>
+        <li><b>Part II: Cryptography &amp; Swarms (Ch. 5 to 8).</b> Three strict privacy lanes, 16-word Argon2id vaults, sealed <code>0600</code> keystores, BitTorrent-style <code>MetadataTorrent</code> and Pollinator guest passes, forward-secret key epoch rotation, <code>iroh</code> QUIC v2 binary framing, and zero-knowledge S3 Cloud Witnesses.</li>
+        <li><b>Part III: Biological Intelligence (Ch. 9 to 12).</b> Weighted Rendezvous placement (<code>-w / ln u</code>), hedged speculative quorum reads, viral mitosis, live OS hardware probing and Youth Migration, Byzantine quarantine, LEDBAT Macrophages, the Ransomware Shield, and online UCB1 bandit tuning.</li>
+        <li><b>Part IV &amp; Appendices (Ch. 13 to 14, App. A to D).</b> 3-way BLAKE3 local folder sync, full S3 REST XML gateway, pure-Rust 60 FPS GPUI Apple Metal architecture, complete API reference, 5-node Docker chaos playbook, threat model, and a 44-term plain-English glossary.</li>
       </ul>
     </td>
   </tr>
@@ -101,9 +101,9 @@ Cloud storage forces a bad trade: pay monthly rent forever while someone else ho
 
 ## Editable Excalidraw & Vector Architecture Diagrams
 
-All **8 system architecture diagrams** are provided both as crisp infinitely scalable SVGs and as **editable `.excalidraw` v2 source files** you can open directly in [excalidraw.com](https://excalidraw.com) or the VS Code Excalidraw extension.
+All **8 system architecture diagrams** come both as crisp, infinitely scalable SVGs and as **editable `.excalidraw` v2 source files** you can open and customize directly in [excalidraw.com](https://excalidraw.com) or VS Code.
 
-### System Overview — Real Multi-Zone Hardware Mesh
+### System Overview: Real Multi-Zone Hardware Mesh
 <img src="docs/diagrams/01-system-architecture.svg" alt="S3-Hive System Architecture" width="100%" />
 
 <details>
@@ -136,24 +136,24 @@ All **8 system architecture diagrams** are provided both as crisp infinitely sca
 
 ## Quick Start
 
-### 1. Native Pure-Rust Apple Metal Desktop App (Everyday · Standard · Pro)
+### 1. Native Pure-Rust Apple Metal Desktop App (Everyday, Standard & Pro)
 
 ```bash
 cargo run -p s3-fly-desktop
 ```
 
-Boots a native GPU-accelerated macOS window (`Rust + GPUI 0.2.2`, zero Electron) embedding a live 10-host `RS(6,4)` hive, `iroh` QUIC P2P endpoint, S3 REST XML API on `http://127.0.0.1:9000`, and matching Web PWA at `http://127.0.0.1:9000/ui`. Switch cleanly between **Everyday** (clean non-technical personal drive), **Standard** (family cloud + live 3D Hive), and **Pro** (AI Cortex, Immune chaos lab, S3 API workbench).
+This launches a native GPU-accelerated macOS window (`Rust + GPUI 0.2.2`, zero Electron) with a live 10-host `RS(6,4)` hive, an `iroh` QUIC P2P endpoint, the full S3 REST XML API on `http://127.0.0.1:9000`, and a matching Web PWA at `http://127.0.0.1:9000/ui`. You can switch anytime between **Everyday** (a calm personal drive with zero jargon), **Standard** (family cloud plus live 3D Hive), and **Pro** (AI Cortex, Immune chaos controls, and S3 API tools).
 
 ### 2. Live 5-Node Multi-Zone Docker Cluster + 22-Check E2E Chaos Suite
 
-Spin up 5 real networked containers spanning `az-1..az-5` (`RS(3,2)`, heterogeneous Mac Studio / MacBook M4 / Linux NAS / Cloud Witness / Aging 6.5-yr PC profiles):
+Start 5 real networked containers across `az-1` through `az-5` (`RS(3,2)`, mixing Mac Studio, MacBook M4, Linux NAS, Cloud Witness, and Aging 6.5-year PC hardware profiles):
 
 ```bash
 docker compose up -d --build
-# Open Everyday / Standard / Pro Web UI in your browser:
+# Open the Web UI in your browser:
 open http://127.0.0.1:9101/ui
 
-# Run the live 22-check E2E verification & chaos suite
+# Run the live 22-check E2E verification and chaos suite
 # (cross-container RS scatter, SigV4 auth, live node kill, disk bit-rot healing,
 #  S3 Cloud Witness offload, 3-way folder sync .sync-conflict, orphan shard GC):
 python3 scripts/docker_e2e_test.py
@@ -180,7 +180,7 @@ rclone lsd :s3,provider=Other,endpoint=http://127.0.0.1:9101,access_key_id=s3fly
 ### 4. Attach an Encrypted S3 Cloud Witness & Local Folder Sync
 
 ```bash
-# Start a headless node with an offsite Backblaze B2 / Cloudflare R2 witness & live Finder sync
+# Start a headless node with an offsite Backblaze B2 or Cloudflare R2 witness and live Finder sync
 cargo run -p s3-fly-server -- \
   --node-id mac-studio-01 \
   --bind 0.0.0.0:9000 \
@@ -217,11 +217,11 @@ crates/
 
 ---
 
-## Specifications, Deep Docs & Tests
+## Specifications, Book & Tests
 
-- **Wire & Security Spec**: [`PROTOCOL.md`](PROTOCOL.md) — framing, cryptography, threat boundaries, S3 Witness, and 3-way folder sync contracts.
-- **Full Engineering Book**: [`docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf`](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf) — complete monograph with illustrations, diagrams, charts, math, and Rust listings.
-- **Visual Assets**: [`docs/diagrams/`](docs/diagrams/) — 8 editable `.excalidraw` scenes, 8 vector `.svg`s, and 4 animated `.gif`s.
+- **Wire & Security Spec**: [`PROTOCOL.md`](PROTOCOL.md) (framing, cryptography, threat boundaries, S3 Witness, and 3-way folder sync contracts).
+- **Full Engineering Book**: [`docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf`](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf) (168-page illustrated guide with plain-English analogies, math, diagrams, charts, and Rust code).
+- **Visual Assets**: [`docs/diagrams/`](docs/diagrams/) (8 editable `.excalidraw` scenes, 8 vector `.svg` files, and 4 animated `.gif` visuals).
 - **Test Suites**:
   ```bash
   cargo test --workspace            # Core math, crypto, storage, immune, cortex & HTTP S3 integration tests

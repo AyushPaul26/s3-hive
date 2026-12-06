@@ -137,7 +137,7 @@
 <text x="338" y="530" class="t-mono" font-size="10.0" fill="#374151">BLAKE3-256 hash per shard</text>
 <rect x="612" y="96" width="260" height="488" rx="14" fill="#fffdf5" stroke="#b45309" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
 <text x="626" y="118" class="t-pill" font-size="11" fill="#b45309" letter-spacing="0.06em">3. 10 CONTENT-ADDRESSED SHARDS</text>
-<text x="742" y="146" text-anchor="middle" class="t-pill" font-size="11" fill="#b45309">6 DATA SHARDS (D0–D5)</text>
+<text x="742" y="146" text-anchor="middle" class="t-pill" font-size="11" fill="#b45309">6 DATA SHARDS (D0 to D5)</text>
 <g filter="url(#softGlow)"><polygon points="689.7,185.5 689.7,210.5 668.0,223.0 646.3,210.5 646.3,185.5 668.0,173.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="683.6,189.0 683.6,207.0 668.0,216.0 652.4,207.0 652.4,189.0 668.0,180.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
 <text x="668" y="202" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D0</text>
 <g filter="url(#softGlow)"><polygon points="763.7,185.5 763.7,210.5 742.0,223.0 720.3,210.5 720.3,185.5 742.0,173.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="757.6,189.0 757.6,207.0 742.0,216.0 726.4,207.0 726.4,189.0 742.0,180.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
@@ -150,7 +150,7 @@
 <text x="742" y="278" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D4</text>
 <g filter="url(#softGlow)"><polygon points="837.7,261.5 837.7,286.5 816.0,299.0 794.3,286.5 794.3,261.5 816.0,249.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="831.6,265.0 831.6,283.0 816.0,292.0 800.4,283.0 800.4,265.0 816.0,256.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
 <text x="816" y="278" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D5</text>
-<text x="742" y="366" text-anchor="middle" class="t-pill" font-size="11" fill="#1d4ed8">4 PARITY SHARDS (P0–P3)</text>
+<text x="742" y="366" text-anchor="middle" class="t-pill" font-size="11" fill="#1d4ed8">4 PARITY SHARDS (P0 to P3)</text>
 <g filter="url(#softGlow)"><polygon points="717.7,405.5 717.7,430.5 696.0,443.0 674.3,430.5 674.3,405.5 696.0,393.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="711.6,409.0 711.6,427.0 696.0,436.0 680.4,427.0 680.4,409.0 696.0,400.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
 <text x="696" y="422" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P0</text>
 <g filter="url(#softGlow)"><polygon points="809.7,405.5 809.7,430.5 788.0,443.0 766.3,430.5 766.3,405.5 788.0,393.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="803.6,409.0 803.6,427.0 788.0,436.0 772.4,427.0 772.4,409.0 788.0,400.0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>

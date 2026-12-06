@@ -80,7 +80,7 @@
 <rect x="20" y="16" width="1200" height="64" rx="10" fill="#fbfbfd" stroke="#ebedf2" stroke-width="1"/>
 <rect x="20" y="16" width="5" height="64" rx="2.5" fill="#b83b28"/>
 <text x="40" y="42" class="t-title" font-size="19">7. Live OS Hardware Telemetry, Youth Migration &amp; Cloud Witness Quorum</text>
-<text x="40" y="65" class="t-sub" font-size="12.5">Real OS probes steer shards off aging/full/high-wear drives onto fresh Macs &amp; NAS — plus 24/7 offsite S3 quorum</text>
+<text x="40" y="65" class="t-sub" font-size="12.5">Real OS probes steer shards off aging, full, or high-wear drives onto fresh Macs &amp; NAS, plus 24/7 offsite S3 quorum</text>
 <rect x="24" y="98" width="262" height="558" rx="14" fill="#fff9f9" stroke="#dc2626" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
 <text x="38" y="120" class="t-pill" font-size="11" fill="#dc2626" letter-spacing="0.06em">AGING &amp; CLIENTONLY NODES</text>
 <g transform="translate(76,152)" filter="url(#cardShadow)">
