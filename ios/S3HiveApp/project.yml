@@ -8,6 +8,10 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CLANG_ENABLE_MODULES: "YES"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    DEAD_CODE_STRIPPING: "YES"
     TARGETED_DEVICE_FAMILY: "1,2"
     MARKETING_VERSION: "3.0"
     CURRENT_PROJECT_VERSION: "1"
@@ -19,11 +23,10 @@ targets:
     sources:
       - path: Sources
       - path: Resources
-    info:
-      path: Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.s3hive.app
+        GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_ACCENT_COLOR_NAME: AccentColor
@@ -31,12 +34,28 @@ targets:
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-lresolv"
+          - "-liconv"
+          - "-lobjc"
+          - "-lc++"
+          - "-lz"
     dependencies:
       - framework: ../Frameworks/S3HiveCore.xcframework
         embed: false
+      - sdk: CoreFoundation.framework
+      - sdk: Foundation.framework
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: Network.framework
       - sdk: LocalAuthentication.framework
       - sdk: BackgroundTasks.framework
       - sdk: PhotosUI.framework
+
+schemes:
+  S3HiveApp:
+    build:
+      targets:
+        S3HiveApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release

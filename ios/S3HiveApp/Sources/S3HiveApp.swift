@@ -3,7 +3,7 @@ import BackgroundTasks
 
 @main
 struct S3HiveApp: App {
-    static let overnightSyncTaskID = "com.s3hive.app.overnight-peer-sync"
+    nonisolated static let overnightSyncTaskID = "com.s3hive.app.overnight-peer-sync"
 
     @StateObject private var engine = HiveEngine()
     @Environment(\.scenePhase) private var scenePhase
@@ -58,7 +58,7 @@ struct S3HiveApp: App {
         }
     }
 
-    static func scheduleOvernightChargingMaintenance() {
+    nonisolated static func scheduleOvernightChargingMaintenance() {
         let req = BGProcessingTaskRequest(identifier: overnightSyncTaskID)
         req.requiresExternalPower = true
         req.requiresNetworkConnectivity = true

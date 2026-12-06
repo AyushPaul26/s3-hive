@@ -37,8 +37,12 @@ struct LabSafetyView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
+                        let maxK = Double(max(2, (useHomeFleetMix ? 6 : Int(simPeers)) - 1))
                         HStack { Text("Data shards required (k)"); Spacer(); Text("\(Int(simK))").bold() }
-                        Slider(value: $simK, in: 1...Double(max(1, (useHomeFleetMix ? 6 : Int(simPeers)) - 1)), step: 1)
+                        Slider(value: $simK, in: 1...maxK, step: 1)
+                            .onChange(of: useHomeFleetMix) { _, isMix in
+                                if isMix && simK > 5 { simK = 5 }
+                            }
                     }
 
                     if !useHomeFleetMix {

@@ -43,21 +43,45 @@ jobs:
           brew install xcodegen
           cd ios/S3HiveApp
           xcodegen generate
+          plutil -lint Info.plist
+          xcodebuild -project S3HiveApp.xcodeproj -list
 
       - name: Build unsigned S3HiveApp.app for iPhone (arm64)
         run: |
-          xcodebuild \
+          set -o pipefail
+          mkdir -p build
+          if ! xcodebuild \
             -project ios/S3HiveApp/S3HiveApp.xcodeproj \
             -scheme S3HiveApp \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/ios-derived \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=NO \
-            build
+            build 2>&1 | tee build/xcodebuild.log; then
+            {
+              echo "### xcodebuild failed (key diagnostics)"
+              echo '```'
+              grep -E '(error:|fatal error:|Undefined symbols|ld:|BUILD FAILED)' build/xcodebuild.log | tail -n 80 || tail -n 80 build/xcodebuild.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 65
+          fi
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-failure-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Package S3HiveApp-unsigned.ipa (for Sideloadly / AltStore / SideStore)
         run: |

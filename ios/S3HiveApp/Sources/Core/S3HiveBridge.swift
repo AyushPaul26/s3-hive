@@ -4,6 +4,15 @@ import UIKit
 
 #if canImport(S3HiveFFI)
 import S3HiveFFI
+
+/// Thread-safe RAII wrapper around the Rust `S3HiveHandle` (`Arc<HiveOrganism>` + Tokio runtime).
+/// Avoids sending raw `OpaquePointer` across Swift concurrency boundaries and guarantees clean
+/// `s3hive_shutdown` teardown even when `HiveEngine` is `@MainActor`-isolated.
+private final class SendableHiveHandle: @unchecked Sendable {
+    let raw: OpaquePointer
+    init(_ raw: OpaquePointer) { self.raw = raw }
+    deinit { s3hive_shutdown(raw) }
+}
 #endif
 
 /// Observable main-actor bridge powering all native SwiftUI views.
@@ -62,10 +71,10 @@ final class HiveEngine: ObservableObject {
     @Published var labReport: HiveLabReport?
 
     #if canImport(S3HiveFFI)
-    private var rustHandle: OpaquePointer?
+    private var rustHandle: SendableHiveHandle?
     #endif
 
-    private var observers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     init() {
         self.remoteMacEndpoint = UserDefaults.standard.string(forKey: "s3hive_mac_endpoint") ?? "http://192.168.1.10:9000"
@@ -79,11 +88,6 @@ final class HiveEngine: ObservableObject {
         for obs in observers {
             NotificationCenter.default.removeObserver(obs)
         }
-        #if canImport(S3HiveFFI)
-        if let h = rustHandle {
-            s3hive_shutdown(h)
-        }
-        #endif
     }
 
     private func installPowerObservers() {
@@ -122,14 +126,15 @@ final class HiveEngine: ObservableObject {
         let dirStr = dataDir.path
         let nodeStr = localNodeID
 
-        let handle = await Task.detached(priority: .userInitiated) {
-            dirStr.withCString { cDir in
+        let handle: SendableHiveHandle? = await Task.detached(priority: .userInitiated) { () -> SendableHiveHandle? in
+            let rawPtr: OpaquePointer? = dirStr.withCString { cDir in
                 nodeStr.withCString { cNode in
                     secret.withCString { cSec in
                         s3hive_boot(cDir, cNode, cSec, quotaMB)
                     }
                 }
             }
+            return rawPtr.map(SendableHiveHandle.init)
         }.value
 
         if let h = handle {
@@ -164,7 +169,7 @@ final class HiveEngine: ObservableObject {
         let chg: Int32 = isCharging ? 1 : 0
         let act: Int32 = appActive ? 1 : 0
         let pct = UInt8(clamping: batteryPercent)
-        if let raw = s3hive_update_mobile_power(h, chg, act, pct) {
+        if let raw = s3hive_update_mobile_power(h.raw, chg, act, pct) {
             s3hive_free_string(raw)
         }
         #endif
@@ -179,7 +184,7 @@ final class HiveEngine: ObservableObject {
             let quotaMB = UInt64(quotaGB * 1024)
             _ = await Task.detached {
                 roleStr.withCString { cRole in
-                    if let ptr = s3hive_set_storage_role(h, cRole, quotaMB) {
+                    if let ptr = s3hive_set_storage_role(h.raw, cRole, quotaMB) {
                         s3hive_free_string(ptr)
                     }
                 }
@@ -196,7 +201,7 @@ final class HiveEngine: ObservableObject {
         errorBanner = nil
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            let statusJSON = await Task.detached { Self.consumeCString(s3hive_get_status_json(h)) }.value
+            let statusJSON = await Task.detached { Self.consumeCString(s3hive_get_status_json(h.raw)) }.value
             parseEmbeddedStatus(statusJSON)
             await refreshBrowse()
             return
@@ -212,11 +217,11 @@ final class HiveEngine: ObservableObject {
             let b = selectedBucket
             let p = currentPrefix
             let s = activeLane.rawValue
-            let raw = await Task.detached {
+            let raw = await Task.detached { () -> String in
                 b.withCString { cb in
                     p.withCString { cp in
                         s.withCString { cs in
-                            Self.consumeCString(s3hive_browse_json(h, cb, cp, cs))
+                            Self.consumeCString(s3hive_browse_json(h.raw, cb, cp, cs))
                         }
                     }
                 }
@@ -244,14 +249,14 @@ final class HiveEngine: ObservableObject {
         if let h = rustHandle {
             let b = selectedBucket
             let s = activeLane.rawValue
-            let res = await Task.detached {
+            let res = await Task.detached { () -> String in
                 data.withUnsafeBytes { rawBuf -> String in
                     let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
                     return b.withCString { cb in
                         key.withCString { ck in
                             contentType.withCString { cct in
                                 s.withCString { cs in
-                                    Self.consumeCString(s3hive_put_object(h, cb, ck, ptr, data.count, cct, cs))
+                                    Self.consumeCString(s3hive_put_object(h.raw, cb, ck, ptr, data.count, cct, cs))
                                 }
                             }
                         }
@@ -288,11 +293,11 @@ final class HiveEngine: ObservableObject {
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
             let b = selectedBucket
-            return await Task.detached {
+            return await Task.detached { () -> Data? in
                 var outLen: Int = 0
                 let rawPtr = b.withCString { cb in
                     key.withCString { ck in
-                        s3hive_get_object(h, cb, ck, &outLen)
+                        s3hive_get_object(h.raw, cb, ck, &outLen)
                     }
                 }
                 guard let ptr = rawPtr, outLen > 0 else { return nil }
@@ -310,10 +315,10 @@ final class HiveEngine: ObservableObject {
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
             let b = selectedBucket
-            _ = await Task.detached {
+            _ = await Task.detached { () -> String in
                 b.withCString { cb in
                     key.withCString { ck in
-                        Self.consumeCString(s3hive_delete_object(h, cb, ck))
+                        Self.consumeCString(s3hive_delete_object(h.raw, cb, ck))
                     }
                 }
             }.value
@@ -333,11 +338,11 @@ final class HiveEngine: ObservableObject {
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
             let zone = "home-lan"
-            let raw = await Task.detached {
+            let raw = await Task.detached { () -> String in
                 peerName.withCString { cp in
                     endpointOrIroh.withCString { ce in
                         zone.withCString { cz in
-                            Self.consumeCString(s3hive_join_peer(h, cp, ce, cz))
+                            Self.consumeCString(s3hive_join_peer(h.raw, cp, ce, cz))
                         }
                     }
                 }
@@ -357,11 +362,11 @@ final class HiveEngine: ObservableObject {
     func joinSwarmGroup(name: String, passphrase: String, peerHint: String) async {
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            let raw = await Task.detached {
+            let raw = await Task.detached { () -> String in
                 name.withCString { cn in
                     passphrase.withCString { cp in
                         peerHint.withCString { ch in
-                            Self.consumeCString(s3hive_join_group_passphrase(h, cn, cp, ch))
+                            Self.consumeCString(s3hive_join_group_passphrase(h.raw, cn, cp, ch))
                         }
                     }
                 }
@@ -388,7 +393,7 @@ final class HiveEngine: ObservableObject {
         }
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            let raw = await Task.detached { Self.consumeCString(s3hive_get_vault_json(h)) }.value
+            let raw = await Task.detached { Self.consumeCString(s3hive_get_vault_json(h.raw)) }.value
             if let data = extractEnvelopeData(raw),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let phrase = obj["recovery_phrase"] as? String {
@@ -406,7 +411,7 @@ final class HiveEngine: ObservableObject {
         guard ok else { return }
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            let raw = await Task.detached { Self.consumeCString(s3hive_split_shamir_json(h, 2, 3)) }.value
+            let raw = await Task.detached { Self.consumeCString(s3hive_split_shamir_json(h.raw, 2, 3)) }.value
             if let data = extractEnvelopeData(raw),
                let shares = try? JSONDecoder().decode([HiveShamirShare].self, from: data) {
                 self.shamirShares = shares
@@ -430,8 +435,8 @@ final class HiveEngine: ObservableObject {
         let label = "iPhone WORM \(DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .short))"
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            _ = await Task.detached {
-                label.withCString { cl in Self.consumeCString(s3hive_create_snapshot_json(h, cl, 30)) }
+            _ = await Task.detached { () -> String in
+                label.withCString { cl in Self.consumeCString(s3hive_create_snapshot_json(h.raw, cl, 30)) }
             }.value
             statusBanner = "Locked 30-day WORM recovery snapshot"
             await refreshAll()
@@ -450,8 +455,8 @@ final class HiveEngine: ObservableObject {
     func restoreWormSnapshot(id: String) async {
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            _ = await Task.detached {
-                id.withCString { cid in Self.consumeCString(s3hive_restore_snapshot_json(h, cid)) }
+            _ = await Task.detached { () -> String in
+                id.withCString { cid in Self.consumeCString(s3hive_restore_snapshot_json(h.raw, cid)) }
             }.value
             statusBanner = "Restored snapshot \(id)"
             await refreshAll()
@@ -468,7 +473,7 @@ final class HiveEngine: ObservableObject {
     func runMaintenanceAndPoR() async {
         #if canImport(S3HiveFFI)
         if let h = rustHandle {
-            let raw = await Task.detached { Self.consumeCString(s3hive_run_background_maintenance(h)) }.value
+            let raw = await Task.detached { Self.consumeCString(s3hive_run_background_maintenance(h.raw)) }.value
             if raw.contains("\"ok\":true") {
                 statusBanner = "Overnight PoR audit & causally stable GC verified"
                 await refreshAll()
