@@ -1402,6 +1402,289 @@ pub fn is_authorized(&self, headers: &HeaderMap) -> bool {
     }
 
 
+def chapter_15() -> dict:
+    return {
+        "part": 4,
+        "number": 15,
+        "title": "S3-Hive v3: Availability-Aware Swarms, Local Repair & Deterministic Simulation",
+        "epigraph": (
+            "A storage design that looks brilliant on a whiteboard still has to survive "
+            "a hundred sleeping phones, a tripped breaker in the garage, and a liar on the wire.",
+            "S3-Hive v3 Engineering Notes",
+        ),
+        "summary": (
+            "Real personal fleets never behave like tidy cloud server racks. Phones sleep "
+            "in pockets, laptops close their lids on airplanes, home uploads crawl, and "
+            "families save duplicate copies of the exact same photo library across three "
+            "devices. This chapter walks through the S3-Hive v3 architecture upgrades: "
+            "availability-aware shard placement driven directly by Poisson-Binomial math, "
+            "intelligent per-object hybrid redundancy, Azure-style Local Reconstruction "
+            "Codes (LRC) with TotalRecall risk-based lazy repair, vault-scoped FastCDC "
+            "deduplication and pre-encryption compression, dynamic mobile storage roles, "
+            "a constrained multi-objective Cortex optimizer, eight protocol security "
+            "hardenings, and a FoundationDB-style deterministic simulator benchmarking "
+            "224 devices head-to-head."
+        ),
+        "blocks": [
+            h2("1. Availability-Aware Placement: Sleep Is Not Destruction"),
+            p(
+                "One of the easiest traps in distributed storage is lumping two very different "
+                "events into one bucket: a laptop closing its lid for twenty minutes, and a hard "
+                "drive catching fire forever. Classic datacenter stores barely have to tell those "
+                "two apart because rack servers stay powered on 99.95% of the year. Inside a real "
+                "home swarm, temporary unavailability happens every single hour."
+            ),
+            p(
+                "Picture a typical family fleet of six machines: a home NAS running 99% of the "
+                "time, a gaming PC awake 95% of the day, a MacBook open 65% of the time, an Android "
+                "phone reachable 50% of the time, an iPhone reachable 40% of the time, and a tiny "
+                "offsite Cloud Witness online 99.9% of the time. Treating all six machines as "
+                "identical twins leads straight to either flaky reads or bloated cloud bills."
+            ),
+            analogy(
+                "The Volunteer Fire Station Roster",
+                "Imagine scheduling volunteers to cover a neighborhood fire truck that needs at "
+                "least three crew members on duty to roll out. You would never schedule three "
+                "part-time commuters who are only in town half the week and call it a day. You "
+                "anchor the roster with one or two neighbors who work from home full-time, fill "
+                "the backup slots with part-timers, and pay an on-call contractor only if the "
+                "combined odds of fielding three people drop below your safety target. S3-Hive v3 "
+                "does the exact same math on every single write."
+            ),
+            p(
+                "In S3-Hive v3, `evaluate_poisson_binomial_read_availability` inside "
+                "`crates/s3-fly-core/src/durability.rs` no longer just prints an informational "
+                "number on a dashboard. It directly drives shard selection inside "
+                "`select_availability_aware_nodes` (`crates/s3-fly-core/src/placement.rs`) and "
+                "`plan_availability_aware_storage`. First, the planner spreads shards across "
+                "local Anchor and Mobile peers in distinct physical zones to keep cloud spending "
+                "at zero. Then it runs exact Poisson-Binomial dynamic programming to calculate "
+                "`P(online >= k)` across that chosen peer set. Only if the local set falls short "
+                "of the user's availability target does it swap the least-available local slot "
+                "for the cheapest offsite Cloud Witness, stopping the instant the target is met."
+            ),
+            table(
+                "Table 15-1: Homogeneous vs. Heterogeneous Read Availability Check (RS(3,3) across 6 peers)",
+                ["Fleet Configuration", "Online Probabilities", "Read Avail P(>=3)", "Disk / 100 GB", "Key Insight"],
+                [
+                    ["Homogeneous 80% peers", "6 x 80.0%", "98.3040%", "200.0 GB", "Clean baseline for interactive sliders"],
+                    ["Mixed Home Fleet", "99.9%, 99%, 95%, 65%, 50%, 40%", "99.46%+", "200.0 GB", "NAS + PC + Cloud anchor read quorum cleanly"],
+                    ["All Sleeping Laptops", "6 x 60.0%", "82.08%", "200.0 GB", "Unusable without Anchor or Cloud Witness"],
+                ],
+            ),
+            h2("2. Intelligent Hybrid Redundancy: Stop Forcing Every File Into One Mold"),
+            p(
+                "Reed-Solomon erasure coding shines on a 2 GB 4K home video, cutting disk use from "
+                "6 GB under 3x mirroring down to 3.3 GB. On a 4 KB Markdown shopping list that gets "
+                "edited twenty times an afternoon, chopping the file into ten tiny pieces across "
+                "ten hosts burns CPU and network round-trips for almost zero disk savings."
+            ),
+            p(
+                "S3-Hive v3 introduces `classify_object` and `select_hybrid_strategy` in "
+                "`crates/s3-fly-core/src/redundancy.rs`. Every file picks its own redundancy "
+                "strategy automatically, and `evaluate_lifecycle_transition` lets an object "
+                "change strategies quietly over its lifetime without bothering the user."
+            ),
+            table(
+                "Table 15-2: Per-Object Hybrid Redundancy Policy (crates/s3-fly-core/src/redundancy.rs)",
+                ["Object Class", "Selected Strategy", "Lifecycle Behavior"],
+                [
+                    ["SmallHot (<= 64 KiB or hot <= 256 KiB)", "Replication(3x)", "Sub-millisecond direct reads, zero RS decode overhead"],
+                    ["MutableActive (>= 3 recent edits)", "Replication(3x) -> LRC(6,2,2)", "Fast overwrites at first; compacts by 44% after 7 calm days"],
+                    ["LargeVideo & Standard", "LRC(6,2,2) (1.67x)", "O(1) HTTP 206 seek + 50% lower residential repair traffic"],
+                    ["ArchivedMedia (>= 30d cold)", "LRC(12,2,2) (1.33x)", "Maximum storage density for long-term family photo vaults"],
+                    ["CriticalDocument / PrivateVault", "RS(6,4) + Cloud Witness", "Strict offsite zone guarantee plus full zero-knowledge sealing"],
+                    ["Temporary / Scratch (`tmp/`, `.part`)", "Replication(2x)", "Minimal disk and bandwidth footprint"],
+                ],
+            ),
+            h2("3. Cutting Residential Repair Traffic in Half with Azure-Style LRC & Lazy Repair"),
+            p(
+                "Home internet links are famously lopsided: you might have 500 Mbps download and "
+                "only 25 Mbps upload. Under classic `RS(6, 4)`, losing a single 1 GB data shard on "
+                "one machine forces the Macrophage healer to pull 6 GB from six surviving peers "
+                "just to rebuild that single missing 1 GB shard."
+            ),
+            p(
+                "Inspired by Microsoft Azure Storage's Local Reconstruction Codes (Huang et al., "
+                "USENIX ATC 2012), `crates/s3-fly-core/src/lrc.rs` implements real byte-exact "
+                "`LRC(k, l, g)` over `GF(2^8)`. Take `LRC(6, 2, 2)`: it uses the exact same 10 "
+                "shards and 1.67x disk overhead as `RS(6, 4)`, yet splits the 6 data shards into "
+                "two local groups of 3 (`[D0, D1, D2 -> L0]` and `[D3, D4, D5 -> L1]`), backed by "
+                "two global Reed-Solomon parities (`G0, G1`). Repairing any single missing data "
+                "shard now reads only 3 local shards instead of 6, cutting repair traffic by 50%."
+            ),
+            code(
+                "Listing 15-1: Local XOR single-shard repair reading only k/l shards (crates/s3-fly-core/src/lrc.rs)",
+                "rust",
+                """pub fn repair_single_shard_local(
+    profile: LrcProfile,
+    missing_idx: usize,
+    shards: &[Option<Vec<u8>>],
+) -> Result<(Vec<u8>, usize)> {
+    let group_idx = if missing_idx < profile.data_shards {
+        profile.group_for_data_shard(missing_idx).unwrap()
+    } else {
+        missing_idx - profile.data_shards
+    };
+    let mut group_slots = profile.local_group_members(group_idx);
+    group_slots.push(profile.local_parity_index(group_idx));
+
+    let mut recovered = vec![0u8; shard_size];
+    let mut reads = 0usize;
+    for &idx in &group_slots {
+        if idx != missing_idx {
+            xor_into(&mut recovered, shards[idx].as_ref().unwrap());
+            reads += 1; // Only 3 reads for LRC(6,2,2) instead of 6!
+        }
+    }
+    Ok((recovered, reads))
+}""",
+            ),
+            p(
+                "Even better, S3-Hive v3 pairs LRC with TotalRecall-style risk-based lazy repair "
+                "inside `HiveOrganism::heal_swarm`. When a laptop closes its lid and enters the "
+                "`Dormant` role, the healer checks two facts before spending a single byte of "
+                "upload bandwidth: first, is the peer still inside the optimizer's grace window "
+                "(30 minutes to 2 hours depending on parity depth)? Second, do more than `k` "
+                "healthy shards still survive elsewhere? If both are yes, S3-Hive simply waits. "
+                "When the laptop wakes up twenty minutes later, its shards are still right where "
+                "we left them, and zero gigabytes were wasted rebuilding them."
+            ),
+            h2("4. Vault-Scoped FastCDC Deduplication & Compression Before Encryption"),
+            p(
+                "Families rarely store neatly de-duplicated folders. Mom's MacBook, Dad's NAS "
+                "backup, and a shared vacation drive often hold three copies of the exact same "
+                "100 GB photo archive, sometimes with small metadata edits tacked onto the front "
+                "of files. Fixed 4 MiB chunk boundaries break completely if you insert even 10 "
+                "bytes at the beginning of a file, because every later block shifts out of alignment."
+            ),
+            p(
+                "Inside `crates/s3-fly-core/src/dedup.rs`, S3-Hive v3 adds FastCDC (Xia et al., "
+                "USENIX ATC 2016) using a fast 256-entry Gear rolling hash with normalized "
+                "cut-point masks (`mask_s` and `mask_l`). Because boundaries depend on the bytes "
+                "themselves rather than fixed offsets, inserting a header at the front of a file "
+                "only alters the very first chunk; every chunk after it snaps right back into sync."
+            ),
+            warning(
+                "Never Deduplicate Across Unauthorized Vaults",
+                "Naive global deduplication leaks whether another user owns a specific file "
+                "(the classic confirmation-of-a-file side channel). S3-Hive v3 derives a separate "
+                "keyed BLAKE3 deduplication key per vault (`vault_scoped_chunk_id`), so two "
+                "different vaults uploading the exact same tax PDF produce completely unrelated "
+                "chunk IDs and never share references."
+            ),
+            p(
+                "Right alongside FastCDC, S3-Hive v3 compresses compressible payloads (JSON, logs, "
+                "source code, documents) using fast zlib *before* AES-256-GCM encryption "
+                "(`compress_before_encrypt`). Because encrypted ciphertext looks like pure random "
+                "noise, compressing after encryption accomplishes nothing. Compressing before "
+                "encryption shrinks text and JSON by 50% to 80%, while an automatic guard skips "
+                "already-compressed formats like JPEG, HEIC, MP4, and ZIP so CPU is never wasted."
+            ),
+            h2("5. Turning Phones Into Dynamic Opportunistic Storage Peers"),
+            p(
+                "Earlier versions of S3-Hive played it safe by locking every phone to `ClientOnly` "
+                "mode. That prevented sleeping phones from triggering repair storms, yet left "
+                "hundreds of gigabytes of fast smartphone flash storage completely unused while "
+                "sitting plugged into a nightstand charger for eight hours every night."
+            ),
+            p(
+                "S3-Hive v3 replaces that binary switch with six dynamic `StorageRole` states in "
+                "`crates/s3-fly-core/src/device.rs`: `Anchor` (always-on desktops and NAS servers), "
+                "`Mobile` (phones storing encrypted shards opportunistically while charging or "
+                "foreground-active), `Dormant` (temporarily unreachable peers that safely retain "
+                "existing shards during lazy-repair grace windows), `CloudWitness`, `EdgeCache`, "
+                "and `ClientOnly`. Importantly, S3-Hive never pretends iOS or Android will let a "
+                "background daemon run forever; phones contribute capacity strictly inside real "
+                "OS power and foreground boundaries via `update_mobile_state`."
+            ),
+            h2("6. Upgrading the AI Cortex Into a Constrained Multi-Objective Optimizer"),
+            p(
+                "Pure trial-and-error machine learning works nicely for tuning cache sizes, but "
+                "you should never let an exploratory bandit gamble with your family photos by "
+                "trying out a reckless low-durability setting just to see what happens. In "
+                "`crates/s3-fly-cortex/src/optimizer.rs`, S3-Hive v3 reframes storage decisions "
+                "as a strict constrained optimization problem."
+            ),
+            eq(
+                "min  C_cloud + alpha * C_storage + beta * C_energy + gamma * C_network   "
+                "subject to   P(loss) <= epsilon,   P(read) >= A_target,   L_p99 <= L_target",
+                "Constrained multi-objective formulation enforced by solve_constrained_optimization in s3-fly-cortex.",
+            ),
+            p(
+                "Hard deterministic safety invariants lock the feasible region first: any profile "
+                "whose Markov loss probability exceeds `epsilon` or whose exact Poisson-Binomial "
+                "read availability falls below `A_target` is rejected immediately. Within that "
+                "verified safe set, the solver minimizes monthly cloud spend, disk amplification, "
+                "active device energy, and repair/hedge network traffic, automatically selecting "
+                "the exact minimum Cloud Witness shard count, LRC layout, lazy-repair grace "
+                "window, and hedged read fanout."
+            ),
+            h2("7. Eight Protocol Security & Distributed Correctness Hardenings"),
+            p(
+                "Offline-friendly HLC CRDT catalogs shine for normal photo uploads and folder "
+                "sync, yet adversarial peers and destructive operations demand tighter armor. "
+                "S3-Hive v3 adds eight concrete defenses across `crates/s3-fly-core/src/security.rs` "
+                "and `crates/s3-fly-storage/src/v3_store.rs`:"
+            ),
+            bullets([
+                "**Immutable WORM Recovery Snapshots (`SnapshotStore`)**: Lock point-in-time bucket states until `locked_until`, refusing deletion and pinning referenced shards against GC so ransomware wipes roll back cleanly with one click.",
+                "**Shamir `(t, n)` Threshold Vault Recovery (`shamir_split` / `shamir_reconstruct`)**: Splits the 16-word Personal Vault phrase over `GF(2^8)` across family guardians (such as 2-of-3 or 3-of-5) so losing one laptop never locks a vault forever.",
+                "**Replay-Resistant Peer Auth (`ReplayGuard`)**: Rejects captured peer RPCs using a ±60-second timestamp window, single-use nonce cache, and keyed BLAKE3 MAC covering method, path, timestamp, nonce, and body digest.",
+                "**Ed25519 Signed Storage Manifests (`SignedManifest`)**: Signs every canonical `ObjectMetadata` manifest with `ed25519-dalek` so unauthorized peers cannot forge or silently tamper with object records.",
+                "**Cryptographic Proof of Retrievability (`PorChallenge` / `PorResponse`)**: Probes random byte windows on remote shards using a fresh nonce, verifying honest on-disk storage in 64 bytes of wire proof and quarantining cheaters via `s3-fly-immune`.",
+                "**Per-Device Capability ACLs (`DeviceCapability`)**: Restricts compromised member devices to specific buckets and verbs (`Read`, `Write`, `Delete`, `RotateKeys`, `AdminMembership`).",
+                "**Causally Stable Garbage Collection (`CausalGcTracker`)**: Tracks each peer's synced HLC watermark and refuses to delete unreferenced shards while a dormant laptop may still hold references to them.",
+                "**Quorum Consensus for Critical Ops (`QuorumConsensusLog`)**: Protects membership changes, key epoch rotations, and destructive deletes behind monotonic epoch-numbered `floor(N/2) + 1` Ed25519-signed Anchor approvals.",
+            ]),
+            h2("8. Proving It All in the 224-Node Deterministic Simulation Lab"),
+            p(
+                "Building clever algorithms is easy; proving they hold up together under simultaneous "
+                "partitions, garage power cuts, dying drives, lying peers, and skewed clocks is the "
+                "real test. Taking inspiration from FoundationDB's famous deterministic simulation "
+                "engine, S3-Hive v3 ships a dedicated `s3-fly-sim` crate driven solely by a seeded "
+                "`ChaCha8Rng` and a virtual discrete clock. Run the same seed twice on macOS or Linux "
+                "and you get a bit-for-bit identical trace."
+            ),
+            p(
+                "Using `cargo run -p s3-fly-sim -- --seed 42`, we replayed 15 simulated days across "
+                "224 heterogeneous nodes (100 phones, 100 laptops, 20 NAS anchors, and 4 Cloud "
+                "Witnesses) injected with 23 network partitions, 17 correlated zone power outages, "
+                "3 permanent disk deaths, 7 Byzantine malicious peers, and ±4,500 ms of clock skew. "
+                "All three storage architectures ran on the exact same fault schedule and object workload."
+            ),
+            fig(
+                "assets/charts/chart_06_v3_deterministic_lab.png",
+                "Head-to-head deterministic simulation (s3-fly-sim, seed=42, 224 nodes over 15 simulated days): "
+                "S3-Hive v3 Adaptive achieves the highest read availability (99.959%), slashes residential repair "
+                "traffic by 93.3% relative to static RS(6,4), and cuts physical disk footprint by 60.1% compared to 3x replication.",
+            ),
+            table(
+                "Table 15-3: Reproducible 224-Node Deterministic Simulation Results (seed=42, 15 days)",
+                ["Architecture", "Data Loss", "Read Avail", "Repair Traffic", "Storage Amp", "p99 Latency", "Energy (Wh/d)", "Meta Errors"],
+                [
+                    ["MeshHold-Style Replication (3x)", "0.0000%", "99.873%", "3,034.3 GB", "3.00x", "7.2 ms", "2,101 Wh", "0"],
+                    ["Static Reed-Solomon RS(6,4)", "0.0000%", "99.340%", "5,804.8 GB", "1.67x", "12.8 ms", "2,249 Wh", "0"],
+                    ["S3-Hive v3 Adaptive (Hybrid+LRC+Lazy+Dedup)", "0.0000%", "99.959%", "391.4 GB", "1.20x", "9.9 ms", "1,960 Wh", "0"],
+                ],
+            ),
+            clever(
+                "Why S3-Hive v3 Beats Both Pure Replication and Static RS at the Same Time",
+                "Look closely at Table 15-3. Pure 3x replication delivers fast reads but pays a "
+                "brutal 3.00x disk penalty and burns 3 TB of repair traffic. Static RS(6,4) trims "
+                "disk use to 1.67x, yet drops read availability to 99.340% on sleeping fleets and "
+                "explodes residential repair bandwidth to 5.8 TB because every missing shard reads "
+                "six surviving shards eagerly. By combining availability-aware placement, hybrid "
+                "Replication/LRC(6,2,2), TotalRecall lazy repair (4,540 unnecessary rebuilds "
+                "skipped), LRC local healing (896 half-bandwidth repairs), vault-scoped FastCDC "
+                "dedup, and pre-encryption compression, S3-Hive v3 achieves 99.959% read "
+                "availability, 1.20x physical storage footprint, and just 391.4 GB of repair traffic "
+                "(a 93.3% reduction versus static RS) with zero metadata errors."
+            ),
+        ],
+    }
+
+
 def appendix_a() -> dict:
     return {
         "part": 5,
@@ -2426,6 +2709,7 @@ def get_chapters() -> list[dict]:
     return [
         chapter_13(),
         chapter_14(),
+        chapter_15(),
         appendix_a(),
         appendix_b(),
         appendix_c(),

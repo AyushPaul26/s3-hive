@@ -33,9 +33,9 @@ S3-Hive combines an **S3-compatible HTTP REST API** with a **BitTorrent-inspired
   AAD = "s3-hive:v2:{bucket}/{key}#stripe={index}@epoch={key_epoch}"
   ```
 - **Three Strict Privacy Lanes**:
-  1. `common` — Encrypted with the Swarm Group's current epoch key (`key_epoch`), visible to authorized group members and revocable **Pollinator** guest passes (`X-S3Fly-Pass` / `?pass=pol-...`).
-  2. `private_vault` — Zero-knowledge encrypted with the uploader's personal 128-bit Vault key **before** sharding; peers host opaque parity shards without ever decrypting filenames or payloads.
-  3. `local_only` — Encrypted with the local node key and strictly confined to local storage (zero peer replication).
+  1. `common`: Encrypted with the Swarm Group's current epoch key (`key_epoch`), visible to authorized group members and revocable **Pollinator** guest passes (`X-S3Fly-Pass` / `?pass=pol-...`).
+  2. `private_vault`: Zero-knowledge encrypted with the uploader's personal 128-bit Vault key **before** sharding; peers host opaque parity shards without ever decrypting filenames or payloads.
+  3. `local_only`: Encrypted with the local node key and strictly confined to local storage (zero peer replication).
 
 ### 2.3 Group Membership Revocation & Forward Key Rotation
 - Revoking a device (`POST /_fly/groups/{id}/revoke`) adds the device ID to `revoked_devices`, increments `key_epoch`, and derives a fresh 256-bit epoch key chained from the previous epoch key + fresh 256-bit OS CSPRNG entropy.
@@ -76,7 +76,7 @@ S3-Hive combines an **S3-compatible HTTP REST API** with a **BitTorrent-inspired
 
 Objects larger than `stripe_size` (default `4 MiB`, configurable via `--stripe-size-kb`) are split into ordered `StripeManifest` segments:
 - Each stripe `i` is independently encrypted and RS(`k, m`)-encoded into `k + m` content-addressed BLAKE3 shards distributed across distinct failure zones using device-aware placement weights.
-- **O(1) HTTP `206 Partial Content`**: A `Range: bytes=start-end` request computes `first_stripe = start / stripe_size` and `last_stripe = end / stripe_size`, fetches and reconstructs **only** the overlapping stripes, and returns exact byte slice + `Content-Range` header — enabling instant seeking on multi-gigabyte 4K videos and audio streams without buffering the full object.
+- **O(1) HTTP `206 Partial Content`**: A `Range: bytes=start-end` request computes `first_stripe = start / stripe_size` and `last_stripe = end / stripe_size`, fetches and reconstructs **only** the overlapping stripes, and returns exact byte slice + `Content-Range` header: enabling instant seeking on multi-gigabyte 4K videos and audio streams without buffering the full object.
 - **Orphan Shard GC**: `POST /_fly/gc?min_age=<secs>` (and the periodic background GC loop) cross-references disk shard hashes against all live + historical `redb` catalog manifests and removes unreferenced shards older than `min_age`.
 - **LEDBAT Repair Pacer**: Background Macrophage heals and Youth Migrations pass through a token-bucket bandwidth cap (`--repair-budget-mbps`, default `16 MiB/s`) with automatic yield during foreground S3 latency spikes.
 
@@ -124,8 +124,8 @@ Every 30 seconds (and via `POST /_fly/nodes/telemetry`), each node probes:
 
 ### 7.2 Honest Effective Durability
 `DurabilityReport` reports **both**:
-1. `durability_nines` — Theoretical IID Markov MTTDL nines.
-2. `effective_durability_nines` — Realistic correlated-failure durability computed from:
+1. `durability_nines`: Theoretical IID Markov MTTDL nines.
+2. `effective_durability_nines`: Realistic correlated-failure durability computed from:
    - Storage-eligible nodes only (`storage_eligible_nodes`)
    - Distinct physical/cloud failure zones (`distinct_failure_domains`)
    - Exact **Poisson-Binomial** heterogeneous availability across the live device mix
@@ -150,3 +150,69 @@ restic -r s3:http://127.0.0.1:9000/dna-backups backup ~/Documents
 # 3. Rclone mount / sync
 rclone lsd :s3,provider=Other,endpoint=http://127.0.0.1:9000,access_key_id=s3flyadmin,secret_access_key=s3flysecretkey:
 ```
+
+---
+
+## 9. S3-Hive v3 Adaptive Architecture & Hardening (`s3-hive/3.0`)
+
+S3-Hive v3 upgrades the core storage engine, optimizer, security plane, and verification pipeline for heterogeneous personal hardware fleets (mixing always-on NAS anchors, sleeping laptops, opportunistic charging phones, and offsite Cloud Witnesses).
+
+### 9.1 Availability-Aware Erasure Coding & Minimum-Cost Cloud Placement
+- Separates **permanent data loss** (annual disk failure rate + repair MTTR) from **temporary read unavailability** (per-peer online probability `p_i`).
+- Uses exact **Poisson-Binomial dynamic programming** (`evaluate_poisson_binomial_read_availability`) over heterogeneous peer uptime scores to drive shard placement (`select_availability_aware_nodes`) and profile selection (`plan_availability_aware_storage`).
+- Minimizes monthly cloud witness spend by placing local Anchor and Mobile peers first and substituting the exact minimum number of cheapest Cloud Witness peers needed to satisfy `P(online >= k) >= A_target`.
+
+### 9.2 Intelligent Hybrid Redundancy & Lifecycle Transitions
+- Object-level classification (`classify_object`, `select_hybrid_strategy`) picks the right encoding per object:
+  - `SmallHot` / `MutableActive`: `Replication(3x)` for sub-millisecond reads and fast overwrites, automatically compacting to `LRC(6,2,2)` once stabilized (`evaluate_lifecycle_transition`).
+  - `LargeVideo` / `Standard`: `LRC(6,2,2)` (`1.67x` amplification, O(1) range seeking, 50% single-shard repair savings).
+  - `ArchivedMedia`: `LRC(12,2,2)` (`1.33x` amplification).
+  - `CriticalDocument` / `PrivateVault`: high-parity encoding with mandatory offsite Cloud Witness placement.
+  - `Temporary`: minimal `Replication(2x)`.
+
+### 9.3 Local Reconstruction Codes (`LRC(k, l, g)`) & Risk-Based Lazy Repair
+- Implemented in `crates/s3-fly-core/src/lrc.rs` over `GF(2^8)`: splits `k` data shards into `l` disjoint local XOR parity groups plus `g` global Reed-Solomon parities.
+- Single-shard local repair (`repair_single_shard_local`) reconstructs any missing data shard in `LRC(6,2,2)` by reading only **3 source shards** instead of 6 (cutting residential repair traffic by 50%).
+- **TotalRecall-style Risk-Based Lazy Repair**: `heal_swarm` defers rebuilding shards assigned to temporarily `Dormant` peers inside the optimizer's grace window whenever surviving healthy shards maintain safe redundancy margin (`> k`).
+
+### 9.4 Vault-Scoped FastCDC Deduplication & Compression-Before-Encryption
+- **FastCDC** (`crates/s3-fly-core/src/dedup.rs`) uses a deterministic 256-entry Gear rolling hash with normalized chunking masks (`mask_s`, `mask_l`) so duplicate media across family devices deduplicates even after prefix edits.
+- Chunk identifiers use keyed BLAKE3 (`BLAKE3_keyed(vault_dedup_key, plaintext_chunk)`) scoped strictly inside each authorized vault or lane, preventing cross-vault existence side-channel leaks.
+- **Pre-encryption compression** (`compress_before_encrypt`, `flate2` zlib fast) shrinks compressible payloads (JSON, logs, text, code) before AES-256-GCM sealing while automatically skipping already-compressed media (`jpeg`, `heic`, `mp4`, `zip`, `zst`).
+
+### 9.5 Dynamic Storage Roles (`StorageRole`)
+- Peers support six dynamic roles: `Anchor`, `Mobile` (opportunistic encrypted shard storage on phones while charging or foreground-active), `Dormant` (retains shards safely without triggering rebuild storms), `CloudWitness`, `EdgeCache`, and `ClientOnly`.
+- Transitioned dynamically via `POST /_fly/v3/nodes/{id}/role`.
+
+### 9.6 Constrained Multi-Objective Cortex Optimizer
+- Formulated in `crates/s3-fly-cortex/src/optimizer.rs`:
+  - Minimizes `C_cloud + alpha * C_storage + beta * C_energy + gamma * C_network`
+  - Strictly subject to deterministic hard safety constraints: `P(data loss) <= epsilon`, `P(successful read) >= A_target`, and `L_p99 <= L_target`.
+- Deterministic safety bounds lock the feasible region so UCB1 exploration can never weaken durability or availability below user targets.
+
+### 9.7 Security & Distributed Correctness Primitives
+- **Immutable WORM Recovery Snapshots** (`SnapshotStore`): point-in-time catalog snapshots locked until `locked_until`, refusing deletion and pinning referenced shards against GC.
+- **Shamir `(t, n)` Threshold Vault Recovery** (`shamir_split` / `shamir_reconstruct` over `GF(2^8)`): splits the 16-word Personal Vault phrase into guardian shares so losing a device cannot lock the vault.
+- **Replay-Resistant Peer Requests** (`ReplayGuard`): ±60s timestamp window + single-use nonce cache + keyed BLAKE3 MAC over `(method, path, timestamp, nonce, body_hash)`.
+- **Ed25519 Signed Storage Manifests** (`SignedManifest`): every `ObjectMetadata` manifest is signed by the writer's persistent Ed25519 key (`ed25519-dalek`).
+- **Cryptographic Proof of Retrievability (PoR)** (`PorChallenge` / `PorResponse`): randomized byte-window sampling proves on-disk shard retention in 64 bytes of wire proof and feeds failures directly into Byzantine quarantine.
+- **Per-Device Capability ACLs** (`DeviceCapability`): restricts compromised member devices to explicit buckets and verbs.
+- **Causally Stable Garbage Collection** (`CausalGcTracker`): protects orphaned shards until all active/dormant peers within the dormancy grace window advance their synced HLC watermarks past the deletion timestamp.
+- **Quorum Consensus Log** (`QuorumConsensusLog`): protects membership changes, key epoch rotations, and destructive operations with monotonic epoch-numbered `floor(N/2) + 1` Ed25519-signed Anchor votes.
+
+### 9.8 Deterministic Distributed Systems Laboratory (`crates/s3-fly-sim`)
+- FoundationDB-style seeded discrete-event simulator (`ChaCha8Rng` + virtual clock) modeling 100 phones, 100 laptops, 20 NAS anchors, and 4 Cloud Witnesses under deterministic network partitions, correlated power outages, permanent disk failures, malicious peers, and clock skew.
+- Benchmarks identical workloads across MeshHold-style `3x` Replication, Static `RS(6,4)`, and S3-Hive v3 Adaptive.
+- Run locally: `cargo run -p s3-fly-sim -- --seed 42`.
+
+### 9.9 S3-Hive v3 Control API Endpoints
+- `GET /_fly/v3/status`
+- `POST /_fly/v3/simulate/erasure`
+- `POST /_fly/v3/optimizer/targets`
+- `GET /_fly/v3/snapshots` & `POST /_fly/v3/snapshots`
+- `POST /_fly/v3/snapshots/{id}/restore`
+- `POST /_fly/v3/nodes/{id}/role`
+- `POST /_fly/v3/vault/threshold-split` & `POST /_fly/v3/vault/threshold-recover`
+- `POST /_fly/v3/por/audit`
+- `POST /_fly/v3/lab/run`
+

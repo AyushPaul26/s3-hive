@@ -270,11 +270,68 @@ def chart_05_rs_profiles_overhead():
     plt.close(fig)
 
 
+def chart_06_v3_deterministic_lab():
+    """3-panel quantitative benchmark directly from s3-fly-sim (seed=42, 224 nodes)."""
+    import json
+    sim_path = Path("/Users/samarthmahendra/Downloads/s3/docs/book/assets/sim_benchmark_results.json")
+    data = json.loads(sim_path.read_text())
+    results = data["results"]
+
+    short_labels = ["MeshHold\n3x Rep", "Static\nRS(6,4)", "S3-Hive v3\nAdaptive"]
+    colors = [SLATE, AMBER, COBALT]
+
+    avails = [r["read_availability_percent"] for r in results]
+    repairs = [r["repair_bandwidth_gb"] for r in results]
+    amps = [r["storage_amplification"] for r in results]
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(8.2, 3.6), dpi=300)
+    x = np.arange(len(short_labels))
+
+    # Panel 1: Read Availability %
+    b1 = ax1.bar(x, avails, color=colors, alpha=0.88, edgecolor="#1D1D1F", linewidth=0.6)
+    ax1.set_title("Read Availability (%)", fontsize=9.8, fontweight="bold")
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(short_labels, fontsize=7.6)
+    ax1.set_ylim(99.0, 100.12)
+    ax1.set_ylabel("Higher = Better", fontsize=8.2)
+    for b, v in zip(b1, avails):
+        ax1.text(b.get_x() + b.get_width()/2, v + 0.025, f"{v:.3f}%", ha="center", fontsize=7.3, fontweight="bold")
+    ax1.grid(True, axis="y", alpha=0.6)
+
+    # Panel 2: Repair Bandwidth (GB)
+    b2 = ax2.bar(x, repairs, color=colors, alpha=0.88, edgecolor="#1D1D1F", linewidth=0.6)
+    ax2.set_title("15-Day Repair Traffic (GB)", fontsize=9.8, fontweight="bold")
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(short_labels, fontsize=7.6)
+    ax2.set_ylim(0, max(repairs) * 1.18)
+    ax2.set_ylabel("Lower = Cheaper ISP Link", fontsize=8.2)
+    for b, v in zip(b2, repairs):
+        ax2.text(b.get_x() + b.get_width()/2, v + max(repairs)*0.03, f"{v:.0f} GB", ha="center", fontsize=7.3, fontweight="bold")
+    ax2.grid(True, axis="y", alpha=0.6)
+
+    # Panel 3: Storage Amplification (x)
+    b3 = ax3.bar(x, amps, color=colors, alpha=0.88, edgecolor="#1D1D1F", linewidth=0.6)
+    ax3.set_title("Storage Footprint (Amp)", fontsize=9.8, fontweight="bold")
+    ax3.set_xticks(x)
+    ax3.set_xticklabels(short_labels, fontsize=7.6)
+    ax3.set_ylim(0, 3.55)
+    ax3.set_ylabel("Physical / Logical Bytes", fontsize=8.2)
+    for b, v in zip(b3, amps):
+        ax3.text(b.get_x() + b.get_width()/2, v + 0.08, f"{v:.2f}x", ha="center", fontsize=7.3, fontweight="bold")
+    ax3.grid(True, axis="y", alpha=0.6)
+
+    fig.suptitle("Deterministic 224-Node Lab (seed=42: 100 Phones, 100 Laptops, 20 NAS, 4 Cloud)", fontsize=10.5, fontweight="bold", y=0.98)
+    fig.tight_layout(rect=[0, 0, 1, 0.93])
+    fig.savefig(OUT / "chart_06_v3_deterministic_lab.png", dpi=300)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     chart_01_durability_iid_vs_correlated()
     chart_02_bathtub_wear_curve()
     chart_03_hedged_tail_latency()
     chart_04_cortex_evolution_rollback()
     chart_05_rs_profiles_overhead()
+    chart_06_v3_deterministic_lab()
     for p in sorted(OUT.glob("*.png")):
         print(f"  {p.name:36s} {p.stat().st_size // 1024:4d} KB")
