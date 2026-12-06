@@ -228,7 +228,19 @@ pub fn compute_realistic_durability_report(
         None
     };
 
+    let real_max_losses = if eligible_count <= 1 || profile.parity_shards == 0 {
+        0
+    } else if eligible_count >= total_needed {
+        profile.parity_shards.min(eligible_count - 1)
+    } else {
+        // When shards wrap onto fewer physical hosts, losing 1 host loses ceil(total/eligible) shards
+        let shards_per_host = total_needed.div_ceil(eligible_count);
+        (profile.parity_shards / shards_per_host).min(eligible_count - 1)
+    };
+
     base.effective_durability_nines = effective_nines;
+    base.max_simultaneous_losses = real_max_losses;
+    base.meets_eleven_nines = base.durability_nines >= 11.0 && eligible_count >= total_needed;
     base.distinct_failure_domains = distinct_domains;
     base.storage_eligible_nodes = eligible_count;
     base.correlated_risk_factor = domain_coverage;
@@ -246,6 +258,24 @@ pub fn recommend_profile(
     mttr_hours: f64,
     single_node_availability: f64,
 ) -> ErasureProfile {
+    if cluster_nodes <= 1 {
+        return ErasureProfile {
+            data_shards: 1,
+            parity_shards: 0,
+        };
+    }
+    if cluster_nodes == 2 {
+        return ErasureProfile {
+            data_shards: 1,
+            parity_shards: 1,
+        };
+    }
+    if cluster_nodes == 3 {
+        return ErasureProfile {
+            data_shards: 2,
+            parity_shards: 1,
+        };
+    }
     let candidates = [
         ErasureProfile { data_shards: 10, parity_shards: 4 },
         ErasureProfile { data_shards: 8, parity_shards: 4 },
@@ -824,5 +854,38 @@ mod tests {
         assert_eq!(r_multi.distinct_failure_domains, 5);
         assert!(r_multi.effective_durability_nines > 9.0);
         assert!(r_multi.quorum_warning.is_none());
+    }
+
+    #[test]
+    fn small_cluster_caps_survivable_host_losses_honestly() {
+        use crate::device::{DeviceClass, DeviceProfile};
+
+        // 1 device: cannot survive ANY host loss!
+        let mut mac = NodeInfo::new("mac", "10.0.0.130:9000", "az-alpha");
+        mac.device_profile = DeviceProfile::preset(DeviceClass::MacLaptop, "MacBook", 0.5);
+        let p1 = recommend_profile(1, 11.0, 4.0, 0.02, 1.0, 0.99);
+        assert_eq!(p1, ErasureProfile { data_shards: 1, parity_shards: 0 });
+        let r1 = compute_realistic_durability_report(p1, &[mac.clone()], 1.0);
+        assert_eq!(r1.max_simultaneous_losses, 0);
+        assert!(r1.effective_durability_nines <= 2.1);
+
+        // 2 devices (Mac + iPhone): RS(1,1) 2x mirror -> can survive AT MOST 1 host loss, NEVER 2!
+        let mut iphone = NodeInfo::new("iphone", "iroh://abc", "iroh-peer");
+        iphone.device_profile = DeviceProfile::preset(DeviceClass::Phone, "iPhone", 0.5);
+        iphone.device_profile.set_storage_role(crate::device::StorageRole::Mobile);
+        iphone.device_profile.update_mobile_state(true, true, Some(90));
+        let p2 = recommend_profile(2, 11.0, 4.0, 0.02, 1.0, 0.99);
+        assert_eq!(p2, ErasureProfile { data_shards: 1, parity_shards: 1 });
+        let r2 = compute_realistic_durability_report(p2, &[mac.clone(), iphone.clone()], 1.0);
+        assert_eq!(r2.max_simultaneous_losses, 1);
+        assert!(r2.effective_durability_nines <= 4.1);
+
+        // Even if someone passes RS(2,2) on only 2 physical hosts, losses MUST still be capped at 1!
+        let r2_wrapped = compute_realistic_durability_report(
+            ErasureProfile { data_shards: 2, parity_shards: 2 },
+            &[mac, iphone],
+            1.0,
+        );
+        assert_eq!(r2_wrapped.max_simultaneous_losses, 1);
     }
 }

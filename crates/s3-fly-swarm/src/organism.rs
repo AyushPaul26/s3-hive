@@ -3247,16 +3247,32 @@ impl HiveOrganism {
         let genome = self.cortex.genome();
         let effective_profile = if alive_nodes >= genome.recommended_profile.total_shards() {
             genome.recommended_profile
-        } else {
-            // Reflect actual live parity margin if hosts are currently offline
-            let live_parity = genome
-                .recommended_profile
-                .parity_shards
-                .saturating_sub(dead_nodes + quarantined_nodes)
-                .max(1);
+        } else if alive_nodes <= 1 {
             ErasureProfile {
-                data_shards: genome.recommended_profile.data_shards,
-                parity_shards: live_parity,
+                data_shards: 1,
+                parity_shards: 0,
+            }
+        } else if alive_nodes == 2 {
+            ErasureProfile {
+                data_shards: 1,
+                parity_shards: 1,
+            }
+        } else if alive_nodes == 3 {
+            ErasureProfile {
+                data_shards: 2,
+                parity_shards: 1,
+            }
+        } else if alive_nodes == 4 {
+            ErasureProfile {
+                data_shards: 2,
+                parity_shards: 2,
+            }
+        } else {
+            let k = (alive_nodes * 2 / 3).max(2);
+            let m = alive_nodes.saturating_sub(k).max(1);
+            ErasureProfile {
+                data_shards: k,
+                parity_shards: m,
             }
         };
 

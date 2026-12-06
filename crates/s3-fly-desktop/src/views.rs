@@ -659,11 +659,11 @@ impl S3FlyDesktopApp {
         // Hero 3D Upload Vault Dropzone (Compass × Apple Arcade floating 3D sculpture)
         let drop_sub = if tech {
             format!(
-                "Encrypts with {} and Reed-Solomon encodes ({}) across {} active hosts ({:.1} nines durability).",
+                "Encrypts with {} and protects ({}) across {} active hosts ({:.1} nines effective durability).",
                 if sse_on { "AES-256-GCM" } else { "Plain" },
                 rs_label,
                 self.status.alive_nodes,
-                self.status.durability.durability_nines
+                self.status.durability.effective_durability_nines
             )
         } else {
             format!(
@@ -1737,13 +1737,31 @@ impl S3FlyDesktopApp {
                     .w_full()
                     .child(stat_tile(
                         "DURABILITY",
-                        format!("{:.1} Nines", self.status.durability.durability_nines),
-                        format!(
-                            "{} · survives {} host losses",
-                            self.status.durability.profile.label(),
-                            self.status.durability.max_simultaneous_losses
-                        ),
-                        ACCENT_EMERALD,
+                        format!("{:.1} Nines", self.status.durability.effective_durability_nines),
+                        {
+                            let losses = self.status.durability.max_simultaneous_losses;
+                            let prof_lbl = if self.status.durability.profile.parity_shards == 0 {
+                                "Single Copy".to_string()
+                            } else if self.status.durability.profile.data_shards == 1
+                                && self.status.durability.profile.parity_shards == 1
+                            {
+                                "2x Mirror (RS 1,1)".to_string()
+                            } else {
+                                self.status.durability.profile.label()
+                            };
+                            if losses == 0 {
+                                format!("{prof_lbl} · survives 0 host losses")
+                            } else if losses == 1 {
+                                format!("{prof_lbl} · survives 1 host loss")
+                            } else {
+                                format!("{prof_lbl} · survives {losses} host losses")
+                            }
+                        },
+                        if self.status.durability.max_simultaneous_losses == 0 {
+                            ACCENT_HONEY
+                        } else {
+                            ACCENT_EMERALD
+                        },
                     ))
                     .child(stat_tile(
                         "AVAILABILITY",
@@ -2635,10 +2653,17 @@ impl S3FlyDesktopApp {
                                         format!(
                                             "{} · {:.1} Nines",
                                             self.status.durability.profile.label(),
-                                            self.status.durability.durability_nines
+                                            self.status.durability.effective_durability_nines
                                         )
                                     } else {
-                                        "99.999999999%+ Safe".to_string()
+                                        let losses = self.status.durability.max_simultaneous_losses;
+                                        if losses == 0 {
+                                            "1 Device · Add 2nd for Redundancy".to_string()
+                                        } else if losses == 1 {
+                                            "Protected · Survives 1 Device Loss".to_string()
+                                        } else {
+                                            format!("Protected · Survives {losses} Device Losses")
+                                        }
                                     },
                                     TINT_GOLD_BG,
                                     TINT_GOLD_BD,
