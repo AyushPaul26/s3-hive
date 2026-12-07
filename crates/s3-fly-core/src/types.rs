@@ -89,12 +89,20 @@ pub struct ViewerContext {
     pub pass_id: Option<String>,
     #[serde(default)]
     pub allowed_buckets: Vec<String>,
+    /// Explicitly resolved bucket names this local viewer is authorized to see across joined hives.
+    #[serde(default)]
+    pub authorized_buckets: Option<Vec<String>>,
     #[serde(default = "default_true")]
     pub can_upload_common: bool,
 }
 
 impl ViewerContext {
     pub fn can_view_object(&self, obj: &ObjectMetadata) -> bool {
+        if let Some(ref authorized) = self.authorized_buckets {
+            if !authorized.iter().any(|b| b == &obj.bucket) {
+                return false;
+            }
+        }
         match obj.storage_scope {
             StorageVisibility::Common => {
                 if self.role.is_pollinator() {

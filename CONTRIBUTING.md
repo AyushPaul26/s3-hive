@@ -15,7 +15,7 @@ For other areas, use the setup for the platform or component you changed.
 
 | Area | Setup |
 | --- | --- |
-| Distributed integration | Start the [local Docker demo](docker-compose.yml) with `docker compose up -d --build` and run `python3 scripts/docker_e2e_test.py` against that disposable cluster. |
+| Distributed integration | Follow the [local Docker setup](README.md#2-live-5-node-multi-zone-docker-cluster--22-check-e2e-chaos-suite) and run `python3 scripts/docker_e2e_test.py` against that disposable cluster. |
 | Desktop | Install the dependencies for your platform in the [desktop build workflow](.github/workflows/desktop-build.yml) and run `cargo run --locked -p s3-fly-desktop`. |
 | Android | Follow the [Android build guide](android/README.md). |
 | iOS | Follow the [iOS build guide](ios/README.md). |

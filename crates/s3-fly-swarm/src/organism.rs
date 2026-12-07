@@ -12,6 +12,7 @@ use chrono::Utc;
 use dashmap::DashMap;
 use futures::stream::{FuturesUnordered, StreamExt};
 use parking_lot::RwLock;
+use rand::{rngs::OsRng, RngCore};
 use reqwest::Client;
 use s3_fly_core::crypto::{
     blake3_hex, md5_etag, merkle_root, seal_secret_file, unseal_secret_file, PeerAuthKey,
@@ -214,6 +215,7 @@ pub struct HiveOrganism {
     iroh_p2p: RwLock<Option<Arc<IrohP2pNode>>>,
     lan_endpoint: RwLock<String>,
     pub(crate) peers: DashMap<NodeId, PeerHandle>,
+    published_group_metadata: DashMap<String, Vec<String>>,
     peer_digests: DashMap<NodeId, BTreeMap<String, String>>,
     pub(crate) replay_guard: RwLock<ReplayGuard>,
     pub(crate) device_capabilities: RwLock<BTreeMap<String, DeviceCapability>>,
@@ -272,8 +274,16 @@ impl HiveOrganism {
         let immune = Arc::new(ImmuneSystem::default());
         let cortex = Arc::new(AiCortex::default());
         let sse_key = SseKey::from_secret(cluster_secret);
-        let peer_auth = PeerAuthKey::from_cluster_secret(cluster_secret);
-        let signing_key = NodeSigningKey::derive_deterministic(cluster_secret.as_bytes(), &node_id);
+        // The original default remains the standalone data key for existing files.
+        // It must not authenticate mesh requests across installations.
+        let local_peer_secret = if cluster_secret == "s3-hive-personal-swarm" {
+            Some(load_or_create_local_peer_secret(&data_dir)?)
+        } else {
+            None
+        };
+        let peer_secret = local_peer_secret.as_deref().unwrap_or(cluster_secret);
+        let peer_auth = PeerAuthKey::from_cluster_secret(peer_secret);
+        let signing_key = NodeSigningKey::derive_deterministic(peer_secret.as_bytes(), &node_id);
         let mut init_anchors = BTreeMap::new();
         init_anchors.insert(node_id.clone(), signing_key.public_key_hex());
         let quorum_log = QuorumConsensusLog::new(init_anchors);
@@ -330,6 +340,7 @@ impl HiveOrganism {
             iroh_p2p: RwLock::new(None),
             lan_endpoint: RwLock::new(lan_endpoint),
             peers,
+            published_group_metadata: DashMap::new(),
             peer_digests: DashMap::new(),
             replay_guard: RwLock::new(ReplayGuard::new(60)),
             device_capabilities: RwLock::new(device_caps),
@@ -384,6 +395,9 @@ impl HiveOrganism {
         for (_, wcfg) in saved_witnesses {
             let _ = org.register_s3_witness_in_memory(wcfg);
         }
+
+        // Scrub any cached unauthorized hive buckets/objects left over from older versions.
+        let _ = org.purge_unauthorized_hive_metadata();
 
         Ok(org)
     }
@@ -817,6 +831,7 @@ impl HiveOrganism {
         let vid = self.vault_owner_id();
         let hex_part = vid.strip_prefix("vault-").unwrap_or(&vid);
         let short = &hex_part[..8.min(hex_part.len())];
+        let authorized = self.list_buckets().into_iter().map(|b| b.name).collect();
         ViewerContext {
             bee_id: format!("bee-{short}"),
             display_name: self.bee_display_name.read().clone(),
@@ -824,6 +839,7 @@ impl HiveOrganism {
             vault_owner_id: Some(vid),
             pass_id: None,
             allowed_buckets: Vec::new(),
+            authorized_buckets: Some(authorized),
             can_upload_common: true,
         }
     }
@@ -893,6 +909,7 @@ impl HiveOrganism {
             vault_owner_id: None, // NEVER holds owner's vault key!
             pass_id: Some(pass.pass_id.clone()),
             allowed_buckets: pass.allowed_buckets.clone(),
+            authorized_buckets: None,
             can_upload_common: pass.can_upload_common,
         })
     }
@@ -1306,6 +1323,12 @@ impl HiveOrganism {
         } else {
             None
         };
+        if let Some(id) = &resolved_group {
+            let group = self.groups.get(id)?;
+            if !self.is_local_group_member(&group) {
+                return Err(S3FlyError::AccessDenied("this device is not a hive member".into()));
+            }
+        }
         let cfg = self.metadata.create_bucket_with_visibility(
             name,
             profile,
@@ -1330,6 +1353,13 @@ impl HiveOrganism {
         visibility: StorageVisibility,
         group_id: Option<&str>,
     ) -> Result<BucketConfig> {
+        let current = self.require_local_bucket_access(name)?;
+        let existing_group = self.bucket_group(&current);
+        if let (Some(existing), Some(requested)) = (&existing_group, group_id) {
+            if existing.id != requested {
+                return Err(S3FlyError::AccessDenied("a bucket cannot be assigned to another hive".into()));
+            }
+        }
         let vault_owner = if visibility.is_private_vault() {
             Some(self.vault_owner_id())
         } else {
@@ -1338,11 +1368,18 @@ impl HiveOrganism {
         let resolved_group = if visibility.replicates_to_group() {
             group_id
                 .map(String::from)
-                .or_else(|| self.groups.groups_for_bucket(name).into_iter().next())
+                .or_else(|| existing_group.as_ref().map(|group| group.id.clone()))
                 .or_else(|| self.groups.list().first().map(|g| g.id.clone()))
         } else {
             None
         };
+        if let Some(id) = &resolved_group {
+            self.check_bucket_claim(name, id)?;
+            let group = self.groups.get(id)?;
+            if !self.is_local_group_member(&group) {
+                return Err(S3FlyError::AccessDenied("this device is not a hive member".into()));
+            }
+        }
         let cfg = self.metadata.set_bucket_visibility(
             name,
             visibility,
@@ -1365,39 +1402,128 @@ impl HiveOrganism {
         Ok(cfg)
     }
 
+    pub(crate) fn is_local_group_member(&self, group: &SwarmGroup) -> bool {
+        group.devices.contains_key(&self.local_node_id)
+            && !group.is_device_revoked(&self.local_node_id)
+    }
+
+    fn bucket_group(&self, cfg: &BucketConfig) -> Option<SwarmGroup> {
+        let group = if let Some(id) = &cfg.owner_group_id {
+            self.groups.get(id).ok()?
+        } else {
+            // Owner-less buckets from earlier versions may belong to exactly one
+            // locally joined hive. Ambiguous old ownership never supplies a key.
+            let ids = self.groups.groups_for_bucket(&cfg.name);
+            let [id] = ids.as_slice() else {
+                return None;
+            };
+            self.groups.get(id).ok()?
+        };
+        (self.is_local_group_member(&group) && group.buckets.contains(&cfg.name)).then_some(group)
+    }
+
+    fn can_access_hive_bucket(&self, cfg: &BucketConfig) -> bool {
+        if cfg.owner_group_id.is_none() && self.groups.groups_for_bucket(&cfg.name).is_empty() {
+            return true;
+        }
+        self.bucket_group(cfg).is_some()
+    }
+
+    fn restrict_storage_placement(&self, bucket: &BucketConfig, scope: StorageVisibility) -> bool {
+        scope != StorageVisibility::Common
+            || bucket.owner_group_id.is_some()
+            || !self.groups.groups_for_bucket(&bucket.name).is_empty()
+    }
+
+    fn storage_nodes_for_write(&self, bucket: &BucketConfig, scope: StorageVisibility) -> Vec<NodeInfo> {
+        let mut nodes = self.list_nodes();
+        if self.restrict_storage_placement(bucket, scope) {
+            nodes.retain(|node| node.id == self.local_node_id || node.is_virtual);
+        }
+        nodes
+    }
+
+    pub fn require_local_bucket_access(&self, bucket: &str) -> Result<BucketConfig> {
+        let cfg = self.metadata.get_bucket(bucket)?;
+        if !self.can_access_hive_bucket(&cfg) {
+            return Err(S3FlyError::AccessDenied("bucket is outside the joined hives".into()));
+        }
+        Ok(cfg)
+    }
+
+    /// Purge any cached bucket metadata & hot-cache entries belonging to hives this device is no
+    /// longer an authorized member of (while leaving standalone buckets and joined hives intact).
+    pub fn purge_unauthorized_hive_metadata(&self) -> Result<Vec<String>> {
+        let purged = self
+            .metadata
+            .purge_buckets_where(|cfg| !self.can_access_hive_bucket(cfg))?;
+        for bname in &purged {
+            self.cache.invalidate_prefix(&format!("{bname}/"));
+        }
+        Ok(purged)
+    }
+
+    pub fn can_access_hive_object(&self, object: &ObjectMetadata) -> bool {
+        self.require_local_bucket_access(&object.bucket).is_ok_and(|cfg| {
+            object.storage_scope != StorageVisibility::Common
+                || object.key_epoch == 0
+                || self.bucket_group(&cfg).is_some()
+        })
+    }
+
+    fn require_local_object_access(&self, object: &ObjectMetadata) -> Result<()> {
+        if self.can_access_hive_object(object) {
+            Ok(())
+        } else {
+            Err(S3FlyError::AccessDenied("object is outside the joined hives".into()))
+        }
+    }
+
     pub fn delete_bucket(&self, name: &str) -> Result<()> {
+        self.require_local_bucket_access(name)?;
         self.metadata.delete_bucket(name)
     }
 
     pub fn get_bucket(&self, name: &str) -> Result<BucketConfig> {
-        self.metadata.get_bucket(name)
+        self.require_local_bucket_access(name)
     }
 
     pub fn list_buckets(&self) -> Vec<BucketConfig> {
-        self.metadata.list_buckets()
+        self.metadata.list_buckets().into_iter()
+            .filter(|cfg| self.can_access_hive_bucket(cfg))
+            .collect()
     }
 
     pub fn set_bucket_versioning(&self, name: &str, v: VersioningState) -> Result<()> {
+        self.require_local_bucket_access(name)?;
         self.metadata.set_bucket_versioning(name, v)
     }
 
     pub fn set_bucket_encryption(&self, name: &str, e: EncryptionConfig) -> Result<()> {
+        let cfg = self.require_local_bucket_access(name)?;
+        if self.bucket_group(&cfg).is_some() && !e.enabled {
+            return Err(S3FlyError::InvalidArgument("hive buckets require encryption".into()));
+        }
         self.metadata.set_bucket_encryption(name, e)
     }
 
     pub fn set_bucket_lifecycle(&self, name: &str, rules: Vec<LifecycleRule>) -> Result<()> {
+        self.require_local_bucket_access(name)?;
         self.metadata.set_bucket_lifecycle(name, rules)
     }
 
     pub fn set_bucket_tags(&self, name: &str, tags: BTreeMap<String, String>) -> Result<()> {
+        self.require_local_bucket_access(name)?;
         self.metadata.set_bucket_tags(name, tags)
     }
 
     pub fn set_bucket_policy(&self, name: &str, policy: Option<String>) -> Result<()> {
+        self.require_local_bucket_access(name)?;
         self.metadata.set_bucket_policy(name, policy)
     }
 
     pub fn set_bucket_cors(&self, name: &str, rules: Vec<CorsRule>) -> Result<()> {
+        self.require_local_bucket_access(name)?;
         self.metadata.set_bucket_cors(name, rules)
     }
 
@@ -1466,7 +1592,7 @@ impl HiveOrganism {
             )
             .await?;
 
-        let bucket_cfg = self.metadata.get_bucket(bucket)?;
+        let bucket_cfg = self.require_local_bucket_access(bucket)?;
         if saved.storage_scope.replicates_to_group() && bucket_cfg.visibility.replicates_to_group() {
             let group_ids = self.groups.groups_for_bucket(bucket);
             if !group_ids.is_empty() {
@@ -1575,7 +1701,7 @@ impl HiveOrganism {
         await_peer_sync: bool,
     ) -> Result<ObjectMetadata> {
         let started = Instant::now();
-        let bucket_cfg = self.metadata.get_bucket(bucket)?;
+        let bucket_cfg = self.require_local_bucket_access(bucket)?;
         let default_viewer = self.local_viewer();
         let viewer = viewer_opt.unwrap_or(&default_viewer);
 
@@ -1610,7 +1736,8 @@ impl HiveOrganism {
         let original_size = data.len() as u64;
         let profile = bucket_cfg.erasure_profile;
         let is_vault = effective_scope.is_private_vault();
-        let enc_enabled = bucket_cfg.encryption.enabled || is_vault;
+        let enc_enabled = bucket_cfg.encryption.enabled
+            || is_vault || self.bucket_group(&bucket_cfg).is_some();
         let (vault_owner_id, encrypted_key_b64, encrypted_key_nonce) = if is_vault {
             let v = self.personal_vault.read();
             let (ek, en) = v.encrypt_key(bucket, key)?;
@@ -1618,8 +1745,8 @@ impl HiveOrganism {
         } else {
             (None, None, None)
         };
-        let key_epoch = self.active_group_epoch(bucket, effective_scope);
-        let sse_key = self.sse_key_for_scope_and_epoch(bucket, effective_scope, key_epoch);
+        let key_epoch = self.active_group_epoch(&bucket_cfg, effective_scope);
+        let sse_key = self.sse_key_for_scope_and_epoch(bucket, effective_scope, key_epoch)?;
         let etag = match override_etag {
             Some(e) => e,
             None => {
@@ -1630,7 +1757,7 @@ impl HiveOrganism {
             }
         };
 
-        let all_nodes = self.list_nodes();
+        let all_nodes = self.storage_nodes_for_write(&bucket_cfg, effective_scope);
         let eligible_count = all_nodes.iter().filter(|n| n.is_storage_eligible()).count();
         let prev_writes = self
             .metadata
@@ -2017,7 +2144,7 @@ impl HiveOrganism {
         let target_stripes = meta.stripes_for_range(start, clamped_end);
         let stripes_decoded = target_stripes.len();
         let resolved_key = self.resolve_readable_key(&meta.bucket, &meta);
-        let sse_key = self.sse_key_for_object(&meta);
+        let sse_key = self.sse_key_for_object(&meta)?;
         let mut out = Vec::with_capacity((clamped_end - start + 1) as usize);
         let mut any_corrupt = false;
 
@@ -2053,6 +2180,7 @@ impl HiveOrganism {
         meta: &ObjectMetadata,
         viewer: &ViewerContext,
     ) -> Result<()> {
+        self.require_local_object_access(meta)?;
         if !viewer.can_view_object(meta) {
             return Err(S3FlyError::AccessDenied(match meta.storage_scope {
                 StorageVisibility::PrivateVault => {
@@ -2237,7 +2365,7 @@ impl HiveOrganism {
         // Fast Path 2 (Modern 4 MiB Striped Objects): reconstruct & decrypt stripe-by-stripe
         if meta.is_striped() {
             let resolved_key = self.resolve_readable_key(&meta.bucket, &meta);
-            let sse_key = self.sse_key_for_object(&meta);
+            let sse_key = self.sse_key_for_object(&meta)?;
             let mut combined = Vec::with_capacity(meta.size as usize);
             let mut detected_corruption = false;
             for stripe in &meta.stripes {
@@ -2358,7 +2486,7 @@ impl HiveOrganism {
         let sse_nonce = meta.sse_nonce.clone();
         let resolved_key = self.resolve_readable_key(&meta.bucket, &meta);
         let aad = format!("{}/{}/{}", meta.bucket, resolved_key, meta.aad_version_id());
-        let sse_key = self.sse_key_for_object(&meta);
+        let sse_key = self.sse_key_for_object(&meta)?;
 
         let plaintext = tokio::task::spawn_blocking(move || {
             let outcome = erasure::decode(
@@ -2421,7 +2549,10 @@ impl HiveOrganism {
         key: &str,
         version_id: Option<&str>,
     ) -> Result<ObjectMetadata> {
-        self.metadata.get_object_meta(bucket, key, version_id)
+        self.require_local_bucket_access(bucket)?;
+        let object = self.metadata.get_object_meta(bucket, key, version_id)?;
+        self.require_local_object_access(&object)?;
+        Ok(object)
     }
 
     pub fn delete_object(
@@ -2431,6 +2562,10 @@ impl HiveOrganism {
         version_id: Option<&str>,
         client_id: &str,
     ) -> Result<(bool, Option<String>)> {
+        self.require_local_bucket_access(bucket)?;
+        if let Ok(object) = self.metadata.get_object_meta(bucket, key, version_id) {
+            self.require_local_object_access(&object)?;
+        }
         let shield_triggered = self.immune.evaluate_delete_burst(bucket, client_id);
         if shield_triggered {
             self.emit_event(
@@ -2459,12 +2594,18 @@ impl HiveOrganism {
         max_keys: usize,
         continuation_token: Option<&str>,
     ) -> Result<ListObjectsResult> {
-        self.metadata
-            .list_objects_v2(bucket, prefix, delimiter, max_keys, continuation_token)
+        let cfg = self.require_local_bucket_access(bucket)?;
+        let has_group = self.bucket_group(&cfg).is_some();
+        self.metadata.list_objects_v2_where(
+            bucket, prefix, delimiter, max_keys, continuation_token,
+            |object| has_group || object.storage_scope != StorageVisibility::Common || object.key_epoch == 0,
+        )
     }
 
     pub fn list_object_versions(&self, bucket: &str, prefix: &str) -> Result<Vec<ObjectMetadata>> {
-        self.metadata.list_object_versions(bucket, prefix)
+        self.require_local_bucket_access(bucket)?;
+        Ok(self.metadata.list_object_versions(bucket, prefix)?
+            .into_iter().filter(|object| self.can_access_hive_object(object)).collect())
     }
 
     pub fn set_object_tags(
@@ -2474,6 +2615,7 @@ impl HiveOrganism {
         version_id: Option<&str>,
         tags: BTreeMap<String, String>,
     ) -> Result<()> {
+        self.head_object(bucket, key, version_id)?;
         self.metadata.set_object_tags(bucket, key, version_id, tags)
     }
 
@@ -2488,8 +2630,8 @@ impl HiveOrganism {
         content_type: String,
         user_metadata: BTreeMap<String, String>,
     ) -> Result<MultipartUpload> {
-        self.metadata
-            .create_multipart_upload(bucket, key, content_type, user_metadata)
+        self.require_local_bucket_access(bucket)?;
+        self.metadata.create_multipart_upload(bucket, key, content_type, user_metadata)
     }
 
     pub fn upload_part(
@@ -2498,6 +2640,7 @@ impl HiveOrganism {
         part_number: u32,
         data: &[u8],
     ) -> Result<MultipartPart> {
+        self.get_multipart_upload(upload_id)?;
         self.metadata.put_multipart_part(upload_id, part_number, data)
     }
 
@@ -2512,7 +2655,7 @@ impl HiveOrganism {
         let started = Instant::now();
         let (upload, part_paths, final_etag) =
             self.metadata.prepare_multipart_stream(upload_id, parts)?;
-        let bucket_cfg = self.metadata.get_bucket(&upload.bucket)?;
+        let bucket_cfg = self.require_local_bucket_access(&upload.bucket)?;
         let viewer = self.local_viewer();
         let effective_scope = bucket_cfg.visibility;
         let version_id = match bucket_cfg.versioning {
@@ -2521,7 +2664,8 @@ impl HiveOrganism {
         };
         let profile = bucket_cfg.erasure_profile;
         let is_vault = effective_scope.is_private_vault();
-        let enc_enabled = bucket_cfg.encryption.enabled || is_vault;
+        let enc_enabled = bucket_cfg.encryption.enabled
+            || is_vault || self.bucket_group(&bucket_cfg).is_some();
         let (vault_owner_id, encrypted_key_b64, encrypted_key_nonce) = if is_vault {
             let v = self.personal_vault.read();
             let (ek, en) = v.encrypt_key(&upload.bucket, &upload.key)?;
@@ -2529,9 +2673,9 @@ impl HiveOrganism {
         } else {
             (None, None, None)
         };
-        let key_epoch = self.active_group_epoch(&upload.bucket, effective_scope);
-        let sse_key = self.sse_key_for_scope_and_epoch(&upload.bucket, effective_scope, key_epoch);
-        let all_nodes = self.list_nodes();
+        let key_epoch = self.active_group_epoch(&bucket_cfg, effective_scope);
+        let sse_key = self.sse_key_for_scope_and_epoch(&upload.bucket, effective_scope, key_epoch)?;
+        let all_nodes = self.storage_nodes_for_write(&bucket_cfg, effective_scope);
         let stripe_len = self.stripe_size();
 
         let mut stripes = Vec::new();
@@ -2695,15 +2839,19 @@ impl HiveOrganism {
     }
 
     pub fn abort_multipart_upload(&self, upload_id: &str) -> Result<()> {
+        self.get_multipart_upload(upload_id)?;
         self.metadata.abort_multipart_upload(upload_id)
     }
 
     pub fn list_multipart_uploads(&self, bucket: &str) -> Result<Vec<MultipartUpload>> {
+        self.require_local_bucket_access(bucket)?;
         self.metadata.list_multipart_uploads(bucket)
     }
 
     pub fn get_multipart_upload(&self, upload_id: &str) -> Result<MultipartUpload> {
-        self.metadata.get_multipart_upload(upload_id)
+        let upload = self.metadata.get_multipart_upload(upload_id)?;
+        self.require_local_bucket_access(&upload.bucket)?;
+        Ok(upload)
     }
 
     // -------------------------------------------------------------------------
@@ -2711,6 +2859,13 @@ impl HiveOrganism {
     // -------------------------------------------------------------------------
 
     async fn maybe_trigger_viral_mitosis(&self, meta: &ObjectMetadata, hits: u64) {
+        let Ok(bucket) = self.require_local_bucket_access(&meta.bucket) else {
+            return;
+        };
+        if self.restrict_storage_placement(&bucket, meta.storage_scope) {
+            return;
+        }
+
         let threshold = self.cortex.genome().mitosis_access_threshold;
         if hits == 0 || hits % threshold != 0 {
             return;
@@ -2798,6 +2953,21 @@ impl HiveOrganism {
         };
 
         for obj in objects {
+            let Ok(bucket) = self.require_local_bucket_access(&obj.bucket) else {
+                continue;
+            };
+            if !self.can_access_hive_object(&obj) {
+                continue;
+            }
+            let scoped_nodes;
+            let alive_nodes = if self.restrict_storage_placement(&bucket, obj.storage_scope) {
+                scoped_nodes = alive_nodes.iter().filter(|node| {
+                    node.id == self.local_node_id || node.is_virtual
+                }).cloned().collect::<Vec<_>>();
+                scoped_nodes.as_slice()
+            } else {
+                alive_nodes.as_slice()
+            };
             // Collect (stripe_index_opt, shard_slice) across all stripes or legacy single block
             let stripe_sets: Vec<(Option<usize>, Vec<ShardDescriptor>)> = if !obj.stripes.is_empty() {
                 obj.stripes
@@ -2917,7 +3087,8 @@ impl HiveOrganism {
                                     && self
                                         .peers
                                         .get(&cid)
-                                        .map(|p| p.info.is_storage_eligible())
+                                        .map(|p| p.info.is_storage_eligible()
+                                            && alive_nodes.iter().any(|node| node.id == cid))
                                         .unwrap_or(false)
                                 {
                                     Some(cid)
@@ -3089,6 +3260,14 @@ impl HiveOrganism {
         let mut target_rr = 0usize;
 
         for obj in objects {
+            let Ok(bucket) = self.require_local_bucket_access(&obj.bucket) else {
+                continue;
+            };
+            if !self.can_access_hive_object(&obj)
+                || self.restrict_storage_placement(&bucket, obj.storage_scope)
+            {
+                continue;
+            }
             let stripe_sets: Vec<(Option<usize>, Vec<ShardDescriptor>)> = if !obj.stripes.is_empty() {
                 obj.stripes
                     .iter()
@@ -3305,8 +3484,14 @@ impl HiveOrganism {
                 info
             })
             .unwrap_or_else(|| NodeInfo::new(&self.local_node_id, &self.bind_addr, "az-alpha"));
-        let catalog_digest = self.metadata.catalog_digest();
-        let catalog = self.export_gossip_catalog_filtered(remote_digests);
+        let mut catalog = self.export_gossip_catalog_filtered();
+        let catalog_digest = MetadataStore::digest_snapshot(&catalog);
+        if let Some(remote_digests) = remote_digests {
+            catalog.buckets.retain(|name, _| {
+                remote_digests.get(name) != catalog_digest.bucket_digests.get(name)
+            });
+            catalog.objects.retain(|name, _| catalog.buckets.contains_key(name));
+        }
         GossipMessage {
             sender,
             peers: self.list_nodes(),
@@ -3315,22 +3500,16 @@ impl HiveOrganism {
         }
     }
 
-    /// Build a privacy-preserving delta catalog snapshot for SWIM gossip:
-    /// - Skips buckets whose Merkle digest already matches `remote_digests` (`0` waste!).
-    /// - Drops `LocalOnly` buckets & objects so local-only files never leave this node.
-    /// - Scrubs `PrivateVault` plaintext keys to opaque `vault/<24hex>.enc` aliases while keeping
-    ///   `encrypted_key_b64`, `vault_owner_id`, `shards`, and `stripes` for zero-knowledge durability!
-    fn export_gossip_catalog_filtered(
-        &self,
-        remote_digests: Option<&BTreeMap<String, String>>,
-    ) -> CatalogSnapshot {
-        let full = match remote_digests {
-            Some(rd) => self.metadata.export_delta_for_digests(rd),
-            None => self.metadata.export_snapshot(),
-        };
+    /// Cluster gossip synchronizes standalone buckets. Group catalogs use their
+    /// authenticated torrent transport and must never enter the cluster digest.
+    fn export_gossip_catalog_filtered(&self) -> CatalogSnapshot {
+        let full = self.metadata.export_snapshot();
         let mut out = CatalogSnapshot::default();
         for (bname, bcfg) in &full.buckets {
-            if !bcfg.visibility.replicates_to_group() {
+            if !bcfg.visibility.replicates_to_group()
+                || bcfg.owner_group_id.is_some()
+                || !self.groups.groups_for_bucket(bname).is_empty()
+            {
                 continue;
             }
             out.buckets.insert(bname.clone(), bcfg.clone());
@@ -3340,7 +3519,9 @@ impl HiveOrganism {
                     let mut out_versions = Vec::new();
                     let mut map_key = orig_key.clone();
                     for v in versions {
-                        if !v.storage_scope.replicates_to_group() {
+                        if !v.storage_scope.replicates_to_group()
+                            || (v.storage_scope == StorageVisibility::Common && v.key_epoch > 0)
+                        {
                             continue;
                         }
                         if bcfg.visibility.is_private_vault()
@@ -3434,7 +3615,32 @@ impl HiveOrganism {
                 }
             }
         }
-        self.metadata.merge_snapshot(msg.catalog)
+        let mut catalog = msg.catalog;
+        catalog.buckets.retain(|name, bucket| {
+            bucket.name == *name
+                && bucket.visibility.replicates_to_group()
+                && bucket.owner_group_id.is_none()
+                && self.groups.groups_for_bucket(name).is_empty()
+                && self.metadata.get_bucket(name).map_or(true, |local| {
+                    local.owner_group_id.is_none() && local.visibility.replicates_to_group()
+                })
+        });
+        catalog.objects.retain(|name, objects| {
+            if !catalog.buckets.contains_key(name) {
+                return false;
+            }
+            objects.retain(|key, versions| {
+                versions.retain(|object| {
+                    object.bucket == *name
+                        && object.key == *key
+                        && object.storage_scope.replicates_to_group()
+                        && (object.storage_scope != StorageVisibility::Common || object.key_epoch == 0)
+                });
+                !versions.is_empty()
+            });
+            true
+        });
+        self.metadata.merge_snapshot(catalog)
     }
 
     // -------------------------------------------------------------------------
@@ -3551,6 +3757,9 @@ impl HiveOrganism {
                         continue;
                     }
                     if let Ok(group) = org5.groups.get(&beacon.group_id) {
+                        if !org5.is_local_group_member(&group) || !beacon.verify(&group) {
+                            continue;
+                        }
                         let known = group.devices.contains_key(&beacon.device_id);
                         let now = Utc::now();
                         let _ = org5.groups.update(&beacon.group_id, |g| {
@@ -3797,60 +4006,53 @@ impl HiveOrganism {
         self.lan_endpoint.read().clone()
     }
 
-    fn active_group_epoch(&self, bucket: &str, scope: StorageVisibility) -> u32 {
+    fn active_group_epoch(&self, bucket: &BucketConfig, scope: StorageVisibility) -> u32 {
         if scope == StorageVisibility::Common {
-            if let Some(gid) = self.groups.groups_for_bucket(bucket).first() {
-                if let Ok(g) = self.groups.get(gid) {
-                    return g.key_epoch.max(1);
-                }
+            if let Some(group) = self.bucket_group(bucket) {
+                return group.key_epoch.max(1);
             }
         }
         0
     }
 
-    pub fn sse_key_for_scope(&self, bucket: &str, scope: StorageVisibility) -> SseKey {
-        let ep = self.active_group_epoch(bucket, scope);
-        self.sse_key_for_scope_and_epoch(bucket, scope, ep)
+    pub fn sse_key_for_scope(&self, bucket: &str, scope: StorageVisibility) -> Result<SseKey> {
+        let config = self.require_local_bucket_access(bucket)?;
+        let epoch = self.active_group_epoch(&config, scope);
+        self.sse_key_for_scope_and_epoch(bucket, scope, epoch)
     }
 
-    /// Derive the encryption key for a specific `(bucket, scope, key_epoch)`:
-    /// - `PrivateVault`: strictly YOUR local `PersonalVaultKey` (zero-knowledge to all other peers!)
-    /// - `Common` inside a Swarm Group: forward-ratcheted per-epoch AES-256-GCM group key!
-    /// - `LocalOnly` / standalone bucket: local cluster SSE key
     pub fn sse_key_for_scope_and_epoch(
         &self,
         bucket: &str,
         scope: StorageVisibility,
         key_epoch: u32,
-    ) -> SseKey {
+    ) -> Result<SseKey> {
+        let config = self.require_local_bucket_access(bucket)?;
         match scope {
-            StorageVisibility::PrivateVault => self.personal_vault.read().sse_key().clone(),
-            StorageVisibility::LocalOnly => self.sse_key.clone(),
+            StorageVisibility::PrivateVault => Ok(self.personal_vault.read().sse_key().clone()),
+            StorageVisibility::LocalOnly => Ok(self.sse_key.clone()),
             StorageVisibility::Common => {
-                if let Some(gid) = self.groups.groups_for_bucket(bucket).first() {
-                    if let Ok(g) = self.groups.get(gid) {
-                        if key_epoch > 0 {
-                            return g.sse_key_for_epoch(key_epoch);
+                if let Some(group) = self.bucket_group(&config) {
+                    if key_epoch > 0 {
+                        if key_epoch != group.key_epoch && !group.epoch_secrets.contains_key(&key_epoch) {
+                            return Err(S3FlyError::AccessDenied("hive key for this version is unavailable".into()));
                         }
-                        let magnet = GroupMagnet {
-                            group_id: g.id,
-                            display_name: g.name,
-                            secret_b64: g.secret_b64,
-                            iroh_peers: Vec::new(),
-                            trackers: Vec::new(),
-                        };
-                        return magnet.derive_sse_key();
+                        return Ok(group.sse_key_for_epoch(key_epoch));
                     }
+                    return Ok(group.magnet_with_iroh("", None).derive_sse_key());
                 }
-                self.sse_key.clone()
+                if key_epoch > 0 {
+                    return Err(S3FlyError::AccessDenied("this device does not have a hive key".into()));
+                }
+                Ok(self.sse_key.clone())
             }
         }
     }
 
-    /// Derive the exact encryption key used to encrypt `meta` (honoring group key rotation epoch!).
-    pub fn sse_key_for_object(&self, meta: &ObjectMetadata) -> SseKey {
+    pub fn sse_key_for_object(&self, meta: &ObjectMetadata) -> Result<SseKey> {
+        self.require_local_object_access(meta)?;
         if meta.storage_scope.is_private_vault() || meta.vault_owner_id.is_some() {
-            return self.personal_vault.read().sse_key().clone();
+            return Ok(self.personal_vault.read().sse_key().clone());
         }
         self.sse_key_for_scope_and_epoch(&meta.bucket, meta.storage_scope, meta.key_epoch)
     }
@@ -3858,9 +4060,11 @@ impl HiveOrganism {
     /// Revoke a member/device from a Swarm Group AND immediately rotate the group's 256-bit
     /// encryption secret to `key_epoch + 1` so the revoked device can never sync or read future files!
     pub fn revoke_group_device(&self, group_id: &str, device_id: &str) -> Result<GroupOverview> {
-        let new_epoch = self
-            .groups
-            .update(group_id, |g| g.rotate_key(Some(device_id)))?;
+        let group = self.groups.get(group_id)?;
+        if !self.is_local_group_member(&group) || group.owner_device_id != self.local_node_id {
+            return Err(S3FlyError::AccessDenied("only the hive owner can revoke devices".into()));
+        }
+        let new_epoch = self.groups.update(group_id, |g| g.rotate_key(Some(device_id)))?;
         let published = self.publish_group_metadata(group_id)?;
         self.emit_event(
             OrganismEventKind::ImmuneThrottle,
@@ -3875,7 +4079,7 @@ impl HiveOrganism {
     }
 
     /// Derive the default encryption key for `bucket` based on bucket visibility.
-    pub fn sse_key_for_bucket(&self, bucket: &str) -> SseKey {
+    pub fn sse_key_for_bucket(&self, bucket: &str) -> Result<SseKey> {
         let scope = self
             .metadata
             .get_bucket(bucket)
@@ -3915,16 +4119,15 @@ impl HiveOrganism {
             &bucket_name,
         );
         let gid = group.id.clone();
-        self.groups.upsert(group)?;
-
-        // Create the group's default Common bucket if it doesn't already exist
-        if self.metadata.get_bucket(&bucket_name).is_err() {
-            let _ = self.create_bucket_with_visibility(
-                &bucket_name,
-                StorageVisibility::Common,
-                Some(&gid),
-            )?;
+        if let Ok(existing) = self.groups.get(&gid) {
+            if !self.is_local_group_member(&existing) {
+                return Err(S3FlyError::AccessDenied("this device is not a hive member".into()));
+            }
+            return Ok(self.build_group_overview(&existing, &self.metadata.export_snapshot()));
         }
+        self.check_bucket_claim(&bucket_name, &gid)?;
+        self.groups.upsert(group)?;
+        self.attach_bucket_to_group(&gid, &bucket_name)?;
 
         let published = self.publish_group_metadata(&gid)?;
         self.emit_event(
@@ -4107,13 +4310,44 @@ impl HiveOrganism {
         }
     }
 
+    fn check_bucket_claim(&self, bucket: &str, group_id: &str) -> Result<()> {
+        if let Ok(config) = self.metadata.get_bucket(bucket) {
+            if config.owner_group_id.as_deref().is_some_and(|owner| owner != group_id)
+                || self.groups.groups_for_bucket(bucket).iter().any(|owner| owner != group_id)
+            {
+                return Err(S3FlyError::BucketAlreadyOwnedByYou(bucket.to_string()));
+            }
+            if !config.visibility.replicates_to_group() {
+                return Err(S3FlyError::AccessDenied("a local-only bucket cannot be shared".into()));
+            }
+            if config.owner_group_id.is_none()
+                && self.groups.groups_for_bucket(bucket).is_empty()
+                && !self.metadata.list_object_versions(bucket, "")?.is_empty()
+            {
+                return Err(S3FlyError::InvalidArgument(
+                    "move existing files to a new hive bucket to encrypt them with its key".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn attach_bucket_to_group(&self, group_id: &str, bucket: &str) -> Result<GroupOverview> {
-        if self.metadata.get_bucket(bucket).is_err() {
+        let group = self.groups.get(group_id)?;
+        if !self.is_local_group_member(&group) {
+            return Err(S3FlyError::AccessDenied("this device is not a hive member".into()));
+        }
+        self.check_bucket_claim(bucket, group_id)?;
+        if let Ok(config) = self.metadata.get_bucket(bucket) {
+            self.metadata.set_bucket_visibility(
+                bucket, config.visibility, Some(group_id.to_owned()), config.vault_owner_id
+            )?;
+        } else {
             self.create_bucket_with_visibility(bucket, StorageVisibility::Common, Some(group_id))?;
         }
-        self.groups.update(group_id, |g| {
-            if !g.buckets.iter().any(|b| b == bucket) {
-                g.buckets.push(bucket.to_string());
+        self.groups.update(group_id, |group| {
+            if !group.buckets.iter().any(|name| name == bucket) {
+                group.buckets.push(bucket.to_owned());
             }
         })?;
         let published = self.publish_group_metadata(group_id)?;
@@ -4141,12 +4375,16 @@ impl HiveOrganism {
         self.groups
             .list()
             .into_iter()
+            .filter(|group| self.is_local_group_member(group))
             .map(|g| self.build_group_overview(&g, &catalog))
             .collect()
     }
 
     pub fn inspect_group_torrent(&self, group_id: &str) -> Result<GroupTorrentInspection> {
         let group = self.groups.get(group_id)?;
+        if !self.is_local_group_member(&group) {
+            return Err(S3FlyError::AccessDenied("this device is not a hive member".into()));
+        }
         let catalog = self.metadata.export_snapshot();
         let iroh_id = self.iroh_node_id();
         Ok(GroupRegistry::build_inspection(
@@ -4162,10 +4400,14 @@ impl HiveOrganism {
     /// refresh our local device's piece bitfield.
     pub fn publish_group_metadata(&self, group_id: &str) -> Result<SwarmGroup> {
         let group = self.groups.get(group_id)?;
-        let catalog = self.metadata.export_snapshot();
+        if !self.is_local_group_member(&group) {
+            return Err(S3FlyError::AccessDenied("this device is not a hive member".into()));
+        }
+        let catalog = self.group_catalog_for_export(&group);
         let next_rev = group.metadata_torrent.revision + 1;
         let (torrent, pieces) = GroupRegistry::serialize_group_torrent(&group, &catalog, next_rev)?;
 
+        let metadata_hashes = torrent.piece_hashes.clone();
         if let Some(store) = self.local_shard_store() {
             for (hash, bytes) in &pieces {
                 let _ = store.put_shard(hash, bytes);
@@ -4193,7 +4435,7 @@ impl HiveOrganism {
         let iroh_id = self.iroh_node_id();
         let owner_vid = Some(self.vault_owner_id());
         let owner_nm = Some(self.local_viewer().display_name);
-        self.groups.update(group_id, move |g| {
+        let updated = self.groups.update(group_id, move |g| {
             g.metadata_torrent = torrent;
             let now = Utc::now();
             let entry = g.devices.entry(local_id.clone()).or_insert_with(|| GroupDevice {
@@ -4230,7 +4472,57 @@ impl HiveOrganism {
                 entry.have_pieces.insert(h);
             }
             g.clone()
-        })
+        })?;
+        self.published_group_metadata.insert(group_id.to_owned(), metadata_hashes);
+        Ok(updated)
+    }
+
+    fn group_catalog_for_export(&self, group: &SwarmGroup) -> CatalogSnapshot {
+        let mut snapshot = self.metadata.export_snapshot();
+        snapshot.buckets.retain(|_, cfg| {
+            self.bucket_group(cfg).is_some_and(|owner| owner.id == group.id)
+                && cfg.visibility.replicates_to_group()
+        });
+        snapshot.objects.retain(|bucket, _| snapshot.buckets.contains_key(bucket));
+        snapshot
+    }
+
+    pub fn authorize_group_member(&self, group_id: &str, device_id: &str, proof: &str) -> Result<()> {
+        let group = self.groups.get(group_id)?;
+        if !self.is_local_group_member(&group)
+            || !group.devices.contains_key(device_id)
+            || !group.verify_join_proof(device_id, proof)
+        {
+            return Err(S3FlyError::AccessDenied("active hive membership is required".into()));
+        }
+        Ok(())
+    }
+
+    pub fn authorize_group_piece_read(
+        &self, group_id: &str, device_id: &str, proof: &str, hash: &str,
+    ) -> Result<()> {
+        self.authorize_group_member(group_id, device_id, proof)?;
+        if self.published_group_metadata.get(group_id).is_some_and(|hashes| {
+            hashes.iter().any(|piece| piece == hash)
+        }) {
+            return Ok(());
+        }
+        let group = self.groups.get(group_id)?;
+        let (_, pieces) = GroupRegistry::collect_group_pieces(&group, &self.group_catalog_for_export(&group));
+        if pieces.iter().any(|piece| piece == hash) {
+            Ok(())
+        } else {
+            Err(S3FlyError::AccessDenied("piece is outside the requested hive".into()))
+        }
+    }
+
+    pub fn authorize_cluster_shard_read(&self, hash: &str) -> Result<()> {
+        if self.published_group_metadata.iter().any(|entry| {
+            entry.value().iter().any(|piece| piece == hash)
+        }) || self.metadata.has_scoped_shard(hash) {
+            return Err(S3FlyError::AccessDenied("shard requires hive-scoped authorization".into()));
+        }
+        Ok(())
     }
 
     /// Store an incoming RS shard pushed over `iroh` QUIC or HTTP by another member of a group
@@ -4335,21 +4627,10 @@ impl HiveOrganism {
     /// Mac's keyed-BLAKE3 proof, adds it to PEX roster, and returns live torrent metadata.
     pub fn handle_torrent_handshake(&self, req: TorrentHandshakeReq) -> Result<TorrentHandshakeResp> {
         let group = self.groups.get(&req.group_id)?;
-        if !group.verify_join_proof(&req.device_id, &req.join_proof) {
+        if !self.is_local_group_member(&group) || !group.verify_join_proof(&req.device_id, &req.join_proof) {
             return Err(S3FlyError::AccessDenied(
                 "invalid group magnet secret proof".into(),
             ));
-        }
-
-        if req.device_id != self.local_node_id {
-            if let Some(ir) = req.iroh_node_id.as_deref().filter(|s| !s.is_empty()) {
-                let _ = self.join_iroh_peer(&req.device_id, ir, "iroh-peer");
-            } else if (req.addr.starts_with("http://") || req.addr.starts_with("https://"))
-                && !req.addr.contains("127.0.0.1")
-                && !req.addr.contains(":0")
-            {
-                self.join_remote_peer(&req.device_id, &req.addr, "group-peer");
-            }
         }
 
         let published = self.publish_group_metadata(&req.group_id)?;
@@ -4491,6 +4772,12 @@ impl HiveOrganism {
 
         let resp = handshake_resp.ok_or_else(|| S3FlyError::QuorumUnavailable(last_err))?;
         let mut group = resp.group;
+        if group.id != magnet.group_id
+            || !group.verify_join_proof(&self.local_node_id, &proof)
+            || !self.is_local_group_member(&group)
+        {
+            return Err(S3FlyError::AccessDenied("invite response did not grant membership in the requested hive".into()));
+        }
         group.secret_b64 = magnet.secret_b64.clone();
 
         // Collect all reachable iroh EndpointIds & HTTP URLs from PEX roster
@@ -4500,7 +4787,6 @@ impl HiveOrganism {
             if dev.device_id != self.local_node_id {
                 if let Some(ir) = &dev.iroh_node_id {
                     if !ir.is_empty() && Some(ir.as_str()) != self.iroh_node_id().as_deref() {
-                        let _ = self.join_iroh_peer(&dev.device_id, ir, "iroh-peer");
                         if !iroh_seeders.contains(ir) {
                             iroh_seeders.push(ir.clone());
                         }
@@ -4510,9 +4796,6 @@ impl HiveOrganism {
                     && !dev.addr.contains("127.0.0.1")
                     && !dev.addr.contains(":0")
                 {
-                    if dev.iroh_node_id.is_none() {
-                        self.join_remote_peer(&dev.device_id, &dev.addr, "group-peer");
-                    }
                     if !http_seeders.contains(&dev.addr) {
                         http_seeders.push(dev.addr.clone());
                     }
@@ -4520,11 +4803,10 @@ impl HiveOrganism {
             }
         }
 
-        self.groups.upsert(group.clone())?;
-
-        // Pull MetadataTorrent pieces, verify Merkle info_hash, merge catalog, and leech object shards!
+        // Validate and import the scoped catalog before recording the membership.
         self.pull_group_metadata_and_pieces(&group, &iroh_seeders, &http_seeders)
             .await?;
+        self.groups.upsert(group.clone())?;
 
         // Publish our local bitfield & announce to group seeders
         let refreshed = self.publish_group_metadata(&group.id)?;
@@ -4532,6 +4814,54 @@ impl HiveOrganism {
 
         let catalog = self.metadata.export_snapshot();
         Ok(self.build_group_overview(&refreshed, &catalog))
+    }
+
+    fn scope_incoming_group_catalog(
+        &self,
+        group: &SwarmGroup,
+        mut catalog: CatalogSnapshot,
+    ) -> Result<CatalogSnapshot> {
+        if !self.is_local_group_member(group) {
+            return Err(S3FlyError::AccessDenied("this device is not a hive member".into()));
+        }
+        catalog.buckets.retain(|name, cfg| {
+            *name == cfg.name && GroupRegistry::group_bucket_is_authorized(group, cfg)
+        });
+        // The S3 gateway addresses buckets by name. Reject a collision instead
+        // of merging two hives into one bucket under that name.
+        let mut legacy_buckets = Vec::new();
+        for (name, cfg) in &mut catalog.buckets {
+            if let Ok(local) = self.metadata.get_bucket(name) {
+                if local.owner_group_id.as_deref() != Some(&group.id) {
+                    let ids = self.groups.groups_for_bucket(name);
+                    if local.owner_group_id.is_none() && ids.as_slice() == [group.id.as_str()]
+                        && local.visibility.replicates_to_group()
+                    {
+                        legacy_buckets.push((name.clone(), local.visibility, local.vault_owner_id));
+                    } else {
+                        return Err(S3FlyError::BucketAlreadyOwnedByYou(name.clone()));
+                    }
+                }
+            }
+            cfg.owner_group_id = Some(group.id.clone());
+        }
+        catalog.objects.retain(|name, objects| {
+            if !catalog.buckets.contains_key(name) {
+                return false;
+            }
+            objects.retain(|key, versions| {
+                versions.retain(|object| {
+                    object.bucket == *name && object.key == *key && object.storage_scope.replicates_to_group()
+                });
+                !versions.is_empty()
+            });
+            true
+        });
+        catalog.multipart_uploads.clear();
+        for (name, visibility, vault_owner) in legacy_buckets {
+            self.metadata.set_bucket_visibility(&name, visibility, Some(group.id.clone()), vault_owner)?;
+        }
+        Ok(catalog)
     }
 
     async fn pull_group_metadata_and_pieces(
@@ -4572,7 +4902,8 @@ impl HiveOrganism {
         // 2. Verify Merkle `metadata_info_hash` and merge group buckets & objects into local catalog!
         let remote_catalog =
             GroupRegistry::deserialize_group_torrent(&group.metadata_torrent, &pieces_map)?;
-        let _ = self.metadata.merge_snapshot(remote_catalog.clone())?;
+        let remote_catalog = self.scope_incoming_group_catalog(group, remote_catalog)?;
+        self.metadata.merge_snapshot(remote_catalog.clone())?;
 
         // 3. BitTorrent Rarest-First Leeching of object pieces into our local DiskShardStore!
         let (_, obj_pieces) = GroupRegistry::collect_group_pieces(group, &remote_catalog);
@@ -4896,10 +5227,7 @@ impl HiveOrganism {
 
     /// Server-side handler for `Sync` (over `iroh` QUIC or HTTP: BitTorrent PEX + Bitfield + Torrent Revision).
     pub fn handle_torrent_sync(&self, incoming: TorrentSyncMsg) -> Result<TorrentSyncMsg> {
-        let group = self.groups.get(&incoming.group_id)?;
-        if !group.verify_join_proof(&incoming.device.device_id, &incoming.join_proof) {
-            return Err(S3FlyError::AccessDenied("invalid group sync proof".into()));
-        }
+        self.authorize_group_member(&incoming.group_id, &incoming.device.device_id, &incoming.join_proof)?;
 
         let updated = self.groups.update(&incoming.group_id, |g| {
             let mut incoming_all = incoming.peers.clone();
@@ -4998,20 +5326,37 @@ impl HiveOrganism {
                 }
             }
 
-            if let Some(reply) = reply_opt {
+            if let Some(reply) = reply_opt.filter(|reply| {
+                reply.group_id == group.id
+                    && reply.device.device_id == dev.device_id
+                    && group.verify_join_proof(&reply.device.device_id, &reply.join_proof)
+            }) {
                 let remote_newer =
                     reply.metadata_torrent.revision > group.metadata_torrent.revision
                         || reply.metadata_torrent.metadata_info_hash
                             != group.metadata_torrent.metadata_info_hash;
 
-                let _ = self.groups.update(&group.id, |g| {
+                let updated_g = self.groups.update(&group.id, |g| {
                     let mut all = reply.peers.clone();
                     all.push(reply.device.clone());
                     GroupRegistry::merge_pex_devices(g, &all);
                     if reply.metadata_torrent.revision > g.metadata_torrent.revision {
                         g.metadata_torrent = reply.metadata_torrent.clone();
+                        for r in &reply.peers {
+                            if g.is_device_revoked(&r.device_id) {
+                                g.revoked_devices.insert(r.device_id.clone());
+                            }
+                        }
                     }
+                    g.clone()
                 });
+
+                if let Ok(ref ug) = updated_g {
+                    if !self.is_local_group_member(ug) {
+                        let _ = self.purge_unauthorized_hive_metadata();
+                        continue;
+                    }
+                }
 
                 if remote_newer {
                     if let Ok(latest_g) = self.groups.get(&group.id) {
@@ -5041,15 +5386,17 @@ impl HiveOrganism {
             self.push_torrent_sync_to_peers(&group, &proof).await;
         }
         // Broadcast BEP-14 UDP LAN peer discovery beacon (carrying both HTTP URL & iroh EndpointId!)
-        lpd::broadcast_beacon(&LpdBeacon {
+        let mut beacon = LpdBeacon {
             group_id: group.id.clone(),
             device_id: self.local_node_id.clone(),
             http_url: self.lan_endpoint_url(),
             iroh_node_id: iroh_id.clone(),
             metadata_info_hash: group.metadata_torrent.metadata_info_hash.clone(),
             revision: group.metadata_torrent.revision,
-        })
-        .await;
+            auth_tag: String::new(),
+        };
+        beacon.sign(&group)?;
+        lpd::broadcast_beacon(&beacon).await;
 
         let latest = self.groups.get(group_id)?;
         let catalog = self.metadata.export_snapshot();
@@ -5244,6 +5591,19 @@ fn save_s3_witnesses(
 ) -> Result<()> {
     let json = serde_json::to_string(map).map_err(|e| S3FlyError::Serialization(e.to_string()))?;
     seal_secret_file(data_dir, path, "s3-witnesses", &json)
+}
+
+fn load_or_create_local_peer_secret(data_dir: &Path) -> Result<String> {
+    let path = data_dir.join("peer-auth.key");
+    let label = "peer-mesh-auth";
+    if let Some(secret) = unseal_secret_file(data_dir, &path, label)? {
+        return Ok(secret);
+    }
+    let mut bytes = [0_u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let secret = hex::encode(bytes);
+    seal_secret_file(data_dir, &path, label, &secret)?;
+    Ok(secret)
 }
 
 fn load_or_create_personal_vault(data_dir: &Path, path: &Path) -> PersonalVaultKey {

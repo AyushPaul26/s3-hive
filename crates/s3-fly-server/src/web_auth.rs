@@ -1,4 +1,4 @@
-use axum::http::HeaderMap;
+use axum::http::{uri::Authority, HeaderMap};
 use parking_lot::RwLock;
 use s3_fly_core::crypto::{enforce_private_file_perms, hash_passcode_argon2, verify_passcode_hash};
 use std::collections::HashSet;
@@ -181,13 +181,14 @@ impl WebUiAuth {
     }
 
     pub fn is_localhost_request(headers: &HeaderMap) -> bool {
-        let host = headers
-            .get("host")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let host_only = host.split(':').next().unwrap_or("");
-        matches!(host_only, "127.0.0.1" | "localhost" | "[::1]" | "::1" | "")
+        let Some(host) = headers.get("host") else {
+            return true;
+        };
+        let Some(authority) = host.to_str().ok().and_then(|value| value.parse::<Authority>().ok()) else {
+            return false;
+        };
+        let host = authority.host().trim_matches(['[', ']']);
+        host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     }
 
     pub fn is_authorized(&self, headers: &HeaderMap) -> bool {

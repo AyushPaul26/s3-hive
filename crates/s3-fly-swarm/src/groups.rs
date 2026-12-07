@@ -2,7 +2,7 @@ use chrono::Utc;
 use parking_lot::RwLock;
 use s3_fly_core::{
     assemble_metadata_torrent, build_metadata_torrent, rarest_first_pieces, slugify_bucket,
-    GroupDevice, GroupId, GroupMagnet, MetadataTorrent, Result, S3FlyError, SwarmGroup,
+    BucketConfig, GroupDevice, GroupId, GroupMagnet, MetadataTorrent, Result, S3FlyError, SwarmGroup,
 };
 use s3_fly_storage::CatalogSnapshot;
 use serde::{Deserialize, Serialize};
@@ -183,6 +183,15 @@ impl GroupRegistry {
             .collect()
     }
 
+    pub(crate) fn group_bucket_is_authorized(group: &SwarmGroup, bucket: &BucketConfig) -> bool {
+        bucket.visibility.replicates_to_group()
+            && bucket
+                .owner_group_id
+                .as_ref()
+                .is_none_or(|owner| owner == &group.id)
+            && group.buckets.contains(&bucket.name)
+    }
+
     /// Filter a full `CatalogSnapshot` down to only the group-replicated buckets & objects belonging to `group`.
     /// - `LocalOnly` buckets or objects are NEVER included in group torrents.
     /// - `Common` objects sync full metadata + shards to all group members.
@@ -195,10 +204,12 @@ impl GroupRegistry {
             let Some(bcfg) = full.buckets.get(bname) else {
                 continue;
             };
-            if !bcfg.visibility.replicates_to_group() {
+            if &bcfg.name != bname || !Self::group_bucket_is_authorized(group, bcfg) {
                 continue;
             }
-            out.buckets.insert(bname.clone(), bcfg.clone());
+            let mut group_bucket = bcfg.clone();
+            group_bucket.owner_group_id = Some(group.id.clone());
+            out.buckets.insert(bname.clone(), group_bucket);
             if let Some(objs) = full.objects.get(bname) {
                 let mut filtered = BTreeMap::new();
                 for (orig_key, versions) in objs {
@@ -256,10 +267,11 @@ impl GroupRegistry {
         let meta_pieces = group.metadata_torrent.piece_hashes.clone();
         let mut obj_pieces = BTreeSet::new();
         for bname in &group.buckets {
-            if let Some(bcfg) = full_catalog.buckets.get(bname) {
-                if !bcfg.visibility.replicates_to_group() {
-                    continue;
-                }
+            let Some(bcfg) = full_catalog.buckets.get(bname) else {
+                continue;
+            };
+            if &bcfg.name != bname || !Self::group_bucket_is_authorized(group, bcfg) {
+                continue;
             }
             if let Some(objs) = full_catalog.objects.get(bname) {
                 for versions in objs.values() {
@@ -303,6 +315,12 @@ impl GroupRegistry {
             .map(|d| &d.have_pieces);
 
         for bname in &group.buckets {
+            let Some(bcfg) = full_catalog.buckets.get(bname) else {
+                continue;
+            };
+            if &bcfg.name != bname || !Self::group_bucket_is_authorized(group, bcfg) {
+                continue;
+            }
             let Some(objs) = full_catalog.objects.get(bname) else {
                 continue;
             };
@@ -435,10 +453,16 @@ impl GroupRegistry {
             local_vault_owner_id,
             local_display_name,
         );
+        let mut visible_group = group.clone();
+        visible_group.buckets.retain(|name| {
+            full_catalog.buckets.get(name).is_some_and(|bucket| {
+                name == &bucket.name && Self::group_bucket_is_authorized(group, bucket)
+            })
+        });
 
         GroupOverview {
             magnet_uri: group.magnet_with_iroh(tracker_url, local_iroh_id).to_uri(),
-            group: group.clone(),
+            group: visible_group,
             total_pieces,
             metadata_pieces: meta_pieces.len(),
             object_pieces: obj_pieces.len(),
@@ -572,10 +596,45 @@ impl GroupRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use s3_fly_core::{
-        BucketConfig, ErasureProfile, HlcTimestamp, ObjectMetadata, ShardDescriptor,
-        StorageVisibility,
-    };
+    use s3_fly_core::{ErasureProfile, HlcTimestamp, ObjectMetadata, ShardDescriptor, StorageVisibility};
+
+    #[test]
+    fn group_catalog_excludes_a_same_named_bucket_owned_by_another_group() {
+        let bucket_name = "shared-files";
+        let owner = SwarmGroup::create_with_passphrase(
+            "Family",
+            Some("family-pass"),
+            "host",
+            "",
+            None,
+            bucket_name,
+        );
+        let other = SwarmGroup::create_with_passphrase(
+            "Android",
+            Some("android-pass"),
+            "host",
+            "",
+            None,
+            bucket_name,
+        );
+        let mut catalog = CatalogSnapshot::default();
+        let mut bucket = BucketConfig::new(bucket_name, ErasureProfile::default());
+        bucket.owner_group_id = Some(owner.id.clone());
+        catalog.buckets.insert(bucket_name.into(), bucket);
+
+        assert!(GroupRegistry::slice_catalog_for_group(&other, &catalog)
+            .buckets
+            .is_empty());
+        assert!(GroupRegistry::build_overview(&other, &catalog, "host", "", None)
+            .group
+            .buckets
+            .is_empty());
+        let shared = GroupRegistry::slice_catalog_for_group(&owner, &catalog);
+        assert_eq!(
+            shared.buckets[bucket_name].owner_group_id.as_deref(),
+            Some(owner.id.as_str()),
+        );
+    }
 
     #[test]
     fn foreign_private_vault_and_legacy_mobile_uploads_count_as_others() {

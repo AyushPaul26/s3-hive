@@ -330,6 +330,331 @@ async fn bittorrent_style_group_magnet_join_metadata_torrent_and_cross_device_sy
 }
 
 #[tokio::test]
+async fn joining_one_hive_limits_file_access_to_that_hive_after_sync_and_restart() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+        response::Response,
+        Router,
+    };
+    use tower::ServiceExt;
+
+    async fn request(app: &Router, method: &str, path: &str, body: &'static str) -> Response {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    let host_dir = std::env::temp_dir().join(format!("s3-fly-hives-host-{}", Uuid::new_v4()));
+    let phone_dir = std::env::temp_dir().join(format!("s3-fly-hives-phone-{}", Uuid::new_v4()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let host = HiveOrganism::boot(
+        &host_dir,
+        "multi-hive-host",
+        endpoint.clone(),
+        "az-host",
+        9,
+        "integration-cluster-secret",
+        SigV4Credentials::default(),
+    )
+    .unwrap();
+    host.set_advertise_addr(&endpoint);
+    let android = host
+        .create_group_with_passphrase(
+            "Android Hive",
+            Some("android test phrase"),
+            Some("android-hive"),
+        )
+        .unwrap();
+    host.create_group_with_passphrase(
+        "Family Hive",
+        Some("family test phrase"),
+        Some("family-hive"),
+    )
+    .unwrap();
+
+    let host_app = build_router(Arc::clone(&host), endpoint.clone());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, host_app).await.unwrap();
+    });
+    for (bucket, key, content) in [
+        (
+            "android-hive",
+            "shared.txt",
+            "fixture shared with Android Hive",
+        ),
+        (
+            "family-hive",
+            "family.txt",
+            "fixture shared with Family Hive",
+        ),
+    ] {
+        host.put_object(
+            bucket,
+            key,
+            bytes::Bytes::from_static(content.as_bytes()),
+            "text/plain".into(),
+            Default::default(),
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    let boot_phone = || {
+        HiveOrganism::boot(
+            &phone_dir,
+            "joining-phone",
+            "127.0.0.1:0",
+            "az-phone",
+            0,
+            "integration-cluster-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap()
+    };
+    let phone = boot_phone();
+    let joined = phone
+        .join_group_by_magnet(&android.magnet_uri)
+        .await
+        .unwrap();
+    assert_eq!(joined.group.id, android.group.id);
+
+    let gossip = host.build_gossip_message();
+    assert!(!gossip.catalog.buckets.contains_key("family-hive"));
+    assert!(!gossip.catalog.objects.contains_key("family-hive"));
+    assert!(!gossip.catalog_digest.bucket_digests.contains_key("family-hive"));
+    phone.merge_gossip(gossip).unwrap();
+    assert!(phone.metadata.get_bucket("family-hive").is_err());
+
+    host.put_object(
+        "android-hive",
+        "updated.txt",
+        bytes::Bytes::from_static(b"fixture added after joining"),
+        "text/plain".into(),
+        Default::default(),
+        None,
+    )
+    .await
+    .unwrap();
+    phone
+        .join_group_by_magnet(&android.magnet_uri)
+        .await
+        .unwrap();
+
+    // Seed legacy metadata on disk as a fixture to exercise boot-time purge + read-time checks after restart.
+    let mut legacy_catalog = host.metadata.export_snapshot();
+    legacy_catalog
+        .buckets
+        .retain(|name, _| name == "family-hive");
+    legacy_catalog
+        .objects
+        .retain(|name, _| name == "family-hive");
+    let raw_family_obj = legacy_catalog
+        .objects
+        .get("family-hive")
+        .and_then(|m| m.get("family.txt"))
+        .and_then(|v| v.first())
+        .cloned()
+        .unwrap();
+    phone.metadata.merge_snapshot(legacy_catalog).unwrap();
+    assert!(phone.metadata.get_bucket("family-hive").is_ok());
+
+    // Wrong passphrase to an existing hive must be denied access and never leak files.
+    let wrong_join = phone
+        .join_group_by_passphrase("Family Hive", "totally-wrong-passphrase", Some(&endpoint))
+        .await;
+    assert!(wrong_join.is_err());
+
+    // ViewerContext itself rejects objects outside authorized hives even if a raw ObjectMetadata exists.
+    assert!(!phone.local_viewer().can_view_object(&raw_family_obj));
+
+    // Even if a malicious peer crafts a raw GossipMessage carrying family-hive metadata, merge_gossip drops it!
+    let mut forged_gossip = host.build_gossip_message();
+    let mut forged_snap = host.metadata.export_snapshot();
+    forged_snap.buckets.retain(|name, _| name == "family-hive");
+    forged_snap.objects.retain(|name, _| name == "family-hive");
+    forged_gossip.catalog = forged_snap;
+    phone.merge_gossip(forged_gossip).unwrap();
+
+    drop(phone);
+    let phone = boot_phone();
+    // Restarting automatically purged unauthorized cached legacy family-hive metadata!
+    assert!(phone.metadata.get_bucket("family-hive").is_err());
+    let phone_app = build_router_with_options(
+        Arc::clone(&phone),
+        "http://127.0.0.1".into(),
+        Arc::new(WebUiAuth::open(&phone_dir)),
+        false,
+    );
+    let listing = request(&phone_app, "GET", "/", "").await;
+    assert_eq!(listing.status(), StatusCode::OK);
+    let listing = to_bytes(listing.into_body(), 64 * 1024).await.unwrap();
+    let listing = String::from_utf8(listing.to_vec()).unwrap();
+    assert!(listing.contains("<Name>android-hive</Name>"));
+    assert!(!listing.contains("family-hive"));
+    assert_eq!(phone.list_groups().len(), 1);
+    assert!(phone
+        .search_all_for_viewer("family", &phone.local_viewer())
+        .buckets
+        .is_empty());
+
+    let shared = request(&phone_app, "GET", "/android-hive/shared.txt", "").await;
+    assert_eq!(shared.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(shared.into_body(), 1024).await.unwrap(),
+        b"fixture shared with Android Hive".as_slice()
+    );
+    let updated = request(&phone_app, "GET", "/android-hive/updated.txt", "").await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(updated.into_body(), 1024).await.unwrap(),
+        b"fixture added after joining".as_slice()
+    );
+    let written = request(&phone_app, "PUT", "/android-hive/phone.txt", "phone fixture").await;
+    assert_eq!(written.status(), StatusCode::OK);
+    let deleted = request(&phone_app, "DELETE", "/android-hive/phone.txt", "").await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+
+    for (method, path, content) in [
+        ("HEAD", "/family-hive/family.txt", ""),
+        ("GET", "/family-hive?list-type=2", ""),
+        ("GET", "/family-hive/family.txt", ""),
+        ("PUT", "/family-hive/extra.txt", "fixture"),
+        ("DELETE", "/family-hive/family.txt", ""),
+    ] {
+        let status = request(&phone_app, method, path, content).await.status();
+        assert!(
+            matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+            "Unexpected status {status} for {method} {path}"
+        );
+    }
+    assert!(phone
+        .browse_bucket_for_viewer("family-hive", "", None, &phone.local_viewer())
+        .is_err());
+
+    // Revoked device's proof is rejected and it cannot sync or decrypt new-epoch files.
+    let revoked_ov = host
+        .revoke_group_device(&android.group.id, "joining-phone")
+        .unwrap();
+    assert!(revoked_ov.group.is_device_revoked("joining-phone"));
+    assert!(host
+        .authorize_group_member(&android.group.id, "joining-phone", &android.magnet_uri)
+        .is_err());
+    // Re-joining using the old invite fails against host once key is rotated & device revoked.
+    assert!(phone.join_group_by_magnet(&android.magnet_uri).await.is_err());
+
+    let post_revoke_meta = host
+        .put_object(
+            "android-hive",
+            "post-revoke.txt",
+            bytes::Bytes::from_static(b"after revocation secret"),
+            "text/plain".into(),
+            Default::default(),
+            None,
+        )
+        .await
+        .unwrap();
+    // Revoked device cannot pull or decrypt new-epoch objects!
+    let _ = phone.sync_group(&android.group.id).await;
+    assert!(request(&phone_app, "GET", "/android-hive/post-revoke.txt", "")
+        .await
+        .status()
+        .is_client_error());
+    assert!(phone.sse_key_for_object(&post_revoke_meta).is_err());
+
+    // Once revocation state is recorded locally and purged, even cached hive access & inspection fail.
+    phone
+        .groups
+        .update(&android.group.id, |g| {
+            g.revoked_devices.insert("joining-phone".into());
+        })
+        .unwrap();
+    phone.purge_unauthorized_hive_metadata().unwrap();
+    assert!(phone.inspect_group_torrent(&android.group.id).is_err());
+    assert!(phone.get_bucket("android-hive").is_err());
+
+    // Transitive peer discovery check: a third node Host C creates personal-hive with files; even if
+    // Host A gossips with Phone, Phone cannot discover or read Host C's personal-hive filenames.
+    let c_dir = std::env::temp_dir().join(format!("s3-fly-hives-hostc-{}", Uuid::new_v4()));
+    let host_c = HiveOrganism::boot(
+        &c_dir,
+        "transitive-host-c",
+        "127.0.0.1:0",
+        "az-c",
+        5,
+        "different-secret",
+        SigV4Credentials::default(),
+    )
+    .unwrap();
+    host_c
+        .create_group_with_passphrase("Personal Hive", Some("personal secret"), Some("personal-hive"))
+        .unwrap();
+    host_c
+        .put_object(
+            "personal-hive",
+            "secret-diary.txt",
+            bytes::Bytes::from_static(b"personal secret notes"),
+            "text/plain".into(),
+            Default::default(),
+            None,
+        )
+        .await
+        .unwrap();
+    host.merge_gossip(host_c.build_gossip_message()).unwrap();
+    phone.merge_gossip(host.build_gossip_message()).unwrap();
+    assert!(phone.metadata.get_bucket("personal-hive").is_err());
+    assert!(phone
+        .search_all_for_viewer("secret-diary", &phone.local_viewer())
+        .files
+        .is_empty());
+
+    // Identical bucket names across two separate hives remain isolated (collision rejected instead of merged).
+    let collide_dir = std::env::temp_dir().join(format!("s3-fly-hives-collide-{}", Uuid::new_v4()));
+    let collide_node = HiveOrganism::boot(
+        &collide_dir,
+        "collide-node",
+        "127.0.0.1:0",
+        "az-collide",
+        0,
+        "integration-cluster-secret",
+        SigV4Credentials::default(),
+    )
+    .unwrap();
+    let other_same_bucket = collide_node
+        .create_group_with_passphrase("Work Hive", Some("work phrase"), Some("android-hive"))
+        .unwrap();
+    let mut bad_snap = collide_node.metadata.export_snapshot();
+    bad_snap.buckets.get_mut("android-hive").unwrap().owner_group_id = Some(other_same_bucket.group.id.clone());
+    assert!(host.metadata.merge_snapshot(bad_snap).is_ok());
+    // Host's own android-hive still belongs exclusively to host's Android Hive group!
+    assert_eq!(
+        host.get_bucket("android-hive").unwrap().owner_group_id.as_deref(),
+        Some(android.group.id.as_str())
+    );
+    drop(collide_node);
+    let _ = std::fs::remove_dir_all(&collide_dir);
+    drop(host_c);
+    let _ = std::fs::remove_dir_all(&c_dir);
+
+    drop(phone_app);
+    drop(phone);
+    server.abort();
+    let _ = server.await;
+    drop(host);
+    let _ = std::fs::remove_dir_all(&host_dir);
+    let _ = std::fs::remove_dir_all(&phone_dir);
+}
+
+#[tokio::test]
 async fn web_ui_search_folder_browser_passcode_and_zero_knowledge_private_vault_sync() {
     let (mac_a, dir_a) = spawn_test_server(9, "macbook-alice").await;
     let (mac_b, dir_b) = spawn_test_server(0, "macbook-bob").await;

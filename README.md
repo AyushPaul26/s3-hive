@@ -186,6 +186,7 @@ GitHub Actions builds desktop packages and native mobile apps.
 Start 5 real networked containers across `az-1` through `az-5` (`RS(3,2)`, mixing Mac Studio, MacBook M4, Linux NAS, Cloud Witness, and Aging 6.5-year PC hardware profiles):
 
 ```bash
+export S3_HIVE_WEB_PASSCODE="$(openssl rand -hex 16)"
 docker compose up -d --build
 # Open the Web UI in your browser:
 open http://127.0.0.1:9101/ui
@@ -195,6 +196,8 @@ open http://127.0.0.1:9101/ui
 #  S3 Cloud Witness offload, 3-way folder sync .sync-conflict, orphan shard GC):
 python3 scripts/docker_e2e_test.py
 ```
+
+Sign in with the value of `S3_HIVE_WEB_PASSCODE`. Set the same environment variable before starting a headless node to enable Web UI owner access from another device.
 
 ### 3. Drop-In AWS CLI v2, Restic & Rclone Integration
 

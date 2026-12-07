@@ -17,6 +17,7 @@ x-common-env: &common-env
   S3_HIVE_ERASURE_PARITY: "2"
   S3_HIVE_DISABLE_IROH: "true"
   S3_HIVE_REQUIRE_S3_AUTH: "${S3_HIVE_REQUIRE_S3_AUTH:-true}"
+  S3_HIVE_WEB_PASSCODE: "${S3_HIVE_WEB_PASSCODE:-}"
   S3_HIVE_ACCESS_KEY: "${S3_HIVE_ACCESS_KEY:-s3hive-demo-access-key}"
   S3_HIVE_SECRET_KEY: "${S3_HIVE_SECRET_KEY:-s3hive-demo-secret-key}"
   S3_HIVE_CLUSTER_SECRET: "${S3_HIVE_CLUSTER_SECRET:-s3-hive-docker-5node-secret}"

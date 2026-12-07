@@ -1,9 +1,10 @@
-use crate::web_auth::WebUiAuth;
+use crate::web_auth::{is_loopback_bind, WebUiAuth};
 use crate::web_ui;
 use crate::xml;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
@@ -23,6 +24,7 @@ use s3_fly_swarm::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
@@ -67,18 +69,23 @@ pub fn build_router_with_options(
         .allow_methods(Any)
         .allow_headers(Any);
 
-    Router::new()
-        // Built-in Aero Hive 3D Web UI + Mobile PWA Manifest (installable on iPhone / Android!)
-        .route("/ui", get(serve_web_ui))
-        .route("/ui/", get(serve_web_ui))
-        .route("/ui/manifest.json", get(serve_pwa_manifest))
-        // Optional LAN / iPhone Web UI Passcode Authentication
-        .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
-        .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
+    let owner_controls = Router::new()
+        .route("/_fly/groups/sync-all", post(fly_sync_all_groups))
+        .route("/_fly/groups", get(fly_list_groups).post(fly_create_group))
+        .route("/_fly/groups/join", post(fly_join_group))
+        .route(
+            "/_fly/groups/join-passphrase",
+            post(fly_join_group_passphrase),
+        )
+        .route("/_fly/groups/{id}/torrent", get(fly_inspect_group_torrent))
+        .route("/_fly/groups/{id}/sync", post(fly_sync_group))
+        .route("/_fly/groups/{id}/devices", post(fly_add_group_device))
+        .route("/_fly/groups/{id}/revoke", post(fly_revoke_group_device))
+        .route(
+            "/_fly/groups/{id}/quota",
+            put(fly_set_group_quota).post(fly_set_group_quota),
+        )
         .route("/_fly/ui/auth/passcode", post(fly_ui_set_passcode))
-        // Colony Bee Identity & Pollinator Guest Pass Management
-        .route("/_fly/viewer", get(fly_viewer))
-        .route("/_fly/viewer/name", post(fly_set_viewer_name))
         .route(
             "/_fly/pollinators",
             get(fly_list_pollinators).post(fly_issue_pollinator),
@@ -87,9 +94,14 @@ pub fn build_router_with_options(
             "/_fly/pollinators/{id}/revoke",
             post(fly_revoke_pollinator),
         )
-        // Global Search, Folder Browser, Preview, Spaces & Personal Vault APIs
-        .route("/_fly/search", get(fly_search))
-        .route("/_fly/buckets", get(fly_list_buckets).post(fly_create_bucket))
+        .route("/_fly/vault", get(fly_vault_info))
+        .route("/_fly/vault/recover", post(fly_vault_recover))
+        .route("/_fly/presign", get(fly_presign))
+        .route("/_fly/p2p", get(fly_p2p_status))
+        .route("/_fly/events", get(fly_events))
+        .route("/_fly/sync-progress", get(fly_sync_progress))
+        .route("/_fly/viewer/name", post(fly_set_viewer_name))
+        .route("/_fly/buckets", post(fly_create_bucket))
         .route(
             "/_fly/buckets/{bucket}/visibility",
             post(fly_set_bucket_visibility),
@@ -98,6 +110,15 @@ pub fn build_router_with_options(
             "/_fly/buckets/{bucket}/settings",
             post(fly_update_bucket_settings),
         )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_web_owner,
+        ));
+
+    let viewer_controls = Router::new()
+        .route("/_fly/viewer", get(fly_viewer))
+        .route("/_fly/search", get(fly_search))
+        .route("/_fly/buckets", get(fly_list_buckets))
         .route("/_fly/browse/{bucket}", get(fly_browse_bucket))
         .route("/_fly/folders/{bucket}", post(fly_create_folder))
         .route("/_fly/preview/{bucket}/{*key}", get(fly_preview_object))
@@ -107,9 +128,20 @@ pub fn build_router_with_options(
                 .put(fly_put_object)
                 .delete(fly_delete_object),
         )
-        .route("/_fly/p2p", get(fly_p2p_status))
-        .route("/_fly/vault", get(fly_vault_info))
-        .route("/_fly/vault/recover", post(fly_vault_recover))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_web_viewer,
+        ));
+
+    Router::new()
+        .merge(owner_controls)
+        .merge(viewer_controls)
+        // Built-in Aero Hive 3D Web UI + Mobile PWA Manifest (installable on iPhone / Android!)
+        .route("/ui", get(serve_web_ui))
+        .route("/ui/", get(serve_web_ui))
+        .route("/ui/manifest.json", get(serve_pwa_manifest))
+        .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
+        .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
         // Organism Control, Device-Aware Weightage & Youth Migration API (JSON)
         .route("/_fly/status", get(fly_status))
         .route("/_fly/nodes", get(fly_nodes))
@@ -144,25 +176,6 @@ pub fn build_router_with_options(
         .route("/_fly/cortex", get(fly_cortex))
         .route("/_fly/cortex/evolve", post(fly_cortex_evolve))
         .route("/_fly/immune", get(fly_immune))
-        .route("/_fly/events", get(fly_events))
-        .route("/_fly/presign", get(fly_presign))
-        .route("/_fly/sync-progress", get(fly_sync_progress))
-        .route("/_fly/groups/sync-all", post(fly_sync_all_groups))
-        // BitTorrent-Style Swarm Group + iroh NAT-P2P APIs
-        .route("/_fly/groups", get(fly_list_groups).post(fly_create_group))
-        .route("/_fly/groups/join", post(fly_join_group))
-        .route(
-            "/_fly/groups/join-passphrase",
-            post(fly_join_group_passphrase),
-        )
-        .route("/_fly/groups/{id}/torrent", get(fly_inspect_group_torrent))
-        .route("/_fly/groups/{id}/sync", post(fly_sync_group))
-        .route("/_fly/groups/{id}/devices", post(fly_add_group_device))
-        .route("/_fly/groups/{id}/revoke", post(fly_revoke_group_device))
-        .route(
-            "/_fly/groups/{id}/quota",
-            put(fly_set_group_quota).post(fly_set_group_quota),
-        )
         // S3-Hive v3: Constrained Optimizer, Interactive Availability Simulator, WORM Snapshots,
         // Dynamic Storage Roles, Shamir Threshold Vault Recovery, PoR Audits & Deterministic Lab
         .route("/_fly/v3/status", get(fly_v3_status))
@@ -205,6 +218,59 @@ pub fn build_router_with_options(
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024))
         .layer(cors)
         .with_state(state)
+}
+
+fn is_local_web_request(state: &AppState, headers: &HeaderMap, extensions: &Extensions) -> bool {
+    let local_peer = extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|peer| peer.0.ip().is_loopback())
+        .unwrap_or_else(|| {
+            let bind = state.hive.bind_addr.as_str();
+            is_loopback_bind(
+                bind.strip_prefix("http://")
+                    .or_else(|| bind.strip_prefix("https://"))
+                    .unwrap_or(bind),
+            )
+        });
+    let same_origin = headers.get("origin").is_none_or(|origin| {
+        origin
+            .to_str()
+            .ok()
+            .and_then(|origin| origin.parse::<Uri>().ok())
+            .and_then(|uri| uri.authority().map(ToString::to_string))
+            .zip(headers.get("host").and_then(|host| host.to_str().ok()))
+            .is_some_and(|(origin, host)| origin.eq_ignore_ascii_case(host))
+    });
+    local_peer && same_origin && WebUiAuth::is_localhost_request(headers)
+}
+
+fn is_web_owner(state: &AppState, request: &Request) -> bool {
+    state.web_auth.has_valid_session_token(request.headers())
+        || is_local_web_request(state, request.headers(), request.extensions())
+}
+
+fn request_has_guest_pass(request: &Request) -> bool {
+    let pass = Query::<PassQuery>::try_from_uri(request.uri())
+        .ok()
+        .and_then(|Query(query)| query.pass);
+    extract_pass_token(request.headers(), pass.as_deref()).is_some()
+}
+
+async fn require_web_owner(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if request_has_guest_pass(&request) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !is_web_owner(&state, &request) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(request).await
+}
+
+async fn require_web_viewer(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if !request_has_guest_pass(&request) && !is_web_owner(&state, &request) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(request).await
 }
 
 // =============================================================================
@@ -1597,6 +1663,9 @@ async fn peer_get_shard(
     if let Err(resp) = verify_peer_http_auth(&state, &headers, "GET", &path, b"") {
         return resp;
     }
+    if let Err(error) = state.hive.authorize_cluster_shard_read(&hash) {
+        return s3_err_response(error, "/_peer/shard");
+    }
     let Some(store) = state.hive.local_shard_store() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -1806,30 +1875,19 @@ async fn peer_torrent_piece(
     headers: HeaderMap,
     Path(hash): Path<String>,
 ) -> Response {
-    let path = format!("/_peer/torrent/piece/{hash}");
-    let cluster_ok = verify_peer_http_auth(&state, &headers, "GET", &path, b"").is_ok();
-    let group_ok = if cluster_ok {
-        true
-    } else if let (Some(gid), Some(did), Some(proof)) = (
+    let (Some(group_id), Some(device_id), Some(proof)) = (
         headers.get("x-group-id").and_then(|v| v.to_str().ok()),
         headers.get("x-device-id").and_then(|v| v.to_str().ok()),
         headers.get("x-group-proof").and_then(|v| v.to_str().ok()),
-    ) {
-        state
-            .hive
-            .groups
-            .get(gid)
-            .map(|g| g.verify_join_proof(did, proof))
-            .unwrap_or(false)
-    } else {
-        false
-    };
-    if !group_ok {
-        return (
-            StatusCode::UNAUTHORIZED,
-            "peer piece fetch requires valid X-Hive-Auth or group join proof",
-        )
+    ) else {
+        return (StatusCode::UNAUTHORIZED, "peer piece fetch requires group proof")
             .into_response();
+    };
+    if let Err(error) = state
+        .hive
+        .authorize_group_piece_read(group_id, device_id, proof, &hash)
+    {
+        return s3_err_response(error, "/_peer/torrent/piece");
     }
     match state.hive.get_piece_from_cluster(&hash).await {
         Ok(Some(bytes)) => (StatusCode::OK, Bytes::from(bytes)).into_response(),
@@ -1855,14 +1913,8 @@ async fn peer_torrent_put_piece(
     let Some(proof) = headers.get("x-group-proof").and_then(|v| v.to_str().ok()) else {
         return (StatusCode::UNAUTHORIZED, "missing x-group-proof").into_response();
     };
-    let authorized = state
-        .hive
-        .groups
-        .get(gid)
-        .map(|g| g.verify_join_proof(did, proof))
-        .unwrap_or(false);
-    if !authorized {
-        return (StatusCode::UNAUTHORIZED, "invalid group join proof").into_response();
+    if let Err(error) = state.hive.authorize_group_member(gid, did, proof) {
+        return s3_err_response(error, "/_peer/torrent/piece");
     }
     if blake3_hex(&body) != hash {
         return (StatusCode::BAD_REQUEST, "BLAKE3 shard integrity mismatch").into_response();
@@ -2073,12 +2125,12 @@ struct UiAuthStatusResp {
 
 async fn fly_ui_auth_status(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    request: Request,
 ) -> impl IntoResponse {
     Json(UiAuthStatusResp {
         passcode_enabled: state.web_auth.is_enabled(),
-        authenticated: state.web_auth.is_authorized(&headers),
-        is_localhost: WebUiAuth::is_localhost_request(&headers),
+        authenticated: is_web_owner(&state, &request),
+        is_localhost: is_local_web_request(&state, request.headers(), request.extensions()),
     })
 }
 
@@ -2378,9 +2430,10 @@ async fn fly_create_folder(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(bucket): Path<String>,
+    Query(q): Query<PassQuery>,
     Json(req): Json<CreateFolderReq>,
 ) -> Response {
-    let viewer = match resolve_ui_viewer(&state, &headers, None) {
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
         Ok(v) => v,
         Err(resp) => return resp,
     };

@@ -356,6 +356,58 @@ impl MetadataStore {
         Ok(())
     }
 
+    /// Safely purge cached buckets (along with their persisted objects and in-flight multipart
+    /// rows) that fail the caller's membership predicate, preserving authorized & standalone buckets.
+    pub fn purge_buckets_where(&self, mut should_purge: impl FnMut(&BucketConfig) -> bool) -> Result<Vec<String>> {
+        let mut guard = self.state.write();
+        let doomed: Vec<String> = guard
+            .buckets
+            .values()
+            .filter(|cfg| should_purge(cfg))
+            .map(|cfg| cfg.name.clone())
+            .collect();
+        if doomed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let doomed_set: HashSet<&str> = doomed.iter().map(String::as_str).collect();
+        let multipart_ids: Vec<String> = guard
+            .multipart_uploads
+            .iter()
+            .filter(|(_, up)| doomed_set.contains(up.bucket.as_str()))
+            .map(|(uid, _)| uid.clone())
+            .collect();
+
+        let wtx = self.db.begin_write().map_err(db_err)?;
+        {
+            let mut buckets = wtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
+            let mut rows = wtx.open_table(OBJECTS_TABLE).map_err(db_err)?;
+            let mut multiparts = wtx.open_table(MULTIPART_TABLE).map_err(db_err)?;
+            for bname in &doomed {
+                buckets.remove(bname.as_str()).map_err(db_err)?;
+                if let Some(objs) = guard.objects.get(bname) {
+                    for key in objs.keys() {
+                        let rk = obj_row_key(bname, key);
+                        rows.remove(rk.as_str()).map_err(db_err)?;
+                    }
+                }
+            }
+            for uid in &multipart_ids {
+                multiparts.remove(uid.as_str()).map_err(db_err)?;
+            }
+        }
+        wtx.commit().map_err(db_err)?;
+
+        for bname in &doomed {
+            guard.buckets.remove(bname);
+            guard.objects.remove(bname);
+        }
+        for uid in &multipart_ids {
+            guard.multipart_uploads.remove(uid);
+        }
+        Ok(doomed)
+    }
+
     pub fn get_bucket(&self, name: &str) -> Result<BucketConfig> {
         let guard = self.state.read();
         guard
@@ -807,6 +859,18 @@ impl MetadataStore {
         max_keys: usize,
         continuation_token: Option<&str>,
     ) -> Result<ListObjectsResult> {
+        self.list_objects_v2_where(bucket, prefix, delimiter, max_keys, continuation_token, |_| true)
+    }
+
+    pub fn list_objects_v2_where(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        delimiter: Option<&str>,
+        max_keys: usize,
+        continuation_token: Option<&str>,
+        visible: impl Fn(&ObjectMetadata) -> bool,
+    ) -> Result<ListObjectsResult> {
         let guard = self.state.read();
         if !guard.buckets.contains_key(bucket) {
             return Err(S3FlyError::NoSuchBucket(bucket.to_string()));
@@ -831,7 +895,7 @@ impl MetadataStore {
                 let Some(latest) = versions.iter().rev().find(|v| v.is_latest) else {
                     continue;
                 };
-                if latest.is_delete_marker {
+                if latest.is_delete_marker || !visible(latest) {
                     continue;
                 }
 
@@ -902,6 +966,21 @@ impl MetadataStore {
             }
         }
         out
+    }
+
+    /// Classify known shards before responding to a cluster-wide raw read.
+    pub fn has_scoped_shard(&self, hash: &str) -> bool {
+        let state = self.state.read();
+        state.objects.iter().any(|(bucket, rows)| {
+            let bucket_scoped = state.buckets.get(bucket).is_some_and(|config| {
+                config.owner_group_id.is_some() || config.visibility != StorageVisibility::Common
+            });
+            rows.values().flatten().any(|object| {
+                (bucket_scoped || object.storage_scope != StorageVisibility::Common || object.key_epoch > 0)
+                    && (object.shards.iter().any(|s| s.blake3_hash == hash)
+                        || object.stripes.iter().any(|stripe| stripe.shards.iter().any(|s| s.blake3_hash == hash)))
+            })
+        })
     }
 
     /// Return the set of every content-addressed BLAKE3 shard hash currently referenced by any
@@ -1173,13 +1252,17 @@ impl MetadataStore {
     /// Compute a deterministic Merkle-style digest over every bucket and the full catalog so
     /// gossip peers can skip transmitting unchanged catalogs (`0` catalog bytes when in sync!).
     pub fn catalog_digest(&self) -> CatalogDigest {
-        let guard = self.state.read();
+        Self::digest_snapshot(&self.state.read())
+    }
+
+    /// Hash only the catalog that the receiving peer is allowed to synchronize.
+    pub fn digest_snapshot(snapshot: &CatalogSnapshot) -> CatalogDigest {
         let mut bucket_digests = BTreeMap::new();
         let mut root_hasher = blake3::Hasher::new();
-        for bname in guard.buckets.keys() {
+        for bname in snapshot.buckets.keys() {
             let mut bh = blake3::Hasher::new();
             bh.update(bname.as_bytes());
-            if let Some(objs) = guard.objects.get(bname) {
+            if let Some(objs) = snapshot.objects.get(bname) {
                 for (key, versions) in objs {
                     bh.update(b"\0k:");
                     bh.update(key.as_bytes());
@@ -1258,7 +1341,12 @@ impl MetadataStore {
         let mut dirty_buckets: Vec<BucketConfig> = Vec::new();
         let mut dirty_objects: Vec<(String, String, Vec<ObjectMetadata>)> = Vec::new();
 
+        let mut out_of_scope = HashSet::new();
         for (bname, bcfg) in remote.buckets {
+            if guard.buckets.get(&bname).is_some_and(|local| local.owner_group_id != bcfg.owner_group_id) {
+                out_of_scope.insert(bname);
+                continue;
+            }
             if !guard.buckets.contains_key(&bname) {
                 dirty_buckets.push(bcfg.clone());
                 guard.buckets.insert(bname.clone(), bcfg);
@@ -1280,6 +1368,9 @@ impl MetadataStore {
         };
 
         for (bname, robjs) in remote.objects {
+            if out_of_scope.contains(&bname) || !guard.buckets.contains_key(&bname) {
+                continue;
+            }
             let local_bucket = guard.objects.entry(bname.clone()).or_default();
             for (key, rversions) in robjs {
                 let lversions = local_bucket.entry(key.clone()).or_default();

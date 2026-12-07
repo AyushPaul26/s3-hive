@@ -1,4 +1,4 @@
-use crate::organism::HiveOrganism;
+use crate::{groups::GroupRegistry, organism::HiveOrganism};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::{DateTime, Utc};
 use s3_fly_core::{Result, S3FlyError, StorageVisibility, ViewerContext};
@@ -212,9 +212,17 @@ impl HiveOrganism {
         scope_filter: Option<StorageVisibility>,
         viewer: &ViewerContext,
     ) -> Result<BrowseResponse> {
-        let cfg = self.metadata.get_bucket(bucket)?;
+        let cfg = self.require_local_bucket_access(bucket)?;
+        if viewer.role.is_pollinator()
+            && !viewer.allowed_buckets.is_empty()
+            && !viewer.allowed_buckets.iter().any(|allowed| allowed == bucket)
+        {
+            return Err(S3FlyError::AccessDenied(
+                "this Pollinator Pass does not grant access to this space".into(),
+            ));
+        }
         let norm_prefix = normalize_folder_prefix(raw_prefix);
-        let list = self.metadata.list_objects_v2(bucket, "", None, 10_000, None)?;
+        let list = self.list_objects_v2(bucket, "", None, 10_000, None)?;
 
         let mut peer_vault_shards = 0usize;
         let mut peer_vault_bytes = 0u64;
@@ -550,7 +558,7 @@ impl HiveOrganism {
         let mut folders_map: BTreeMap<(String, String), (usize, StorageVisibility)> = BTreeMap::new();
         let mut buckets = Vec::new();
 
-        for bcfg in self.metadata.list_buckets() {
+        for bcfg in self.list_buckets() {
             if viewer.role.is_pollinator()
                 && !viewer.allowed_buckets.is_empty()
                 && !viewer.allowed_buckets.iter().any(|b| b == &bcfg.name)
@@ -562,7 +570,6 @@ impl HiveOrganism {
             }
 
             let list = self
-                .metadata
                 .list_objects_v2(&bcfg.name, "", None, 10_000, None)
                 .map(|r| r.contents)
                 .unwrap_or_default();
@@ -664,6 +671,20 @@ impl HiveOrganism {
             self.groups
                 .list()
                 .into_iter()
+                .filter(|group| self.is_local_group_member(group))
+                .map(|mut group| {
+                    group.buckets = group
+                        .buckets
+                        .iter()
+                        .filter(|name| {
+                            self.require_local_bucket_access(name).is_ok_and(|cfg| {
+                                GroupRegistry::group_bucket_is_authorized(&group, &cfg)
+                            })
+                        })
+                        .cloned()
+                        .collect();
+                    group
+                })
                 .filter(|g| {
                     q.is_empty()
                         || g.name.to_ascii_lowercase().contains(&q)

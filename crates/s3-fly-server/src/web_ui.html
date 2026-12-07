@@ -964,7 +964,11 @@ async function refreshAll(isBackground = false) {
   try {
     if (!S.passId) {
       S.auth = await fetch('/_fly/ui/auth/status', { headers: apiHeaders() }).then(r => r.json());
-      if (S.auth.passcode_enabled && !S.auth.authenticated) { showLockModal(); return; }
+      if (!S.auth.authenticated) {
+        if (S.auth.passcode_enabled) showLockModal();
+        else if (!isBackground) toast('Set a Web UI passcode on the host to manage hives remotely', true);
+        return;
+      }
     }
 
     // Resolve active viewer identity (Owner Bee vs Pollinator Guest)
@@ -993,7 +997,7 @@ async function refreshAll(isBackground = false) {
       apiGet('/_fly/status'),
       apiGet('/_fly/buckets'),
       apiGet('/_fly/nodes'),
-      apiGet('/_fly/events'),
+      pol ? Promise.resolve([]) : apiGet('/_fly/events'),
     ];
     if (!pol) {
       reqs.push(

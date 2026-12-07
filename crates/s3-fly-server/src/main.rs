@@ -418,8 +418,15 @@ async fn main() -> Result<()> {
     );
 
     let web_auth = Arc::new(WebUiAuth::open(&data_dir));
+    if let Some(passcode) = env_str("S3_HIVE_WEB_PASSCODE") {
+        web_auth.set_passcode(Some(&passcode));
+    }
     let app = build_router_with_options(hive, endpoint_url, web_auth, require_s3_auth);
     let listener = tokio::net::TcpListener::bind(&bind).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

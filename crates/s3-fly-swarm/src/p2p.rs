@@ -338,6 +338,11 @@ async fn handle_p2p_request(hive: &HiveOrganism, req: P2pRequest) -> P2pResponse
                     message: e.to_string(),
                 };
             }
+            if let Err(error) = hive.authorize_cluster_shard_read(&hash) {
+                return P2pResponse::Error {
+                    message: error.to_string(),
+                };
+            }
             match hive.local_shard_store().map(|s| s.get_shard_raw(&hash)) {
                 Some(Ok(bytes)) => P2pResponse::Piece { hash, bytes },
                 Some(Err(e)) => P2pResponse::Error {
@@ -395,14 +400,11 @@ async fn handle_p2p_request(hive: &HiveOrganism, req: P2pRequest) -> P2pResponse
             join_proof,
             hash,
         } => {
-            let Ok(group) = hive.groups.get(&group_id) else {
+            if let Err(error) =
+                hive.authorize_group_piece_read(&group_id, &device_id, &join_proof, &hash)
+            {
                 return P2pResponse::Error {
-                    message: format!("unknown group {group_id}"),
-                };
-            };
-            if !group.verify_join_proof(&device_id, &join_proof) {
-                return P2pResponse::Error {
-                    message: "unauthorized piece request (invalid or revoked group proof)".into(),
+                    message: error.to_string(),
                 };
             }
             match hive.get_piece_from_cluster(&hash).await {
@@ -419,14 +421,9 @@ async fn handle_p2p_request(hive: &HiveOrganism, req: P2pRequest) -> P2pResponse
             hash,
             bytes,
         } => {
-            let Ok(group) = hive.groups.get(&group_id) else {
+            if let Err(error) = hive.authorize_group_member(&group_id, &device_id, &join_proof) {
                 return P2pResponse::Error {
-                    message: format!("unknown group {group_id}"),
-                };
-            };
-            if !group.verify_join_proof(&device_id, &join_proof) {
-                return P2pResponse::Error {
-                    message: "unauthorized piece push".into(),
+                    message: error.to_string(),
                 };
             }
             if blake3_hex(&bytes) != hash {

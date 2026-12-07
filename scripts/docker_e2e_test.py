@@ -55,9 +55,25 @@ FAILED = []
 
 DEMO_ACCESS_KEY = os.environ.get("S3_HIVE_ACCESS_KEY", "s3hive-demo-access-key")
 DEMO_SECRET_KEY = os.environ.get("S3_HIVE_SECRET_KEY", "s3hive-demo-secret-key")
+WEB_PASSCODE = os.environ.get("S3_HIVE_WEB_PASSCODE", "").strip()
+WEB_SESSIONS = {}
+NODE_ORIGINS = {urllib.parse.urlparse(url).netloc for url in NODES.values()}
 
 
-def http_req(method, url, body=None, headers=None, timeout=10, sign_s3=True):
+def owner_session(parsed):
+    status, _, body = http_req(
+        "POST",
+        f"{parsed.scheme}://{parsed.netloc}/_fly/ui/auth/login",
+        body={"passcode": WEB_PASSCODE},
+        authenticate_owner=False,
+    )
+    assert status == 200, f"Unable to sign in to Web UI on {parsed.netloc} (HTTP {status})"
+    token = json.loads(body)["token"]
+    WEB_SESSIONS[parsed.netloc] = token
+    return token
+
+
+def http_req(method, url, body=None, headers=None, timeout=10, sign_s3=True, authenticate_owner=True):
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
         body = json.dumps(body).encode("utf-8")
@@ -86,11 +102,30 @@ def http_req(method, url, body=None, headers=None, timeout=10, sign_s3=True):
             query=parsed.query,
         )
         hdrs.update(sig_hdrs)
+    use_owner_session = (
+        authenticate_owner
+        and parsed.netloc in NODE_ORIGINS
+        and parsed.path.startswith("/_fly/")
+        and not parsed.path.startswith("/_fly/ui/auth/")
+        and not has_existing_auth
+        and "x-s3fly-token" not in lower_hdrs
+    )
+    cached_token = WEB_SESSIONS.get(parsed.netloc) if use_owner_session else None
+    if use_owner_session:
+        hdrs["X-S3Fly-Token"] = cached_token or owner_session(parsed)
     req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, dict(resp.headers.items()), resp.read()
     except urllib.error.HTTPError as e:
+        if e.code == 401 and cached_token:
+            e.close()
+            # Restarting a demo node invalidates its in-memory session.
+            hdrs["X-S3Fly-Token"] = owner_session(parsed)
+            return http_req(
+                method, url, body, hdrs, timeout, sign_s3,
+                authenticate_owner=False,
+            )
         return e.code, dict(e.headers.items()), e.read()
 
 
@@ -587,19 +622,13 @@ def test_14_web_ui_pwa_manifest_and_lan_passcode():
     man = get_json(f"{NODES[1]}/ui/manifest.json")
     assert man["short_name"] == "S3-Hive" and man["display"] == "standalone"
 
-    # Optional LAN Web Passcode test (now Argon2id hashed + constant-time verified!)
-    post_json(f"{NODES[1]}/_fly/ui/auth/passcode", {"passcode": "docker-pin-99"})
-    st_unauth, _, _ = http_req("GET", f"{NODES[1]}/_fly/search?q=hero", headers={"Host": "192.168.1.99:9000"})
+    # A LAN request needs an owner session to retrieve group credentials.
+    groups_url = f"{NODES[1]}/_fly/groups"
+    lan_headers = {"Host": "192.168.1.99:9000"}
+    st_unauth, _, _ = http_req("GET", groups_url, headers=lan_headers, authenticate_owner=False)
     assert st_unauth == 401
-    login = post_json(f"{NODES[1]}/_fly/ui/auth/login", {"passcode": "docker-pin-99"})
-    st_auth, _, _ = http_req(
-        "GET",
-        f"{NODES[1]}/_fly/search?q=hero",
-        headers={"Host": "192.168.1.99:9000", "X-S3Fly-Token": login["token"]},
-    )
+    st_auth, _, _ = http_req("GET", groups_url, headers=lan_headers)
     assert st_auth == 200
-    # Clear passcode cleanly at end
-    post_json(f"{NODES[1]}/_fly/ui/auth/passcode", {"passcode": None}, headers={"X-S3Fly-Token": login["token"]})
     return "Web UI canvas fix verified, PWA manifest valid, Argon2id LAN passcode 401->200 passed"
 
 
@@ -920,6 +949,8 @@ def test_22_authentic_aws_sigv4_header_auth_and_tamper_rejection():
 
 
 def main():
+    if not WEB_PASSCODE:
+        sys.exit("Set S3_HIVE_WEB_PASSCODE to the configured demo Web UI passcode.")
     tests = [
         (1, "5-Container Boot, SWIM Gossip Mesh & Device-Aware Hardware Profiles", test_01_cluster_boot_and_mesh),
         (2, "S3 PUT & Cross-Container RS(3,2) Shard Scatter + Cold-Cache GET", test_02_put_rs_scatter_and_cross_container_get),
