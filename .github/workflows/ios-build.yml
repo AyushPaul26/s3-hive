@@ -2,6 +2,11 @@ name: Build Native iOS App (IPA + Embedded Rust XCFramework)
 
 on:
   workflow_dispatch:
+    inputs:
+      sign_for_registered_devices:
+        description: Export an Apple-signed IPA for registered devices
+        type: boolean
+        default: false
   push:
     branches: [ main ]
     paths:
@@ -47,6 +52,7 @@ jobs:
           xcodebuild -project S3HiveApp.xcodeproj -list
 
       - name: Build unsigned S3HiveApp.app for iPhone (arm64)
+        if: ${{ !inputs.sign_for_registered_devices }}
         run: |
           set -o pipefail
           mkdir -p build
@@ -74,6 +80,14 @@ jobs:
             exit 65
           fi
 
+      - name: Archive and export a signed IPA for registered devices
+        if: inputs.sign_for_registered_devices
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: bash ios/scripts/export_signed_ipa.sh
+
       - name: Upload xcodebuild log on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -84,6 +98,7 @@ jobs:
           retention-days: 7
 
       - name: Package S3HiveApp-unsigned.ipa (for Sideloadly / AltStore / SideStore)
+        if: ${{ !inputs.sign_for_registered_devices }}
         run: |
           mkdir -p build/ipa/Payload
           cp -R build/ios-derived/Build/Products/Release-iphoneos/S3HiveApp.app build/ipa/Payload/
@@ -97,10 +112,20 @@ jobs:
           zip -r -y ../../build/S3HiveCore.xcframework.zip S3HiveCore.xcframework
 
       - name: Upload S3HiveApp-unsigned.ipa artifact
+        if: ${{ !inputs.sign_for_registered_devices }}
         uses: actions/upload-artifact@v4
         with:
           name: S3HiveApp-iOS-IPA
           path: build/S3HiveApp-unsigned.ipa
+          retention-days: 30
+
+      - name: Upload signed IPA artifact
+        if: inputs.sign_for_registered_devices
+        uses: actions/upload-artifact@v4
+        with:
+          name: S3HiveApp-iOS-Signed-IPA
+          path: build/ios-signed/S3HiveApp.ipa
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload S3HiveCore.xcframework artifact

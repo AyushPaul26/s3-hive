@@ -20,7 +20,7 @@ done
 echo "Building s3-fly-android JNI libraries (${TARGETS}) -> ${OUT_DIR}"
 (
   cd "${ROOT_DIR}"
-  cargo ndk "${ARGS[@]}" -p 26 -o "${OUT_DIR}" build --release -p s3-fly-android
+  cargo ndk "${ARGS[@]}" --platform 26 -o "${OUT_DIR}" build --release -p s3-fly-android
 )
 
 find "${OUT_DIR}" -name "libs3_fly_android.so" -exec ls -lh {} +

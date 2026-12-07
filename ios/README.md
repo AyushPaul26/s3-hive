@@ -28,6 +28,18 @@ Don't have 40 GB free for Xcode locally? GitHub's free macOS runners automatical
 
 ---
 
+## Export a Signed IPA for Registered Devices
+
+Signed export uses an Apple Distribution identity and a matching Ad Hoc profile for `com.s3hive.app`. Add them as GitHub Actions secrets.
+
+| Secret | Value |
+|---|---|
+| `IOS_CERTIFICATE_BASE64` | Base64 of the distribution certificate and private key exported as a `.p12` from Keychain Access |
+| `IOS_CERTIFICATE_PASSWORD` | Password used to export the `.p12` |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Base64 of the Ad Hoc `.mobileprovision` with the devices registered for testing |
+
+Run **Build Native iOS App (IPA + Embedded Rust XCFramework)** from **Actions** with **Export an Apple-signed IPA for registered devices** enabled. Download **S3HiveApp-iOS-Signed-IPA** and install `S3HiveApp.ipa` on a device included in the profile. The profile is embedded in the IPA, so use a private repository if its device list needs to stay private. [Apple distribution guide](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)
+
 ## Option 2: Build & Install Locally with Xcode
 
 ### 1. Make Sure Full Xcode Is Installed & Selected
