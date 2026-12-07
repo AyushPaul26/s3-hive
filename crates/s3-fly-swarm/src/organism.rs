@@ -432,9 +432,12 @@ impl HiveOrganism {
         self.personal_vault.read().owner_id().to_string()
     }
 
-    /// Clean human-readable label for THIS hardware device (`"iPhone"`, `"iPad"`, `"Mac"`, `"NAS"`, etc.).
+    /// Clean human-readable label for THIS hardware device (`"iPhone"`, `"Android"`, `"Mac"`, `"Linux"`, `"Windows"`, etc.).
     pub fn local_device_label(&self) -> String {
         let id_lc = self.local_node_id.to_ascii_lowercase();
+        if id_lc.contains("android") || id_lc.contains("pixel") || id_lc.contains("galaxy") {
+            return "Android".to_string();
+        }
         if id_lc.contains("iphone") {
             return "iPhone".to_string();
         }
@@ -442,16 +445,38 @@ impl HiveOrganism {
             return "iPad".to_string();
         }
         if let Some(entry) = self.peers.get(&self.local_node_id) {
+            let model_lc = entry.info.device_profile.model_name.to_ascii_lowercase();
+            if model_lc.contains("android") {
+                return "Android".to_string();
+            }
             match entry.info.device_profile.device_class {
-                DeviceClass::Phone => return "iPhone".to_string(),
+                DeviceClass::Phone => {
+                    if cfg!(target_os = "android") {
+                        return "Android".to_string();
+                    }
+                    return "iPhone".to_string();
+                }
                 DeviceClass::MacLaptop | DeviceClass::MacDesktop => return "Mac".to_string(),
-                DeviceClass::LinuxServerNas => return "Home NAS".to_string(),
-                DeviceClass::WindowsDesktop => return "PC".to_string(),
+                DeviceClass::LinuxServerNas => {
+                    if model_lc.contains("nas") {
+                        return "Home NAS".to_string();
+                    }
+                    return "Linux".to_string();
+                }
+                DeviceClass::WindowsDesktop => return "Windows".to_string(),
                 DeviceClass::CloudWitness => return "Cloud".to_string(),
                 DeviceClass::EdgeVirtual => return "Node".to_string(),
             }
         }
-        "Mac".to_string()
+        if cfg!(target_os = "linux") {
+            "Linux".to_string()
+        } else if cfg!(target_os = "windows") {
+            "Windows".to_string()
+        } else if cfg!(target_os = "android") {
+            "Android".to_string()
+        } else {
+            "Mac".to_string()
+        }
     }
 
     pub fn vault_info(&self) -> VaultInfo {

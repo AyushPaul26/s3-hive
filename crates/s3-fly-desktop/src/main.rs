@@ -1,3 +1,5 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
 mod everyday_views;
 mod hive_canvas;
 mod icons_3d;
@@ -3743,14 +3745,22 @@ fn main() {
     Application::new().run(|cx: &mut App| {
         cx.activate(true);
         let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
+        #[cfg(target_os = "macos")]
+        let titlebar = Some(TitlebarOptions {
+            title: Some(SharedString::from("S3-Hive")),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(16.0), px(22.0))),
+        });
+        #[cfg(not(target_os = "macos"))]
+        let titlebar = Some(TitlebarOptions {
+            title: Some(SharedString::from("S3-Hive")),
+            appears_transparent: false,
+            traffic_light_position: None,
+        });
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(SharedString::from("S3-Hive")),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(16.0), px(22.0))),
-                }),
+                titlebar,
                 ..Default::default()
             },
             |_, cx| cx.new(S3FlyDesktopApp::new),

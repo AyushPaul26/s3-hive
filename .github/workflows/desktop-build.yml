@@ -1,0 +1,142 @@
+name: Build Native Desktop Apps (Linux, Windows, macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/s3-fly-core/**'
+      - 'crates/s3-fly-storage/**'
+      - 'crates/s3-fly-immune/**'
+      - 'crates/s3-fly-cortex/**'
+      - 'crates/s3-fly-swarm/**'
+      - 'crates/s3-fly-sim/**'
+      - 'crates/s3-fly-server/**'
+      - 'crates/s3-fly-desktop/**'
+      - 'desktop/**'
+      - '.github/workflows/desktop-build.yml'
+
+jobs:
+  build-linux:
+    name: Build Linux Desktop (.deb + .tar.gz)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux GPUI (Vulkan/Wayland/X11) system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake clang lld \
+            libssl-dev libfontconfig1-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libvulkan-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libasound2-dev
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run core workspace unit tests on Linux
+        run: cargo test -p s3-fly-core -p s3-fly-storage -p s3-fly-swarm
+
+      - name: Build s3-fly-desktop and s3-fly-node (release)
+        run: cargo build --release -p s3-fly-desktop -p s3-fly-server
+
+      - name: Package Debian (.deb) and portable (.tar.gz) bundles
+        run: |
+          chmod +x desktop/linux/build_linux_packages.sh
+          ./desktop/linux/build_linux_packages.sh
+
+      - name: Upload Linux desktop packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: S3Hive-Linux-x86_64
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.tar.gz
+          retention-days: 30
+
+  build-windows:
+    name: Build Windows Desktop (Installer .exe + Portable .zip)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Locate Windows SDK fxc.exe and rc.exe for GPUI release shaders
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\fxc.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if ($fxc) {
+            "GPUI_FXC_PATH=$($fxc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            $fxc.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            Write-Host "Configured GPUI_FXC_PATH=$($fxc.FullName)"
+          } else {
+            Write-Warning "fxc.exe not found under Windows Kits; relying on PATH"
+          }
+
+      - name: Run core workspace unit tests on Windows
+        run: cargo test -p s3-fly-core -p s3-fly-storage -p s3-fly-swarm
+
+      - name: Build s3-fly-desktop.exe and s3-fly-node.exe (release)
+        run: cargo build --release -p s3-fly-desktop -p s3-fly-server
+
+      - name: Package Windows Installer (.exe) and Portable (.zip)
+        shell: pwsh
+        run: ./desktop/windows/build_windows_packages.ps1
+
+      - name: Upload Windows desktop packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: S3Hive-Windows-x86_64
+          path: |
+            dist/windows/*.zip
+            dist/windows/*.exe
+          retention-days: 30
+
+  build-macos:
+    name: Build macOS Desktop (S3-Hive.app .zip)
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build s3-fly-desktop and s3-fly-node (release)
+        run: cargo build --release -p s3-fly-desktop -p s3-fly-server
+
+      - name: Package S3-Hive.app bundle
+        run: |
+          chmod +x desktop/macos/build_macos_app.sh
+          ./desktop/macos/build_macos_app.sh
+
+      - name: Upload macOS desktop bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: S3Hive-macOS-arm64
+          path: dist/macos/*.zip
+          retention-days: 30

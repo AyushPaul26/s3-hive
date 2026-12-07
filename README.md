@@ -136,13 +136,20 @@ All **8 system architecture diagrams** come both as crisp, infinitely scalable S
 
 ## Quick Start
 
-### 1. Native Pure-Rust Apple Metal Desktop App (Everyday, Standard & Pro)
+### 1. Native Pure-Rust GPU Desktop Apps (macOS, Linux & Windows)
 
 ```bash
 cargo run -p s3-fly-desktop
 ```
 
-This launches a native GPU-accelerated macOS window (`Rust + GPUI 0.2.2`, zero Electron) with a live 10-host `RS(6,4)` hive, an `iroh` QUIC P2P endpoint, the full S3 REST XML API on `http://127.0.0.1:9000`, and a matching Web PWA at `http://127.0.0.1:9000/ui`. You can switch anytime between **Everyday** (a calm personal drive with zero jargon), **Standard** (family cloud plus live 3D Hive), and **Pro** (AI Cortex, Immune chaos controls, and S3 API tools).
+This launches a native GPU-accelerated window (`Rust + GPUI 0.2.2`, zero Electron: Metal on macOS, Vulkan/Wayland/X11 on Linux, DirectX 11 on Windows) with an `iroh` QUIC P2P endpoint, S3 REST XML API on `http://127.0.0.1:9000`, and a matching Web PWA at `http://127.0.0.1:9000/ui`. You can switch anytime between **Everyday** (a calm personal drive with zero jargon), **Standard** (family cloud plus live 3D Hive), and **Pro** (AI Cortex, Immune chaos controls, and S3 API tools).
+
+Pre-packaged installers and native mobile apps are built automatically in GitHub Actions:
+- **Linux**: `.deb` package + portable `.tar.gz` via [`desktop/linux/build_linux_packages.sh`](desktop/linux/build_linux_packages.sh) & [`.github/workflows/desktop-build.yml`](.github/workflows/desktop-build.yml)
+- **Windows**: Inno Setup `.exe` installer + portable `.zip` via [`desktop/windows/build_windows_packages.ps1`](desktop/windows/build_windows_packages.ps1) & [`.github/workflows/desktop-build.yml`](.github/workflows/desktop-build.yml)
+- **macOS**: `S3-Hive.app` bundle via [`desktop/macos/build_macos_app.sh`](desktop/macos/build_macos_app.sh)
+- **Android**: Native Kotlin + Jetpack Compose `.apk` with embedded pure-Rust JNI (`crates/s3-fly-android`) via [`android/README.md`](android/README.md) & [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml)
+- **iOS / iPadOS**: Native SwiftUI `.ipa` with embedded pure-Rust XCFramework (`crates/s3-fly-ios`) via [`ios/README.md`](ios/README.md) & [`.github/workflows/ios-build.yml`](.github/workflows/ios-build.yml)
 
 ### 2. Live 5-Node Multi-Zone Docker Cluster + 22-Check E2E Chaos Suite
 
@@ -217,7 +224,7 @@ Reproduce these exact bit-for-bit numbers anytime: `cargo run -p s3-fly-sim -- -
 
 ---
 
-## Workspace Architecture (9 Pure-Rust Crates + Native iOS App)
+## Workspace Architecture (10 Pure-Rust Crates + Native iOS, Android, Linux, Windows & macOS Apps)
 
 ```text
 crates/
@@ -237,13 +244,14 @@ crates/
 ├── s3-fly-sim/       # FoundationDB-style deterministic discrete-event simulator benchmarking 224-node
 │                     # heterogeneous fleets across MeshHold 3x, Static RS(6,4), and S3-Hive v3 Adaptive
 ├── s3-fly-ios/       # Embedded pure-Rust C ABI staticlib (S3HiveCore.xcframework) for native iOS/iPadOS
+├── s3-fly-android/   # Embedded pure-Rust JNI shared library (libs3_fly_android.so) for native Android
 ├── s3-fly-server/    # Axum 0.8 S3 REST XML API + /_fly/* & /_fly/v3/* Control APIs + /_peer/* Mesh RPC,
 │                     # embedded Apple HIG Everyday/Standard/Pro Web PWA with live Lab & SLA simulator
-└── s3-fly-desktop/   # Pure-Rust GPU-accelerated macOS desktop app (GPUI 0.2.2 on Apple Metal),
+└── s3-fly-desktop/   # Pure-Rust GPU-accelerated Desktop App (GPUI 0.2.2: Metal / Vulkan / DirectX 11),
                       # non-blocking Tokio<->GPUI bridge, 60fps 3D honeycomb + interactive v3 Lab & SLA
-ios/
-└── S3HiveApp/        # Native SwiftUI iPhone & iPad Xcode project (PhotosPicker, Face ID Keychain Vault,
-                      # BGProcessingTask overnight charging Mobile Peer, WORM Snapshots & Availability Lab)
+desktop/              # Linux (.deb + .tar.gz), Windows (Inno Setup .exe + .zip) & macOS (.app) packagers
+android/              # Native Kotlin + Jetpack Compose Material 3 Android app (CameraX QR + WorkManager)
+ios/                  # Native SwiftUI iPhone & iPad Xcode project (PhotosPicker, Face ID Vault, Live QR)
 ```
 
 ---

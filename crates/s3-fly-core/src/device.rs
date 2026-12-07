@@ -410,7 +410,7 @@ impl DeviceProfile {
 
     /// Probe actual OS filesystem capacity/free bytes for `path` (pure std, zero unsafe).
     pub fn probe_disk_telemetry(path: &std::path::Path) -> (u64, u64) {
-        #[cfg(all(unix, not(target_os = "ios")))]
+        #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
         {
             if let Ok(out) = std::process::Command::new("df")
                 .args(["-k", &path.to_string_lossy()])
@@ -429,7 +429,7 @@ impl DeviceProfile {
                 }
             }
         }
-        #[cfg(any(not(unix), target_os = "ios"))]
+        #[cfg(any(not(unix), target_os = "ios", target_os = "android"))]
         {
             let _ = path;
         }
@@ -601,13 +601,33 @@ impl DeviceProfile {
             }
             #[cfg(target_os = "linux")]
             {
-                Self::preset(DeviceClass::LinuxServerNas, "Linux Host", 1.0)
+                let model = std::fs::read_to_string("/sys/class/dmi/id/product_name")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("to be filled by o.e.m."))
+                    .unwrap_or_else(|| "Linux Workstation".to_string());
+                Self::preset(DeviceClass::LinuxServerNas, model, 1.0)
             }
             #[cfg(target_os = "windows")]
             {
-                Self::preset(DeviceClass::WindowsDesktop, "Windows Workstation", 1.2)
+                let model = std::env::var("COMPUTERNAME")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .map(|h| format!("Windows ({h})"))
+                    .unwrap_or_else(|| "Windows Workstation".to_string());
+                Self::preset(DeviceClass::WindowsDesktop, model, 1.0)
             }
-            #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+            #[cfg(target_os = "android")]
+            {
+                Self::preset(DeviceClass::Phone, "Android Device", 0.5)
+            }
+            #[cfg(not(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "windows",
+                target_os = "android"
+            )))]
             {
                 Self::preset(DeviceClass::EdgeVirtual, "Hive Node", 1.0)
             }

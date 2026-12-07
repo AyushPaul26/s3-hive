@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=S3-Hive
+GenericName=Distributed Cloud Drive
+Comment=Leaderless, zero-knowledge personal & family cloud storage swarm
+Exec=/usr/bin/s3-fly-desktop
+Icon=s3-hive
+Terminal=false
+Categories=Utility;Network;FileTransfer;
+StartupWMClass=s3-fly-desktop
+MimeType=x-scheme-handler/s3fly;
+Keywords=s3;cloud;drive;backup;sync;hive;storage;

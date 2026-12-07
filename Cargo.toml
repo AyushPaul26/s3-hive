@@ -8,6 +8,7 @@ members = [
     "crates/s3-fly-swarm",
     "crates/s3-fly-sim",
     "crates/s3-fly-ios",
+    "crates/s3-fly-android",
     "crates/s3-fly-server",
     "crates/s3-fly-desktop",
 ]

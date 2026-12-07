@@ -1,0 +1,1 @@
+-keep class com.s3hive.app.core.S3HiveNative { *; }

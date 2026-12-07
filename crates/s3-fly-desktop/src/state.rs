@@ -55,9 +55,7 @@ impl DesktopCore {
                 .expect("failed to start Tokio runtime"),
         );
 
-        let data_dir = std::env::var("S3_FLY_DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("./.s3-fly-desktop-data"));
+        let data_dir = default_desktop_data_dir();
 
         let creds = SigV4Credentials::default();
 
@@ -77,12 +75,19 @@ impl DesktopCore {
         });
         let endpoint_url = format!("http://127.0.0.1:{local_port}");
 
+        let default_node_id = if cfg!(target_os = "linux") {
+            "bee-linux-01"
+        } else if cfg!(target_os = "windows") {
+            "bee-windows-01"
+        } else {
+            "bee-queen-01"
+        };
         let hive = HiveOrganism::boot(
             &data_dir,
-            "bee-queen-01",
+            default_node_id,
             &bind_addr,
             "az-alpha",
-            0, // 0 fake virtual peers — show only real physical devices (Mac, iPhone, NAS)!
+            0, // 0 fake virtual peers — show only real physical devices (Mac, Linux, Windows, iPhone, Android, NAS)!
             "s3-hive-personal-swarm",
             creds,
         )
@@ -344,9 +349,22 @@ impl DesktopCore {
 
     pub fn open_web_ui(&self) -> String {
         let url = self.hive.p2p_status().web_ui_url;
-        let _ = std::process::Command::new("/usr/bin/open")
-            .arg(&url)
-            .spawn();
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("/usr/bin/open")
+                .arg(&url)
+                .spawn();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &url])
+                .spawn();
+        }
         url
     }
 
@@ -1135,4 +1153,54 @@ fn guess_mime(key: &str) -> &'static str {
         "zip" => "application/zip",
         _ => "application/octet-stream",
     }
+}
+
+/// Resolve the OS-native application data directory for S3-Hive Desktop:
+/// 1. Explicit `S3_FLY_DATA_DIR` / `S3_HIVE_DATA_DIR` override
+/// 2. Existing `./.s3-fly-desktop-data` or Cargo workspace checkout (preserves local dev state)
+/// 3. OS-standard user app data path (`%LOCALAPPDATA%\S3-Hive` on Windows,
+///    `$XDG_DATA_HOME/s3-hive` or `~/.local/share/s3-hive` on Linux,
+///    `~/Library/Application Support/S3-Hive` on macOS `.app` bundles)
+fn default_desktop_data_dir() -> PathBuf {
+    if let Ok(explicit) = std::env::var("S3_FLY_DATA_DIR")
+        .or_else(|_| std::env::var("S3_HIVE_DATA_DIR"))
+    {
+        if !explicit.trim().is_empty() {
+            return PathBuf::from(explicit);
+        }
+    }
+    let dev_local = PathBuf::from("./.s3-fly-desktop-data");
+    if dev_local.exists() || Path::new("./Cargo.toml").exists() {
+        return dev_local;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(app_data) = std::env::var("LOCALAPPDATA").or_else(|_| std::env::var("APPDATA")) {
+            if !app_data.trim().is_empty() {
+                return PathBuf::from(app_data).join("S3-Hive");
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("s3-hive");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                return PathBuf::from(home).join(".local/share/s3-hive");
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                return PathBuf::from(home).join("Library/Application Support/S3-Hive");
+            }
+        }
+    }
+    dev_local
 }
