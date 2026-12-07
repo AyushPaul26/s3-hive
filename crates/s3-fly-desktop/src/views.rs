@@ -3192,8 +3192,7 @@ impl S3FlyDesktopApp {
                         })
                         .text_color(rgb(if is_sel { ACCENT_HONEY } else { INK_SECONDARY }))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_topology_group_id = Some(gid.clone());
-                            cx.notify();
+                            this.action_select_hive(&gid, cx);
                         }))
                         .child(format!("{} · {}/{}", ov.group.name, online_cnt, total_cnt)),
                 );

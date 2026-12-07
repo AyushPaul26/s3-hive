@@ -152,6 +152,11 @@ impl S3FlyDesktopApp {
         );
         let search_results = core.search_all_for_viewer("", &viewer);
         let groups = core.list_groups();
+        let initial_topology_group_id = groups
+            .iter()
+            .find(|g| g.group.buckets.iter().any(|b| b == &selected_bucket))
+            .or_else(|| groups.first())
+            .map(|g| g.group.id.clone());
         let pollinators = core.list_pollinators();
         let p2p_status = core.p2p_status();
         let vault_info = core.vault_info();
@@ -207,7 +212,7 @@ impl S3FlyDesktopApp {
             nodes,
             buckets,
             objects,
-            selected_topology_group_id: groups.first().map(|g| g.group.id.clone()),
+            selected_topology_group_id: initial_topology_group_id,
             groups,
             events,
             toast_message: "S3-Hive online — 11+ Nines Durability · Press Cmd+K to search or open Web UI".to_string(),
@@ -556,9 +561,42 @@ impl S3FlyDesktopApp {
         cx.notify();
     }
 
+    pub fn group_id_for_bucket(&self, bucket: &str) -> Option<String> {
+        if let Some(ov) = self
+            .groups
+            .iter()
+            .find(|g| g.group.buckets.iter().any(|b| b == bucket))
+        {
+            return Some(ov.group.id.clone());
+        }
+        self.buckets
+            .iter()
+            .find(|b| b.name == bucket)
+            .and_then(|b| b.owner_group_id.clone())
+    }
+
+    pub fn action_select_hive(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        self.selected_topology_group_id = Some(group_id.to_string());
+        if let Some(ov) = self.groups.iter().find(|g| g.group.id == group_id) {
+            if !ov.group.buckets.is_empty()
+                && !ov.group.buckets.iter().any(|b| b == &self.selected_bucket)
+            {
+                self.selected_bucket = ov.group.buckets[0].clone();
+                self.current_prefix.clear();
+                self.selected_preview_key = None;
+                self.selected_preview = None;
+            }
+        }
+        self.refresh();
+        cx.notify();
+    }
+
     pub fn action_select_bucket(&mut self, bucket: &str, prefix: &str, cx: &mut Context<Self>) {
         self.selected_bucket = bucket.to_string();
         self.current_prefix = prefix.to_string();
+        if let Some(gid) = self.group_id_for_bucket(bucket) {
+            self.selected_topology_group_id = Some(gid);
+        }
         self.active_tab = NavTab::Buckets;
         self.selected_preview_key = None;
         self.selected_preview = None;
@@ -1836,12 +1874,21 @@ impl S3FlyDesktopApp {
 
         for (gidx, ov) in self.groups.iter().enumerate() {
             let gid_add = ov.group.id.clone();
+            let gid_click = ov.group.id.clone();
+            let hive_active =
+                self.selected_topology_group_id.as_deref() == Some(ov.group.id.as_str());
             let dev_count = ov.group.devices.len();
             let mut grp_col = div().w_full().flex().flex_col().gap(px(2.0)).child(
                 div()
                     .w_full()
                     .px_2()
                     .py(px(4.0))
+                    .rounded(px(8.0))
+                    .bg(if hive_active {
+                        rgba(APPLE_AMBER_TINT)
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1857,10 +1904,8 @@ impl S3FlyDesktopApp {
                             .flex_row()
                             .items_center()
                             .gap(px(6.0))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_tab = NavTab::Groups;
-                                this.refresh();
-                                cx.notify();
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_select_hive(&gid_click, cx);
                             }))
                             .child(
                                 div()
@@ -1868,7 +1913,11 @@ impl S3FlyDesktopApp {
                                     .h(px(7.0))
                                     .rounded_full()
                                     .flex_shrink_0()
-                                    .bg(rgb(APPLE_AMBER_DOT)),
+                                    .bg(rgb(if hive_active {
+                                        APPLE_AMBER
+                                    } else {
+                                        APPLE_AMBER_DOT
+                                    })),
                             )
                             .child(
                                 div()
@@ -1877,7 +1926,11 @@ impl S3FlyDesktopApp {
                                     .truncate()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .text_color(rgb(if hive_active {
+                                        APPLE_AMBER
+                                    } else {
+                                        LIGHT_INK_PRIMARY
+                                    }))
                                     .child(ov.group.name.clone()),
                             )
                             .child(
@@ -2513,12 +2566,26 @@ impl S3FlyDesktopApp {
 
         for (gidx, ov) in self.groups.iter().enumerate() {
             let gid_add = ov.group.id.clone();
+            let gid_click = ov.group.id.clone();
+            let hive_active =
+                self.selected_topology_group_id.as_deref() == Some(ov.group.id.as_str());
             let used_lbl = format_bytes(ov.storage.total_local_bytes);
             let mut hive_sec = div().flex().flex_col().gap(px(2.0)).child(
                 div()
                     .px_2()
                     .py(px(4.0))
                     .rounded(px(8.0))
+                    .bg(if hive_active {
+                        rgba(TINT_GOLD_BG)
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .border_1()
+                    .border_color(if hive_active {
+                        rgba(TINT_GOLD_BD)
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
                     .flex()
                     .flex_row()
@@ -2535,10 +2602,8 @@ impl S3FlyDesktopApp {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_tab = NavTab::Groups;
-                                this.refresh();
-                                cx.notify();
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.action_select_hive(&gid_click, cx);
                             }))
                             .child(
                                 div()
@@ -2555,7 +2620,11 @@ impl S3FlyDesktopApp {
                                     .truncate()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK_PRIMARY))
+                                    .text_color(rgb(if hive_active {
+                                        ACCENT_HONEY
+                                    } else {
+                                        INK_PRIMARY
+                                    }))
                                     .child(ov.group.name.clone()),
                             )
                             .child(

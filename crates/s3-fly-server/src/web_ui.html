@@ -1228,14 +1228,16 @@ function renderChrome() {
 
   const seenBuckets = new Set();
   const bucketMap = Object.fromEntries(S.buckets.map(b => [b.name, b]));
+  const activeHiveId = getActiveTopologyGroup()?.group?.id || '';
   let railHtml = '';
   for (const ov of (S.groups || [])) {
     const g = ov.group;
+    const isActiveHive = g.id === activeHiveId;
     const devs = Object.keys(g.devices || {}).length;
     const used = fmtBytes(ov.storage?.total_local_bytes || 0);
     railHtml += `<div style="margin-bottom:8px">
-      <div class="rail-item ${S.tab==='groups'?'active':''}" style="padding:5px 8px" onclick="setTab('groups')">
-        <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><span class="rail-name" style="font-weight:600">${esc(g.name)}</span></div>
+      <div class="rail-item ${isActiveHive?'active':''}" style="padding:5px 8px;${isActiveHive?'background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.28);':''}" onclick="selectHive('${esc(g.id)}')">
+        <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><span class="rail-name" style="font-weight:600;${isActiveHive?'color:var(--honey);':''}">${esc(g.name)}</span></div>
         <div class="row" style="gap:4px">
           <span class="tnum" style="font-size:10.5px;color:var(--ink-3)">${devs}d · ${used}</span>
           ${pol ? '' : `<button style="color:var(--blue);font-weight:700;font-size:12px;padding:0 4px" title="New Space in ${esc(g.name)}" onclick="event.stopPropagation();openCreateSpaceModal('${esc(g.id)}')">+</button>`}
@@ -1300,8 +1302,36 @@ function renderChrome() {
   }
 }
 
+function groupIdForBucket(bname) {
+  const hit = (S.groups || []).find(ov => (ov.group?.buckets || []).includes(bname));
+  if (hit) return hit.group.id;
+  return S.buckets.find(b => b.name === bname)?.owner_group_id || null;
+}
+
+async function selectHive(groupId) {
+  S.selectedTopologyGroupId = groupId;
+  const ov = (S.groups || []).find(x => x.group?.id === groupId);
+  const gBuckets = ov?.group?.buckets || [];
+  if (gBuckets.length && !gBuckets.includes(S.bucket)) {
+    S.bucket = gBuckets[0];
+    S.prefix = '';
+    S.selectedFile = null;
+    S.preview = null;
+    if (S.tab === 'files') {
+      S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=&scope=${encodeURIComponent(S.scope)}`);
+    }
+  }
+  renderChrome();
+  renderStage(false);
+  if (S.liveCanvas && S.liveCanvas.isConnected) {
+    render3DHiveCanvasNow(S.liveCanvas);
+  }
+}
+
 async function selectBucket(name, prefix = '') {
   S.bucket = name; S.prefix = prefix; S.tab = 'files';
+  const gid = groupIdForBucket(name);
+  if (gid) S.selectedTopologyGroupId = gid;
   S.selectedFile = null; S.preview = null;
   S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(name)}?prefix=${encodeURIComponent(prefix)}&scope=${encodeURIComponent(S.scope)}`);
   renderChrome(); renderStage(false);
@@ -2384,11 +2414,7 @@ function getActiveTopologyGroup() {
 }
 
 function selectTopologyGroup(groupId) {
-  S.selectedTopologyGroupId = groupId;
-  renderStage(false);
-  if (S.liveCanvas && S.liveCanvas.isConnected) {
-    render3DHiveCanvasNow(S.liveCanvas);
-  }
+  selectHive(groupId);
 }
 
 function getTopologyNodes() {
