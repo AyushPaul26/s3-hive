@@ -32,12 +32,16 @@ $ZipPath = Join-Path $DistDir "s3-hive-windows-x86_64.zip"
 Compress-Archive -Path "$PortableDir\*" -DestinationPath $ZipPath -Force
 Write-Host "Built portable Windows archive: $ZipPath"
 
-$Iscc = Get-Command iscc -ErrorAction SilentlyContinue
-if (-not $Iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
-    $Iscc = Get-Item "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+$IsccPath = (Get-Command iscc.exe -CommandType Application -ErrorAction SilentlyContinue).Path
+$InstalledIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if (-not $IsccPath -and (Test-Path $InstalledIscc)) {
+    $IsccPath = $InstalledIscc
 }
-if ($Iscc) {
-    & $Iscc.FullName (Join-Path $RootDir "desktop\windows\s3-hive.iss")
+if ($IsccPath) {
+    & $IsccPath (Join-Path $RootDir "desktop\windows\s3-hive.iss")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Inno Setup failed with exit code $LASTEXITCODE."
+    }
     Write-Host "Built Windows installer in $DistDir"
 } else {
     Write-Host "Inno Setup (iscc) not found; skipping .exe installer generation (portable zip ready)."
