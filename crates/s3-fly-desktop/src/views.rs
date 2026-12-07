@@ -1850,6 +1850,12 @@ impl S3FlyDesktopApp {
 
         // Compact 3D Perspective Hive Preview Stage (click to jump into full Hive 3D!)
         let cells_compact = self.hive_cells();
+        let compact_alive = cells_compact.iter().filter(|c| c.state == NodeState::Alive).count();
+        let compact_total = cells_compact.len();
+        let compact_hive_title = self
+            .active_topology_group()
+            .map(|g| format!("{} · 3D Colony", g.group.name))
+            .unwrap_or_else(|| "Live 3D Honeycomb Colony".to_string());
         let t = self.anim_time();
         let burst = self.burst_intensity();
 
@@ -1905,7 +1911,7 @@ impl S3FlyDesktopApp {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(INK_PRIMARY))
                                         .whitespace_nowrap()
-                                        .child("Live 3D Honeycomb Colony"),
+                                        .child(compact_hive_title),
                                 )
                                 .child(
                                     div()
@@ -1914,7 +1920,7 @@ impl S3FlyDesktopApp {
                                         .whitespace_nowrap()
                                         .child(format!(
                                             "{}/{} 3D cells active",
-                                            self.status.alive_nodes, self.status.total_nodes
+                                            compact_alive, compact_total
                                         )),
                                 ),
                         )
@@ -3124,9 +3130,105 @@ impl S3FlyDesktopApp {
             .w_full()
             .min_w_0();
 
+        let topo_nodes = self.topology_nodes();
+        let active_group = self.active_topology_group().cloned();
+        let topo_alive = topo_nodes.iter().filter(|n| n.state == NodeState::Alive).count();
+        let topo_total = topo_nodes.len();
+        let topo_aging = topo_nodes
+            .iter()
+            .filter(|n| n.device_profile.is_aging())
+            .count();
         let cells = self.hive_cells();
         let t = self.anim_time();
         let burst = self.burst_intensity();
+
+        // Per-Hive Selector Pill Bar (only renders when at least 1 hive exists)
+        if !self.groups.is_empty() {
+            let active_gid = active_group.as_ref().map(|g| g.group.id.as_str()).unwrap_or("");
+            let mut bar = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK_MUTED))
+                        .mr_1()
+                        .child("Topology Hive:"),
+                );
+            for (idx, ov) in self.groups.iter().enumerate() {
+                let gid = ov.group.id.clone();
+                let is_sel = gid == active_gid;
+                let online_cnt = ov.group.devices.values().filter(|d| d.online).count();
+                let total_cnt = ov.group.devices.len();
+                bar = bar.child(
+                    div()
+                        .id(SharedString::from(format!("topo-hive-{idx}")))
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_full()
+                        .bg(if is_sel {
+                            rgba(TINT_GOLD_BG)
+                        } else {
+                            rgba(GLASS_BTN_BG)
+                        })
+                        .hover(|s| s.bg(rgba(TINT_GOLD_BG)))
+                        .border_1()
+                        .border_color(if is_sel {
+                            rgba(TINT_GOLD_BD)
+                        } else {
+                            rgba(RIM_SUBTLE)
+                        })
+                        .text_xs()
+                        .font_weight(if is_sel {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(rgb(if is_sel { ACCENT_HONEY } else { INK_SECONDARY }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected_topology_group_id = Some(gid.clone());
+                            cx.notify();
+                        }))
+                        .child(format!("{} · {}/{}", ov.group.name, online_cnt, total_cnt)),
+                );
+            }
+            page = page.child(bar);
+        }
+
+        let stage_title = match (&active_group, tech) {
+            (Some(ov), true) => format!("{} · 3D Topology", ov.group.name),
+            (Some(ov), false) => format!("{} · Living 3D Hive", ov.group.name),
+            (None, true) => "3D Isometric Swarm Colony".to_string(),
+            (None, false) => "Your Living 3D Hive".to_string(),
+        };
+        let stage_chip = if tech {
+            format!(
+                "{} · {:.1} Nines · {}/{} devices",
+                self.status.durability.profile.label(),
+                self.status.durability.effective_durability_nines,
+                topo_alive,
+                topo_total
+            )
+        } else if topo_total <= 1 {
+            "1 Device · Add 2nd for Redundancy".to_string()
+        } else {
+            let losses = self
+                .status
+                .durability
+                .max_simultaneous_losses
+                .max(topo_total.saturating_sub(1).min(1));
+            if losses == 1 {
+                format!("{topo_total} Devices · Survives 1 Device Loss")
+            } else {
+                format!("{topo_total} Devices · Survives {losses} Device Losses")
+            }
+        };
 
         // Hero 3D Perspective Horizon + Extruded 3D Honeycomb Stage
         page = page.child(
@@ -3173,29 +3275,10 @@ impl S3FlyDesktopApp {
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(INK_PRIMARY))
                                         .whitespace_nowrap()
-                                        .child(if tech {
-                                            "3D Isometric Swarm Colony"
-                                        } else {
-                                            "Your Living 3D Hive"
-                                        }),
+                                        .child(stage_title),
                                 )
                                 .child(soft_chip(
-                                    if tech {
-                                        format!(
-                                            "{} · {:.1} Nines",
-                                            self.status.durability.profile.label(),
-                                            self.status.durability.effective_durability_nines
-                                        )
-                                    } else {
-                                        let losses = self.status.durability.max_simultaneous_losses;
-                                        if losses == 0 {
-                                            "1 Device · Add 2nd for Redundancy".to_string()
-                                        } else if losses == 1 {
-                                            "Protected · Survives 1 Device Loss".to_string()
-                                        } else {
-                                            format!("Protected · Survives {losses} Device Losses")
-                                        }
-                                    },
+                                    stage_chip,
                                     TINT_GOLD_BG,
                                     TINT_GOLD_BD,
                                     ACCENT_HONEY,
@@ -3278,8 +3361,8 @@ impl S3FlyDesktopApp {
                 ))
                 .child(stat_tile(
                     "ACTIVE DEVICES",
-                    format!("{} of {}", self.status.alive_nodes, self.status.total_nodes),
-                    format!("{} aging device(s) flagged (>=4 yr)", self.status.aging_nodes),
+                    format!("{} of {}", topo_alive, topo_total),
+                    format!("{} aging device(s) flagged (>=4 yr)", topo_aging),
                     ACCENT_BLUE,
                 ))
                 .child(stat_tile(
@@ -3480,12 +3563,13 @@ impl S3FlyDesktopApp {
         }
 
         let mut grid = div().flex().flex_col().flex_shrink_0().gap_3().w_full();
-        for pair in self.nodes.chunks(2) {
+        for pair in topo_nodes.chunks(2) {
             let mut row = div().flex().flex_row().flex_shrink_0().gap_3().w_full();
             for node in pair {
                 let dp = &node.device_profile;
                 let wt = dp.health_weight();
                 let aging = dp.is_aging();
+                let is_cluster_peer = self.nodes.iter().any(|n| n.id == node.id);
                 let (chip, dot_color) = match node.state {
                     NodeState::Alive if aging => (
                         soft_chip("Aging · Migrate", TINT_GOLD_BG, TINT_GOLD_BD, ACCENT_HONEY),
@@ -3512,6 +3596,41 @@ impl S3FlyDesktopApp {
                 let nid = node.id.clone();
                 let cur_state = node.state;
                 let is_up = node.state == NodeState::Alive;
+                let transport_label = if node.zone.is_empty() {
+                    "hive-peer".to_string()
+                } else {
+                    node.zone.clone()
+                };
+
+                let header_action: gpui::AnyElement = if is_cluster_peer {
+                    div()
+                        .id(SharedString::from(format!("node-act-{}", node.id)))
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(4.0))
+                        .rounded(px(7.0))
+                        .bg(rgba(GLASS_BTN_BG))
+                        .hover(|s| {
+                            if is_up {
+                                s.bg(rgba(TINT_RED_BG)).text_color(rgb(ACCENT_ROSE))
+                            } else {
+                                s.bg(rgba(TINT_GREEN_BG)).text_color(rgb(ACCENT_EMERALD))
+                            }
+                        })
+                        .border_1()
+                        .border_color(rgba(RIM_SUBTLE))
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .text_color(rgb(INK_SECONDARY))
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_toggle_node(&nid, cur_state, cx);
+                        }))
+                        .child(if is_up { "Offline" } else { "Online" })
+                        .into_any_element()
+                } else {
+                    neutral_chip(transport_label).into_any_element()
+                };
 
                 row = row.child(
                     glass_panel()
@@ -3555,32 +3674,7 @@ impl S3FlyDesktopApp {
                                         .child(neutral_chip(format!("{:.1}yr", dp.age_years)))
                                         .child(chip),
                                 )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("node-act-{}", node.id)))
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py(px(4.0))
-                                        .rounded(px(7.0))
-                                        .bg(rgba(GLASS_BTN_BG))
-                                        .hover(|s| {
-                                            if is_up {
-                                                s.bg(rgba(TINT_RED_BG)).text_color(rgb(ACCENT_ROSE))
-                                            } else {
-                                                s.bg(rgba(TINT_GREEN_BG)).text_color(rgb(ACCENT_EMERALD))
-                                            }
-                                        })
-                                        .border_1()
-                                        .border_color(rgba(RIM_SUBTLE))
-                                        .text_xs()
-                                        .whitespace_nowrap()
-                                        .text_color(rgb(INK_SECONDARY))
-                                        .flex_shrink_0()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_toggle_node(&nid, cur_state, cx);
-                                        }))
-                                        .child(if is_up { "Offline" } else { "Online" }),
-                                ),
+                                .child(header_action),
                         )
                         .child(
                             div()

@@ -2059,8 +2059,9 @@ impl S3FlyDesktopApp {
 
     /// Everyday View 3: Apple System Settings-style Backup & Safety (ZERO broken flex wrapping!).
     pub(crate) fn render_everyday_safety_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let alive = self.status.alive_nodes;
-        let total = self.status.total_nodes;
+        let topo_nodes = self.topology_nodes();
+        let alive = topo_nodes.iter().filter(|n| n.state == NodeState::Alive).count();
+        let total = topo_nodes.len();
         let offline = total.saturating_sub(alive);
         let losses = self.status.durability.max_simultaneous_losses;
         let phrase_copy = self.vault_info.recovery_phrase.clone();
@@ -2282,7 +2283,7 @@ impl S3FlyDesktopApp {
 
         // 2. Connected Devices Sheet (clean 2-column rows)
         let mut dev_grid = div().w_full().flex().flex_col().gap_2();
-        for pair in self.nodes.chunks(2) {
+        for pair in topo_nodes.chunks(2) {
             let mut row = div().w_full().flex().flex_row().gap_3();
             for n in pair {
                 let up = n.state == NodeState::Alive;

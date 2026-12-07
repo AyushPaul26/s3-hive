@@ -124,6 +124,7 @@ pub struct S3FlyDesktopApp {
     pub buckets: Vec<BucketConfig>,
     pub objects: Vec<ObjectMetadata>,
     pub groups: Vec<GroupOverview>,
+    pub selected_topology_group_id: Option<String>,
     pub events: Vec<OrganismEvent>,
     pub toast_message: String,
     pub toast_is_error: bool,
@@ -206,6 +207,7 @@ impl S3FlyDesktopApp {
             nodes,
             buckets,
             objects,
+            selected_topology_group_id: groups.first().map(|g| g.group.id.clone()),
             groups,
             events,
             toast_message: "S3-Hive online — 11+ Nines Durability · Press Cmd+K to search or open Web UI".to_string(),
@@ -317,6 +319,13 @@ impl S3FlyDesktopApp {
             self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
         }
         self.groups = self.core.list_groups();
+        if self
+            .selected_topology_group_id
+            .as_deref()
+            .is_none_or(|id| !self.groups.iter().any(|g| g.group.id == id))
+        {
+            self.selected_topology_group_id = self.groups.first().map(|g| g.group.id.clone());
+        }
         self.pollinators = self.core.list_pollinators();
         self.p2p_status = self.core.p2p_status();
         self.vault_info = self.core.vault_info();
@@ -992,8 +1001,74 @@ impl S3FlyDesktopApp {
         }
     }
 
+    pub fn active_topology_group(&self) -> Option<&GroupOverview> {
+        self.selected_topology_group_id
+            .as_deref()
+            .and_then(|id| self.groups.iter().find(|g| g.group.id == id))
+            .or_else(|| self.groups.first())
+    }
+
+    pub fn topology_nodes(&self) -> Vec<NodeInfo> {
+        let Some(ov) = self.active_topology_group() else {
+            return self.nodes.clone();
+        };
+        let local_id = &self.status.local_node_id;
+        let mut out: Vec<NodeInfo> = ov
+            .group
+            .devices
+            .values()
+            .map(|dev| {
+                if let Some(existing) = self.nodes.iter().find(|n| n.id == dev.device_id) {
+                    let mut cloned = existing.clone();
+                    if !dev.online {
+                        cloned.state = NodeState::Dead;
+                    }
+                    return cloned;
+                }
+                let mut node = NodeInfo::new(
+                    dev.device_id.clone(),
+                    dev.addr.clone(),
+                    if dev.transport.is_empty() {
+                        "hive".to_string()
+                    } else {
+                        dev.transport.clone()
+                    },
+                );
+                node.state = if dev.online {
+                    NodeState::Alive
+                } else {
+                    NodeState::Dead
+                };
+                node.shard_count = dev.have_pieces.len();
+                node.bytes_stored = dev.uploaded_bytes.saturating_add(dev.downloaded_bytes);
+                node.device_profile = dev.device_profile.clone();
+                if node.device_profile.model_name.trim().is_empty() && !dev.device_name.is_empty() {
+                    node.device_profile.model_name = dev.device_name.clone();
+                }
+                node.iroh_node_id = dev.iroh_node_id.clone();
+                node.is_virtual = false;
+                node.pheromone_score = if dev.online { 0.92 } else { 0.10 };
+                node.trust_score = 1.0;
+                node.joined_at = dev.joined_at;
+                node.last_heartbeat = dev.last_seen;
+                node
+            })
+            .collect();
+
+        out.sort_by(|a, b| {
+            let a_local = a.id == *local_id;
+            let b_local = b.id == *local_id;
+            b_local
+                .cmp(&a_local)
+                .then_with(|| (b.state == NodeState::Alive).cmp(&(a.state == NodeState::Alive)))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
     pub fn hive_cells(&self) -> Vec<HiveCellSnapshot> {
-        HiveCellSnapshot::from_nodes(&self.nodes, &self.status.local_node_id)
+        let nodes = self.topology_nodes();
+        HiveCellSnapshot::from_nodes(&nodes, &self.status.local_node_id)
     }
 
     // =========================================================================

@@ -800,6 +800,7 @@ const S = {
   buckets: [],
   browse: null,
   groups: [],
+  selectedTopologyGroupId: null,
   nodes: [],
   events: [],
   witnesses: [],
@@ -1015,6 +1016,9 @@ async function refreshAll(isBackground = false) {
     if (!pol) {
       S.p2p = res[4]; S.vault = res[5]; S.groups = res[6]; S.pollinators = res[7];
       S.witnesses = res[8] || []; S.syncFolders = res[9] || []; S.v3 = res[10] || null;
+      if (!S.selectedTopologyGroupId || !S.groups.some(g => g.group.id === S.selectedTopologyGroupId)) {
+        S.selectedTopologyGroupId = S.groups[0]?.group?.id || null;
+      }
     }
 
     if (!S.bucket || !S.buckets.some(b => b.name === S.bucket)) {
@@ -2188,7 +2192,7 @@ function renderFilesView() {
 
     <div class="hive-stage" style="cursor:pointer" onclick="setTab('hive')">
       <div class="hive-hdr">
-        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>Live 3D Honeycomb Colony</strong><span style="color:var(--ink-3);font-size:11.5px">${S.status?.alive_nodes||0}/${S.status?.total_nodes||0} devices · ${(S.status?.durability?.effective_durability_nines||S.status?.durability?.durability_nines||0).toFixed(1)} Nines</span></div>
+        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>${(() => { const g = getActiveTopologyGroup(); return g ? esc(g.group.name) + ' · 3D Colony' : 'Live 3D Honeycomb Colony'; })()}</strong><span style="color:var(--ink-3);font-size:11.5px">${(() => { const tn = getTopologyNodes(); const al = tn.filter(n => n.state === 'Alive').length; return `${al}/${tn.length} devices`; })()} · ${(S.status?.durability?.effective_durability_nines||S.status?.durability?.durability_nines||0).toFixed(1)} Nines</span></div>
         <span style="color:var(--honey);font-size:12px;font-weight:600">Enter 3D Hive →</span>
       </div>
       <div class="hive-canvas-slot" id="hive-canvas-slot" data-compact="1" data-h="175" style="height:175px"></div>
@@ -2371,16 +2375,85 @@ function renderGroupsView() {
   `;
 }
 
+function getActiveTopologyGroup() {
+  if (!S.groups || !S.groups.length) return null;
+  const hit = S.groups.find(g => g.group?.id === S.selectedTopologyGroupId);
+  if (hit) return hit;
+  S.selectedTopologyGroupId = S.groups[0].group?.id || null;
+  return S.groups[0];
+}
+
+function selectTopologyGroup(groupId) {
+  S.selectedTopologyGroupId = groupId;
+  renderStage(false);
+  if (S.liveCanvas && S.liveCanvas.isConnected) {
+    render3DHiveCanvasNow(S.liveCanvas);
+  }
+}
+
+function getTopologyNodes() {
+  const g = getActiveTopologyGroup();
+  if (!g || !g.group || !g.group.devices) return S.nodes || [];
+  const localId = S.status?.local_node_id || '';
+  const clusterById = new Map((S.nodes || []).map(n => [n.id, n]));
+  return Object.values(g.group.devices)
+    .map(dev => {
+      const existing = clusterById.get(dev.device_id);
+      if (existing) {
+        return { ...existing, state: dev.online ? existing.state : 'Dead', isClusterPeer: true };
+      }
+      const dp = { ...(dev.device_profile || {}) };
+      if (!dp.model_name && dev.device_name) dp.model_name = dev.device_name;
+      return {
+        id: dev.device_id,
+        addr: dev.addr || '',
+        zone: dev.transport || 'hive',
+        state: dev.online ? 'Alive' : 'Dead',
+        shard_count: Array.isArray(dev.have_pieces) ? dev.have_pieces.length : 0,
+        bytes_stored: (dev.uploaded_bytes || 0) + (dev.downloaded_bytes || 0),
+        device_profile: dp,
+        isClusterPeer: false,
+      };
+    })
+    .sort((a, b) => {
+      if (a.id === localId && b.id !== localId) return -1;
+      if (b.id === localId && a.id !== localId) return 1;
+      const aUp = a.state === 'Alive', bUp = b.state === 'Alive';
+      if (aUp !== bUp) return aUp ? -1 : 1;
+      return String(a.id).localeCompare(String(b.id));
+    });
+}
+
 function renderHiveView() {
   const st = S.status;
   const pol = isPollinator();
+  const activeGroup = getActiveTopologyGroup();
+  const topoNodes = getTopologyNodes();
+  const topoAlive = topoNodes.filter(n => n.state === 'Alive').length;
+  const topoTotal = topoNodes.length;
+  const topoAging = topoNodes.filter(n => isAgingDevice(n.device_profile)).length;
+  const clusterIds = new Set((S.nodes || []).map(n => n.id));
+  const hiveTitle = activeGroup
+    ? `${esc(activeGroup.group.name)} · ${S.tech ? '3D Topology' : 'Living 3D Hive'}`
+    : (S.tech ? '3D Isometric Device-Aware Colony' : 'Your Living 3D S3-Hive');
+  const hiveSelectorBar = (S.groups && S.groups.length) ? `
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      <span style="font-size:11.5px;font-weight:700;color:var(--ink-3)">Topology Hive:</span>
+      ${S.groups.map(ov => {
+        const isSel = ov.group.id === activeGroup?.group?.id;
+        const devs = Object.values(ov.group.devices || {});
+        const on = devs.filter(d => d.online).length;
+        return `<button class="btn btn-sm ${isSel ? 'btn-gold' : ''}" onclick="selectTopologyGroup('${esc(ov.group.id)}')">${esc(ov.group.name)} · ${on}/${devs.length}</button>`;
+      }).join('')}
+    </div>` : '';
   return `
+    ${hiveSelectorBar}
     <div class="hive-stage">
       <div class="hive-hdr">
         <div class="row">
           <span class="dot" style="background:var(--honey)"></span>
-          <strong>${S.tech ? '3D Isometric Device-Aware Colony' : 'Your Living 3D S3-Hive'}</strong>
-          <span class="chip chip-gold">${st ? 'RS('+st.durability.profile.data_shards+','+st.durability.profile.parity_shards+') · '+st.durability.durability_nines.toFixed(1)+' Nines' : '11+ Nines'}</span>
+          <strong>${hiveTitle}</strong>
+          <span class="chip chip-gold">${st ? 'RS('+st.durability.profile.data_shards+','+st.durability.profile.parity_shards+') · '+st.durability.durability_nines.toFixed(1)+' Nines · '+topoAlive+'/'+topoTotal+' devices' : '11+ Nines'}</span>
         </div>
         <div class="row" style="font-size:11.5px;color:var(--ink-2)">
           <span class="row-nowrap" style="gap:5px"><span class="dot" style="background:var(--emerald)"></span>Prime Device</span>
@@ -2395,10 +2468,10 @@ function renderHiveView() {
       <div class="panel panel-pad">
         <span style="font-size:11px;color:var(--ink-3);font-weight:700">EFFECTIVE DURABILITY</span>
         <div class="kpi-val">${(st.durability.effective_durability_nines || st.durability.durability_nines).toFixed(1)} Nines</div>
-        <div style="font-size:11.5px;color:var(--ink-2)">IID max ${st.durability.durability_nines.toFixed(1)} · ${st.durability.distinct_failure_domains || st.alive_nodes} failure zone(s) · survives ${st.durability.max_simultaneous_losses} losses</div>
+        <div style="font-size:11.5px;color:var(--ink-2)">IID max ${st.durability.durability_nines.toFixed(1)} · ${st.durability.distinct_failure_domains || topoAlive} failure zone(s) · survives ${st.durability.max_simultaneous_losses} losses</div>
       </div>
-      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${st.alive_nodes}/${st.total_nodes} online · ${st.durability.storage_eligible_nodes || st.alive_nodes} storage-eligible</div></div>
-      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">YOUTH MIGRATIONS</span><div class="kpi-val">${st.total_youth_migrations} Shards</div><div style="font-size:11.5px;color:var(--ink-2)">${st.aging_nodes} aging / high-wear device(s) flagged</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${topoAlive}/${topoTotal} online · ${topoTotal} in hive</div></div>
+      <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">YOUTH MIGRATIONS</span><div class="kpi-val">${st.total_youth_migrations} Shards</div><div style="font-size:11.5px;color:var(--ink-2)">${topoAging} aging / high-wear device(s) flagged</div></div>
       <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">P99 LATENCY</span><div class="kpi-val">${st.latency.p99_ms.toFixed(2)} ms</div><div style="font-size:11.5px;color:var(--ink-2)">${st.total_heals} self-repairs completed</div></div>
     </div>` : ''}
 
@@ -2429,8 +2502,9 @@ function renderHiveView() {
     </div>` : ''}
 
     <div class="grid-2">
-      ${S.nodes.map(n => {
+      ${topoNodes.map(n => {
         const up = n.state === 'Alive';
+        const isCluster = clusterIds.has(n.id);
         const dp = n.device_profile || {};
         const wt = Math.round(deviceWeight(dp) * 100);
         const aging = isAgingDevice(dp);
@@ -2451,7 +2525,7 @@ function renderHiveView() {
               <span class="chip ${badgeCls}">${badgeLbl}</span>
               ${smartBadge}
             </div>
-            ${!pol && S.tech ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" style="flex-shrink:0" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3);flex-shrink:0">${esc(n.zone || n.id)}</span>`}
+            ${!pol && S.tech && isCluster ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" style="flex-shrink:0" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3);flex-shrink:0">${esc(n.zone || n.id)}</span>`}
           </div>
           <div class="row-between tnum" style="font-size:11.5px;color:var(--ink-2)">
             <span>Age <strong>${ageTxt}</strong> · Weight <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong>${diskUsedPct!==null?` · Disk ${diskUsedPct}%`:''}${pwrBadge?` · ${pwrBadge}`:''}${upBadge?` · ${upBadge}`:''}</span>
@@ -3373,7 +3447,8 @@ window.addEventListener('keydown', e => {
 const HEX_SPIRAL = [[0,0],[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1],[2,0],[1,1],[0,2],[-1,2],[-2,2],[-2,1],[-2,0],[-1,-1],[0,-2],[1,-2],[2,-2],[2,-1]];
 
 function render3DHiveCanvasNow(c) {
-  if (!c || !c.isConnected || !S.nodes.length) return;
+  const topoNodes = getTopologyNodes();
+  if (!c || !c.isConnected || !topoNodes.length) return;
   // Read immutable logical CSS height from dataset.h & cap Retina DPR <= 2 to prevent GPU overflow
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const rect = c.getBoundingClientRect();
@@ -3420,7 +3495,7 @@ function render3DHiveCanvasNow(c) {
 
   // Extruded 3D Hex Prisms scaled by Device-Aware Reliability Weightage!
   const rHex = compact ? Math.min(20, Math.max(13, h*0.105)) : Math.min(34, Math.max(20, h*0.095));
-  const items = S.nodes.slice(0, HEX_SPIRAL.length).map((n, idx) => {
+  const items = topoNodes.slice(0, HEX_SPIRAL.length).map((n, idx) => {
     const [q, r] = HEX_SPIRAL[idx];
     const px = cx + rHex * Math.sqrt(3) * (q + r * 0.5);
     const py = cy + rHex * 1.5 * r * 0.56;
