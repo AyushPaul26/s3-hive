@@ -2424,7 +2424,19 @@ async fn fly_vault_info(State(state): State<AppState>, headers: HeaderMap) -> Re
     if !state.web_auth.is_authorized(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    Json(state.hive.vault_info()).into_response()
+    let info = state.hive.vault_info();
+    let qr_svg = s3_fly_core::QrMatrix::encode_bytes(info.identity_uri.as_bytes())
+        .map(|m| m.to_svg(210))
+        .unwrap_or_default();
+    Json(serde_json::json!({
+        "owner_id": info.owner_id,
+        "recovery_phrase": info.recovery_phrase,
+        "display_name": info.display_name,
+        "device_label": info.device_label,
+        "identity_uri": info.identity_uri,
+        "qr_svg": qr_svg,
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -2440,8 +2452,8 @@ async fn fly_vault_recover(
     if !state.web_auth.is_authorized(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.hive.recover_vault(&req.phrase) {
-        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+    match state.hive.link_user_identity(&req.phrase).await {
+        Ok(report) => (StatusCode::OK, Json(report)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/vault/recover"),
     }
 }

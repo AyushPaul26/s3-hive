@@ -452,7 +452,11 @@ struct DriveView: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        Text("\(formatByteSize(file.size)) · Encrypted")
+                        let fromDev = (file.uploaded_from_device ?? "").trimmingCharacters(in: .whitespaces)
+                        let subLine = fromDev.isEmpty
+                            ? "\(formatByteSize(file.size)) · Encrypted"
+                            : "\(formatByteSize(file.size)) · from \(fromDev) · Encrypted"
+                        Text(subLine)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

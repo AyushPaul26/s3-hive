@@ -7,6 +7,7 @@ struct SharingView: View {
     @State private var groupPassphrase: String = ""
     @State private var inviteLink: String = ""
     @State private var showJoinSheet: Bool = false
+    @State private var showLinkQRScanner: Bool = false
     @State private var showAdvancedManual: Bool = false
     @State private var macPeerName: String = "mac-anchor"
     @State private var macEndpoint: String = ""
@@ -163,6 +164,14 @@ struct SharingView: View {
             }
             .sheet(isPresented: $showJoinSheet) {
                 joinOrCreateSheet
+            }
+            .sheet(isPresented: $showLinkQRScanner) {
+                QRScannerSheet(
+                    title: "Link to Mac / iPad",
+                    subtitle: "Point at your Mac's Pairing QR in Backup & Safety to unify your Private Lockbox & My data"
+                ) { scanned in
+                    Task { await engine.linkUserIdentity(uriOrPhrase: scanned) }
+                }
             }
             .onAppear {
                 if macEndpoint.isEmpty && !engine.remoteMacEndpoint.hasPrefix("s3fly://") {
@@ -396,6 +405,45 @@ struct SharingView: View {
                 Spacer()
                 Text("\(formatByteSize(totBytes)) / \(capLabel)")
                     .font(.caption2.weight(.semibold).monospacedDigit())
+            }
+
+            if let devs = grp.devices, !devs.isEmpty {
+                let hasUnlinkedPeer = devs.contains {
+                    !$0.is_local && $0.owner_vault_id != nil && $0.owner_vault_id != engine.vaultOwnerID
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(devs) { d in
+                        let isMine = d.is_local || (d.owner_vault_id != nil && d.owner_vault_id == engine.vaultOwnerID)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(d.online ? Color.green : Color.red)
+                                .frame(width: 6, height: 6)
+                            Text(d.device_name)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(isMine ? "Your device" : (d.owner_name ?? "Other member"))
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background((isMine ? Color.blue : Color.purple).opacity(0.13))
+                                .foregroundStyle(isMine ? .blue : .purple)
+                                .clipShape(Capsule())
+                        }
+                    }
+                    if hasUnlinkedPeer {
+                        Button {
+                            showLinkQRScanner = true
+                        } label: {
+                            Label("Own that Mac? Scan Pairing QR to Link", systemImage: "qrcode.viewfinder")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.blue)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(.vertical, 2)
             }
 
             HStack(spacing: 10) {

@@ -91,6 +91,7 @@ pub struct S3FlyDesktopApp {
     pub show_new_space: bool,
     pub show_group_composer: bool,
     pub show_sim_controls: bool,
+    pub show_identity_qr: bool,
     pub is_syncing_all: bool,
     pub new_space_vis: StorageVisibility,
     pub new_space_group_id: Option<String>,
@@ -173,6 +174,7 @@ impl S3FlyDesktopApp {
             show_new_space: false,
             show_group_composer: false,
             show_sim_controls: false,
+            show_identity_qr: false,
             is_syncing_all: false,
             new_space_vis: StorageVisibility::Common,
             new_space_group_id: groups.first().map(|g| g.group.id.clone()),
@@ -899,16 +901,30 @@ impl S3FlyDesktopApp {
     pub fn action_submit_vault_recover(&mut self, cx: &mut Context<Self>) {
         let phrase = self.input_vault_phrase.trim().to_string();
         if phrase.len() < 8 {
-            self.set_toast("Enter your 16-word Private Vault recovery phrase", true);
+            self.set_toast(
+                "Paste an s3fly://identity?... pairing link or your 16-word recovery phrase",
+                true,
+            );
             cx.notify();
             return;
         }
         match self.core.recover_vault(&phrase) {
-            Ok(info) => {
+            Ok(report) => {
                 self.input_vault_phrase.clear();
                 self.active_input = ActiveInput::None;
+                let extra = if report.migrated_private_files > 0 {
+                    format!(
+                        " · migrated {} private file(s) with zero data loss",
+                        report.migrated_private_files
+                    )
+                } else {
+                    String::new()
+                };
                 self.set_toast(
-                    format!("Personal Vault restored ({}) — private spaces unlocked!", info.owner_id),
+                    format!(
+                        "Linked to User '{}' ({}){extra}",
+                        report.vault.display_name, report.vault.owner_id
+                    ),
                     false,
                 );
             }

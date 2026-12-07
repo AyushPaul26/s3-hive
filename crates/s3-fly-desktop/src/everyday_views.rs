@@ -1143,12 +1143,23 @@ impl S3FlyDesktopApp {
                         )
                         .child(
                             div()
-                                .w(px(120.0))
+                                .w(px(148.0))
                                 .flex_shrink_0()
-                                .text_xs()
-                                .text_color(rgb(LIGHT_INK_SECONDARY))
-                                .truncate()
-                                .child(f.uploaded_by_name.clone()),
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_SECONDARY))
+                                        .truncate()
+                                        .child(if !f.uploaded_from_device.is_empty() {
+                                            format!("{} · {}", f.uploaded_by_name, f.uploaded_from_device)
+                                        } else {
+                                            f.uploaded_by_name.clone()
+                                        }),
+                                ),
                         )
                         .child(
                             div()
@@ -2408,7 +2419,8 @@ impl S3FlyDesktopApp {
                 .child(dev_grid),
         );
 
-        // 3. 16 Recovery Words Sheet (4×4 Apple/1Password-style numbered pills!)
+        // 3. Cryptographic User Identity ("Link My Devices") + 16 Recovery Words Sheet
+        let identity_uri_copy = self.vault_info.identity_uri.clone();
         let mut word_grid = div().w_full().flex().flex_col().gap_2();
         for (row_idx, chunk) in words.chunks(4).enumerate() {
             let mut wrow = div().w_full().flex().flex_row().gap_2();
@@ -2450,65 +2462,178 @@ impl S3FlyDesktopApp {
             word_grid = word_grid.child(wrow);
         }
 
+        let mut id_sheet = light_sheet()
+            .p_5()
+            .gap_4()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(LIGHT_INK_PRIMARY))
+                                            .child("Link My Devices (Same User Identity)"),
+                                    )
+                                    .child(light_pill(
+                                        format!(
+                                            "{} · {}",
+                                            self.vault_info.display_name, self.vault_info.owner_id
+                                        ),
+                                        APPLE_BLUE_TINT,
+                                        APPLE_BLUE,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .child("Scan this QR on your iPhone or iPad to share your 16-word Vault Identity. All your own devices open your Private Lockbox and count together as My data."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .id("ev-toggle-qr")
+                                    .cursor_pointer()
+                                    .px_4()
+                                    .py(px(7.0))
+                                    .rounded_full()
+                                    .bg(rgb(APPLE_BLUE))
+                                    .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(0xffffff))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_identity_qr = !this.show_identity_qr;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.show_identity_qr {
+                                        "Hide QR Code"
+                                    } else {
+                                        "Show Pairing QR"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("ev-copy-id-link")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(7.0))
+                                    .rounded_full()
+                                    .bg(rgb(LIGHT_WELL))
+                                    .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_copy_text(
+                                            identity_uri_copy.clone(),
+                                            "Pairing link copied (paste on your iPhone/Mac to link devices)",
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Copy Link"),
+                            )
+                            .child(
+                                div()
+                                    .id("ev-copy-words")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(7.0))
+                                    .rounded_full()
+                                    .bg(rgb(LIGHT_WELL))
+                                    .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_copy_text(
+                                            phrase_copy.clone(),
+                                            "16 recovery words copied",
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Copy 16 Words"),
+                            ),
+                    ),
+            );
+
+        if self.show_identity_qr {
+            id_sheet = id_sheet.child(
+                div()
+                    .w_full()
+                    .p_4()
+                    .rounded(px(14.0))
+                    .bg(rgb(LIGHT_SIDEBAR))
+                    .border_1()
+                    .border_color(rgba(LIGHT_RIM_SUBTLE))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_5()
+                    .child(render_qr_code(&self.vault_info.identity_uri, 224.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .child("Scan with S3-Hive on iPhone"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .child("Open S3-Hive on iPhone -> Lab & Safety -> Link My Devices -> Scan QR Code. Existing Private Lockbox files on your iPhone migrate automatically with zero data loss."),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(APPLE_AMBER))
+                                    .child("Keep this QR private: only scan it with your own devices."),
+                            ),
+                    ),
+            );
+        }
+
         page = page.child(
-            light_sheet()
-                .p_5()
-                .gap_4()
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .text_base()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(LIGHT_INK_PRIMARY))
-                                        .child("Private Recovery Key"),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .text_xs()
-                                        .text_color(rgb(LIGHT_INK_SECONDARY))
-                                        .child("Keep these 16 words in a safe place. You will need them to open your Private Lockbox on a new computer."),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("ev-copy-words")
-                                .cursor_pointer()
-                                .flex_shrink_0()
-                                .px_4()
-                                .py(px(7.0))
-                                .rounded_full()
-                                .bg(rgb(LIGHT_WELL))
-                                .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .whitespace_nowrap()
-                                .text_color(rgb(LIGHT_INK_PRIMARY))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.action_copy_text(
-                                        phrase_copy.clone(),
-                                        "16 recovery words copied",
-                                        cx,
-                                    );
-                                }))
-                                .child("Copy All Words"),
-                        ),
-                )
+            id_sheet
                 .child(word_grid)
                 .child(
                     div()
@@ -2521,7 +2646,7 @@ impl S3FlyDesktopApp {
                             "ev-recover-input",
                             ActiveInput::VaultRecover,
                             &self.input_vault_phrase,
-                            "Setting up a new Mac? Paste your 16 recovery words here…",
+                            "Linking this Mac? Paste s3fly://identity?... or your 16 recovery words...",
                             false,
                             cx,
                         ))
@@ -2542,7 +2667,7 @@ impl S3FlyDesktopApp {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_submit_vault_recover(cx);
                                 }))
-                                .child("Restore"),
+                                .child("Link Device"),
                         ),
                 ),
         );

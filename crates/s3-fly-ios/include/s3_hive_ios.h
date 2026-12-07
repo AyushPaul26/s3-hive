@@ -99,8 +99,12 @@ char *s3hive_join_invite_link(
 char *s3hive_sync_groups(S3HiveHandle *handle);
 char *s3hive_get_sync_progress_json(S3HiveHandle *handle);
 
-/* Private Vault, Shamir Threshold Shares & WORM Snapshots */
+/* Private Vault, User Identity Linking, Shamir Threshold Shares & WORM Snapshots */
 char *s3hive_get_vault_json(S3HiveHandle *handle);
+char *s3hive_link_user_identity(
+    S3HiveHandle *handle,
+    const char *uri_or_phrase
+);
 char *s3hive_split_shamir_json(
     S3HiveHandle *handle,
     uint8_t threshold,

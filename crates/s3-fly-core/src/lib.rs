@@ -6,15 +6,17 @@ pub mod erasure;
 pub mod error;
 pub mod lrc;
 pub mod placement;
+pub mod qr;
 pub mod redundancy;
 pub mod security;
 pub mod torrent;
 pub mod types;
 
-pub use crypto::{PeerAuthKey, PersonalVaultKey};
+pub use crypto::{PeerAuthKey, PersonalVaultKey, UserIdentityLink};
 pub use dedup::{CompressionCodec, DedupPlan, FastCdcConfig};
 pub use device::{DeviceClass, DeviceProfile, StorageRole};
 pub use lrc::LrcProfile;
+pub use qr::QrMatrix;
 pub use redundancy::{HybridDecision, ObjectClass, RedundancyStrategy};
 pub use security::{
     CapabilityAction, CriticalOpKind, CriticalOpProposal, DeviceCapability, NodeSigningKey,

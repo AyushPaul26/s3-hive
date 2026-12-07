@@ -45,6 +45,8 @@
 		<string>processing</string>
 		<string>fetch</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan your Mac or iPad QR code to link your devices to the same 16-word S3-Hive User Identity.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock your 16-word Zero-Knowledge Private Vault recovery phrase and Shamir guardian shares.</string>
 	<key>NSLocalNetworkUsageDescription</key>

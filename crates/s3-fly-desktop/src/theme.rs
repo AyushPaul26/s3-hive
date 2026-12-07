@@ -1,4 +1,6 @@
-use gpui::{div, point, prelude::*, px, rgb, rgba, BoxShadow, Div, FontWeight};
+use gpui::{
+    canvas, div, fill, point, prelude::*, px, rgb, rgba, size, Bounds, BoxShadow, Div, FontWeight,
+};
 
 // =============================================================================
 // S3-Hive Unified Apple HIG Daylight Design System
@@ -355,6 +357,52 @@ pub fn format_bytes(bytes: u64) -> String {
     } else {
         format!("{bytes} B")
     }
+}
+
+/// Render a razor-sharp, ISO-18004 camera-scannable QR code natively on GPUI Metal canvas.
+pub fn render_qr_code(payload: &str, px_size: f32) -> Div {
+    let matrix = s3_fly_core::QrMatrix::encode_bytes(payload.as_bytes()).ok();
+    div()
+        .w(px(px_size))
+        .h(px(px_size))
+        .flex_shrink_0()
+        .rounded(px(12.0))
+        .bg(rgb(0xffffff))
+        .border_1()
+        .border_color(rgba(LIGHT_RIM))
+        .overflow_hidden()
+        .child(
+            canvas(
+                move |bounds, _window, _cx| bounds,
+                move |bounds, _, window, _cx| {
+                    let Some(qr) = matrix.as_ref() else {
+                        return;
+                    };
+                    let quiet = 4usize;
+                    let total = (qr.size + quiet * 2) as f32;
+                    let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+                    let cell = (side / total).floor().max(1.0);
+                    let used = cell * total;
+                    let ox = f32::from(bounds.origin.x) + ((side - used) * 0.5).floor();
+                    let oy = f32::from(bounds.origin.y) + ((side - used) * 0.5).floor();
+
+                    window.paint_quad(fill(bounds, rgb(0xffffff)));
+                    for y in 0..qr.size {
+                        for x in 0..qr.size {
+                            if qr.get(x, y) {
+                                let rx = ox + (x + quiet) as f32 * cell;
+                                let ry = oy + (y + quiet) as f32 * cell;
+                                window.paint_quad(fill(
+                                    Bounds::new(point(px(rx), px(ry)), size(px(cell), px(cell))),
+                                    rgb(0x111111),
+                                ));
+                            }
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
 }
 
 /// Two-tone color pairs for 3D stacked file badges (Standard / Pro).

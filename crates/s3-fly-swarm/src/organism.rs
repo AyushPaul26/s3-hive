@@ -127,11 +127,28 @@ pub struct BitRotInjectionResult {
     pub object_key: Option<String>,
 }
 
-/// Zero-Knowledge Personal Vault identity & recovery phrase info (stored locally on this Mac only).
+/// Zero-Knowledge Personal Vault & Cryptographic User Identity (stored locally on this device).
+/// Linking your Mac, iPhone, and iPad to the same 16-word Vault Identity unifies Private Lockbox
+/// access and "My data" accounting across all of your own devices with zero central servers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VaultInfo {
     pub owner_id: String,
     pub recovery_phrase: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub device_label: String,
+    #[serde(default)]
+    pub identity_uri: String,
+}
+
+/// Summary returned after linking this device to an existing 16-word Cryptographic User Identity.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultLinkReport {
+    pub vault: VaultInfo,
+    pub migrated_private_files: usize,
+    pub migrated_common_files: usize,
+    pub linked_groups_synced: usize,
 }
 
 /// Live NAT-traversing Internet P2P (`iroh`) + LAN Web UI connectivity info.
@@ -415,24 +432,51 @@ impl HiveOrganism {
         self.personal_vault.read().owner_id().to_string()
     }
 
+    /// Clean human-readable label for THIS hardware device (`"iPhone"`, `"iPad"`, `"Mac"`, `"NAS"`, etc.).
+    pub fn local_device_label(&self) -> String {
+        let id_lc = self.local_node_id.to_ascii_lowercase();
+        if id_lc.contains("iphone") {
+            return "iPhone".to_string();
+        }
+        if id_lc.contains("ipad") {
+            return "iPad".to_string();
+        }
+        if let Some(entry) = self.peers.get(&self.local_node_id) {
+            match entry.info.device_profile.device_class {
+                DeviceClass::Phone => return "iPhone".to_string(),
+                DeviceClass::MacLaptop | DeviceClass::MacDesktop => return "Mac".to_string(),
+                DeviceClass::LinuxServerNas => return "Home NAS".to_string(),
+                DeviceClass::WindowsDesktop => return "PC".to_string(),
+                DeviceClass::CloudWitness => return "Cloud".to_string(),
+                DeviceClass::EdgeVirtual => return "Node".to_string(),
+            }
+        }
+        "Mac".to_string()
+    }
+
     pub fn vault_info(&self) -> VaultInfo {
         let v = self.personal_vault.read();
+        let display_name = self.bee_display_name.read().clone();
+        let identity_uri =
+            s3_fly_core::UserIdentityLink::encode(&display_name, v.recovery_phrase());
         VaultInfo {
             owner_id: v.owner_id().to_string(),
             recovery_phrase: v.recovery_phrase().to_string(),
+            display_name,
+            device_label: self.local_device_label(),
+            identity_uri,
         }
     }
 
-    /// Restore a Personal Vault on a new Mac using your 8-word recovery phrase!
+    /// Restore a Personal Vault synchronously (accepts either a 16-word recovery phrase OR an
+    /// `s3fly://identity?v=1&n=...&p=...` QR pairing link).
     /// Immediately unlocks any zero-knowledge Private Vault spaces synced from your Swarm Group.
-    pub fn recover_vault(&self, phrase: &str) -> Result<VaultInfo> {
-        let trimmed = phrase.trim();
-        if trimmed.len() < 8 {
-            return Err(S3FlyError::InvalidArgument(
-                "recovery phrase must be at least 8 characters".into(),
-            ));
+    pub fn recover_vault(&self, phrase_or_uri: &str) -> Result<VaultInfo> {
+        let parsed = s3_fly_core::UserIdentityLink::parse(phrase_or_uri)?;
+        if let Some(name) = parsed.display_name {
+            let _ = self.set_local_bee_name(&name);
         }
-        let next = PersonalVaultKey::from_recovery_phrase(trimmed);
+        let next = PersonalVaultKey::from_recovery_phrase(&parsed.recovery_phrase);
         let phrase_path = self.data_dir.join("vault.phrase");
         let _ = seal_secret_file(
             &self.data_dir,
@@ -440,21 +484,185 @@ impl HiveOrganism {
             "personal-vault",
             next.recovery_phrase(),
         );
-        let info = VaultInfo {
-            owner_id: next.owner_id().to_string(),
-            recovery_phrase: next.recovery_phrase().to_string(),
-        };
         *self.personal_vault.write() = next;
         self.cache.invalidate_prefix("");
+        let info = self.vault_info();
+        // Refresh local device owner_vault_id across all Hives immediately
+        for g in self.groups.list() {
+            let _ = self.publish_group_metadata(&g.id);
+        }
         self.emit_event(
             OrganismEventKind::NodeRevived,
             &self.local_node_id,
             format!(
-                "Personal Zero-Knowledge Vault key restored (owner {})",
-                info.owner_id
+                "Cryptographic User Identity linked ({} · {})",
+                info.display_name, info.owner_id
             ),
         );
         Ok(info)
+    }
+
+    /// Zero-loss Cryptographic User Identity linking (Option A):
+    /// Links this device to another of your devices via an `s3fly://identity?...` QR link or
+    /// 16-word recovery phrase:
+    /// 1. Automatically decrypts & re-encrypts any local Private Lockbox files owned by this
+    ///    device's previous standalone vault into the unified User Vault (zero data loss!).
+    /// 2. Re-stamps this device's local Common uploads with the unified User `bee_id` & name.
+    /// 3. Publishes updated `owner_vault_id` across all Hives and triggers immediate peer sync so
+    ///    all your linked devices show `"Your device"` and count together as `"My data"`.
+    pub async fn link_user_identity(
+        self: &Arc<Self>,
+        phrase_or_uri: &str,
+    ) -> Result<VaultLinkReport> {
+        let parsed = s3_fly_core::UserIdentityLink::parse(phrase_or_uri)?;
+        let old_vault = self.personal_vault.read().clone();
+        let old_viewer = self.local_viewer();
+        let new_vault = PersonalVaultKey::from_recovery_phrase(&parsed.recovery_phrase);
+
+        // 1. Collect local Private Lockbox files owned by `old_vault` BEFORE swapping the key!
+        struct PendingPrivateMigration {
+            bucket: String,
+            old_key: String,
+            readable_key: String,
+            plaintext: Bytes,
+            content_type: String,
+            user_metadata: BTreeMap<String, String>,
+            from_device: String,
+        }
+        let mut private_to_migrate: Vec<PendingPrivateMigration> = Vec::new();
+        let mut common_to_restamp: Vec<ObjectMetadata> = Vec::new();
+
+        if old_vault.owner_id() != new_vault.owner_id() {
+            let snap = self.metadata.export_snapshot();
+            for (bname, objs) in &snap.objects {
+                for versions in objs.values() {
+                    for v in versions {
+                        if !v.is_latest || v.is_delete_marker {
+                            continue;
+                        }
+                        let is_old_priv = v.storage_scope.is_private_vault()
+                            && v.vault_owner_id.as_deref() == Some(old_vault.owner_id());
+                        if is_old_priv {
+                            let readable = self.resolve_readable_key(bname, v);
+                            if let Ok((_, pt)) = self
+                                .get_object_for_viewer(bname, &v.key, None, &old_viewer)
+                                .await
+                            {
+                                private_to_migrate.push(PendingPrivateMigration {
+                                    bucket: bname.clone(),
+                                    old_key: v.key.clone(),
+                                    readable_key: readable,
+                                    plaintext: pt,
+                                    content_type: v.content_type.clone(),
+                                    user_metadata: v.user_metadata.clone(),
+                                    from_device: if v.uploaded_from_device.is_empty() {
+                                        self.local_device_label()
+                                    } else {
+                                        v.uploaded_from_device.clone()
+                                    },
+                                });
+                            }
+                        } else if v.storage_scope == StorageVisibility::Common {
+                            let owned_by_old = v.uploaded_by_id == old_viewer.bee_id
+                                || (v.uploaded_by_id == "bee-vault-"
+                                    && v.uploaded_by_name
+                                        .eq_ignore_ascii_case(&old_viewer.display_name));
+                            if owned_by_old {
+                                common_to_restamp.push(v.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Activate unified 16-word User Identity & display name
+        if let Some(name) = parsed.display_name {
+            let _ = self.set_local_bee_name(&name);
+        }
+        let phrase_path = self.data_dir.join("vault.phrase");
+        let _ = seal_secret_file(
+            &self.data_dir,
+            &phrase_path,
+            "personal-vault",
+            new_vault.recovery_phrase(),
+        );
+        *self.personal_vault.write() = new_vault;
+        self.cache.invalidate_prefix("");
+
+        let new_viewer = self.local_viewer();
+        let mut migrated_private = 0usize;
+        let mut migrated_common = 0usize;
+
+        // 3. Re-encrypt migrated local Private Lockbox files under the unified User Vault
+        for item in private_to_migrate {
+            if let Ok(mut saved) = self
+                .put_object_scoped_inner(
+                    &item.bucket,
+                    &item.readable_key,
+                    item.plaintext,
+                    item.content_type,
+                    item.user_metadata,
+                    None,
+                    Some(StorageVisibility::PrivateVault),
+                    Some(&new_viewer),
+                    false,
+                )
+                .await
+            {
+                if saved.uploaded_from_device != item.from_device {
+                    saved.uploaded_from_device = item.from_device;
+                    let _ = self.metadata.put_object_meta(saved);
+                }
+                // Remove obsolete old-key opaque alias if distinct
+                if item.old_key != item.readable_key {
+                    let _ = self
+                        .metadata
+                        .delete_object(&item.bucket, &item.old_key, None, false);
+                }
+                migrated_private += 1;
+            }
+        }
+
+        // 4. Re-stamp this device's existing Common uploads to the unified User Identity
+        for mut meta in common_to_restamp {
+            meta.uploaded_by_id = new_viewer.bee_id.clone();
+            meta.uploaded_by_name = new_viewer.display_name.clone();
+            if meta.uploaded_from_device.is_empty() {
+                meta.uploaded_from_device = self.local_device_label();
+            }
+            if self.metadata.put_object_meta(meta).is_ok() {
+                migrated_common += 1;
+            }
+        }
+
+        // 5. Re-publish updated `owner_vault_id` & migrated objects across all Hives + background sync!
+        let group_ids: Vec<String> = self.groups.list().into_iter().map(|g| g.id).collect();
+        let synced_count = group_ids.len();
+        for gid in &group_ids {
+            let _ = self.publish_group_metadata(gid);
+        }
+        let hive_bg = Arc::clone(self);
+        tokio::spawn(async move {
+            hive_bg.sync_all_groups().await;
+        });
+
+        let vault = self.vault_info();
+        self.emit_event(
+            OrganismEventKind::NodeRevived,
+            &self.local_node_id,
+            format!(
+                "Linked device to User '{}' ({}) · migrated {} private & {} shared files",
+                vault.display_name, vault.owner_id, migrated_private, migrated_common
+            ),
+        );
+
+        Ok(VaultLinkReport {
+            vault,
+            migrated_private_files: migrated_private,
+            migrated_common_files: migrated_common,
+            linked_groups_synced: synced_count,
+        })
     }
 
     pub fn p2p_status(&self) -> P2pStatus {
@@ -1556,6 +1764,7 @@ impl HiveOrganism {
             storage_scope: effective_scope,
             uploaded_by_id: viewer.bee_id.clone(),
             uploaded_by_name: viewer.display_name.clone(),
+            uploaded_from_device: self.local_device_label(),
             vault_owner_id,
             encrypted_key_b64,
             encrypted_key_nonce,
@@ -2409,6 +2618,7 @@ impl HiveOrganism {
             storage_scope: effective_scope,
             uploaded_by_id: viewer.bee_id,
             uploaded_by_name: viewer.display_name,
+            uploaded_from_device: self.local_device_label(),
             vault_owner_id,
             encrypted_key_b64,
             encrypted_key_nonce,
@@ -3321,6 +3531,8 @@ impl HiveOrganism {
                                     uploaded_bytes: 0,
                                     downloaded_bytes: 0,
                                     device_profile: DeviceProfile::default(),
+                                    owner_vault_id: None,
+                                    owner_name: None,
                                 });
                             if !beacon.http_url.is_empty() {
                                 entry.addr = beacon.http_url.clone();
@@ -3935,6 +4147,8 @@ impl HiveOrganism {
         let local_id = self.local_node_id.clone();
         let ep = self.lan_endpoint_url();
         let iroh_id = self.iroh_node_id();
+        let owner_vid = Some(self.vault_owner_id());
+        let owner_nm = Some(self.local_viewer().display_name);
         self.groups.update(group_id, move |g| {
             g.metadata_torrent = torrent;
             let now = Utc::now();
@@ -3956,8 +4170,12 @@ impl HiveOrganism {
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
                 device_profile: DeviceProfile::detect_local(),
+                owner_vault_id: owner_vid.clone(),
+                owner_name: owner_nm.clone(),
             });
             entry.addr = ep;
+            entry.owner_vault_id = owner_vid;
+            entry.owner_name = owner_nm;
             if iroh_id.is_some() {
                 entry.iroh_node_id = iroh_id;
                 entry.transport = "iroh-quic".into();
@@ -4114,6 +4332,8 @@ impl HiveOrganism {
                     uploaded_bytes: 0,
                     downloaded_bytes: 0,
                     device_profile: DeviceProfile::default(),
+                    owner_vault_id: None,
+                    owner_name: None,
                 });
             entry.addr = req.addr.clone();
             if req.iroh_node_id.is_some() {
@@ -4667,6 +4887,8 @@ impl HiveOrganism {
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
                 device_profile: DeviceProfile::detect_local(),
+                owner_vault_id: Some(self.vault_owner_id()),
+                owner_name: Some(self.local_viewer().display_name),
             });
 
         let magnet = updated.magnet_with_iroh(&self.lan_endpoint_url(), iroh_id.as_deref());
@@ -4847,6 +5069,8 @@ impl HiveOrganism {
                     uploaded_bytes: 0,
                     downloaded_bytes: bytes_synced,
                     device_profile: DeviceProfile::preset(DeviceClass::MacLaptop, device_name, 0.5),
+                    owner_vault_id: Some(self.vault_owner_id()),
+                    owner_name: Some(self.local_viewer().display_name),
                 },
             );
             g.clone()
@@ -5586,5 +5810,82 @@ mod tests {
         assert!(mig.aging_nodes_scanned >= 3); // 2 old + 1 SMART-worn NVMe!
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn option_a_cryptographic_user_identity_linking_migrates_private_vault_and_unifies_devices() {
+        let dir_mac = std::env::temp_dir().join(format!("s3-hive-mac-{}", Uuid::new_v4()));
+        let dir_phone = std::env::temp_dir().join(format!("s3-hive-iphone-{}", Uuid::new_v4()));
+
+        let mac = HiveOrganism::boot(
+            &dir_mac,
+            "mac-studio",
+            "127.0.0.1:9181",
+            "az-alpha",
+            0,
+            "option-a-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+        mac.set_local_bee_name("Samarth").unwrap();
+
+        let iphone = HiveOrganism::boot(
+            &dir_phone,
+            "iphone-16",
+            "127.0.0.1:0",
+            "ios-mobile",
+            0,
+            "option-a-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+        iphone.set_local_bee_name("Mobile").unwrap();
+        iphone.create_bucket("my-hive").unwrap();
+
+        // iPhone uploads a Private Lockbox file BEFORE linking to Mac's 16-word User Identity!
+        let old_iphone_vid = iphone.vault_owner_id();
+        assert_ne!(mac.vault_owner_id(), old_iphone_vid);
+        let priv_meta = iphone
+            .put_object_scoped(
+                "my-hive",
+                "passport-scan.txt",
+                Bytes::from("Secret iPhone Passport"),
+                "text/plain".into(),
+                BTreeMap::new(),
+                None,
+                Some(StorageVisibility::PrivateVault),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(priv_meta.uploaded_from_device, "iPhone");
+
+        // Now iPhone scans Mac's QR pairing URI (`s3fly://identity?v=1&n=Samarth&p=...`)!
+        let mac_vault = mac.vault_info();
+        assert!(mac_vault.identity_uri.starts_with("s3fly://identity?v=1&"));
+        let report = iphone
+            .link_user_identity(&mac_vault.identity_uri)
+            .await
+            .unwrap();
+
+        // Both devices now share the EXACT same Cryptographic User Identity!
+        assert_eq!(report.vault.owner_id, mac_vault.owner_id);
+        assert_eq!(iphone.vault_owner_id(), mac.vault_owner_id());
+        assert_eq!(iphone.local_viewer().bee_id, mac.local_viewer().bee_id);
+        assert_eq!(iphone.local_viewer().display_name, "Samarth");
+        assert_eq!(report.migrated_private_files, 1);
+
+        // Zero data loss: the pre-existing Private Lockbox file is STILL 100% decryptable under the linked User Identity!
+        let new_viewer = iphone.local_viewer();
+        let (re_meta, plain) = iphone
+            .get_object_for_viewer("my-hive", "passport-scan.txt", None, &new_viewer)
+            .await
+            .unwrap();
+        assert_eq!(plain, Bytes::from("Secret iPhone Passport"));
+        assert_eq!(re_meta.vault_owner_id.as_deref(), Some(mac_vault.owner_id.as_str()));
+        assert_eq!(re_meta.uploaded_from_device, "iPhone");
+
+        let _ = std::fs::remove_dir_all(&dir_mac);
+        let _ = std::fs::remove_dir_all(&dir_phone);
     }
 }

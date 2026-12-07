@@ -1577,7 +1577,7 @@ function renderEverydayFilesView() {
             <div class="file-meta">${new Date(f.created_at).toLocaleDateString()}</div>
           </div>
         </div>
-        <div class="ev-col-hide" style="font-size:12px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.uploaded_by_name)}</div>
+        <div class="ev-col-hide" style="font-size:12px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.uploaded_by_name)}${f.uploaded_from_device ? ` · <span style="color:var(--ink-3)">from ${esc(f.uploaded_from_device)}</span>` : ''}</div>
         <div class="ev-col-hide tnum" style="font-size:12px;color:var(--ink-2)">${fmtBytes(f.size)}</div>
         <div class="row" style="justify-content:flex-end" onclick="event.stopPropagation()">
           <a class="btn btn-sm" href="${dlUrl}" download="${esc(f.name)}" title="Download">${ico('download')}</a>
@@ -1897,19 +1897,31 @@ function renderEverydaySafetyView() {
     </div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
-      <div class="row-between">
+      <div class="row-between" style="flex-wrap:wrap;gap:10px">
         <div>
-          <strong style="font-size:14.5px">Private Recovery Key</strong>
-          <div class="page-sub">Keep these 16 words in a safe place. You will need them to open your Private Lockbox on a new computer.</div>
+          <div class="row"><strong style="font-size:14.5px">Link My Devices (Same User Identity)</strong><span class="chip chip-blue">${esc(v.display_name || S.viewer?.display_name || 'You')} · ${esc(v.owner_id || '')}</span></div>
+          <div class="page-sub">Scan this QR on your iPhone or iPad to share your 16-word Vault Identity. Your own devices open your Private Lockbox and count together as My data.</div>
         </div>
-        <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('16 recovery words copied')">Copy All Words</button>
+        <div class="row">
+          <button class="btn btn-primary btn-sm" onclick="S.showIdQr=!S.showIdQr;renderStage(false)">${S.showIdQr ? 'Hide QR Code' : 'Show Pairing QR'}</button>
+          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.identity_uri||'')}');toast('Pairing link copied')">Copy Link</button>
+          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('16 recovery words copied')">Copy 16 Words</button>
+        </div>
       </div>
+      ${S.showIdQr && v.qr_svg ? `<div style="padding:14px;border-radius:12px;background:var(--rail);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:18px;flex-wrap:wrap">
+        <div style="border-radius:10px;overflow:hidden;border:1px solid var(--rim-subtle);background:#fff;line-height:0">${v.qr_svg}</div>
+        <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:6px">
+          <strong>Scan with S3-Hive on iPhone</strong>
+          <div style="font-size:12px;color:var(--ink-2)">Open S3-Hive on iPhone → Lab &amp; Safety → Link My Devices → Scan QR Code. Existing Private Lockbox files migrate automatically with zero data loss.</div>
+          <div style="font-size:11.5px;color:var(--honey)">Keep this QR private: only scan it with devices you personally own.</div>
+        </div>
+      </div>` : ''}
       <div class="ev-words-grid">
         ${words.map((w, i) => `<div class="ev-word-pill"><span class="ev-word-num">${i+1}.</span><strong>${esc(w)}</strong></div>`).join('')}
       </div>
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Setting up a new computer? Paste your 16 recovery words here…" style="flex:1" />
-        <button class="btn btn-primary" onclick="submitRecoverVault()">Restore</button>
+        <input class="input" id="recover-phrase-input" placeholder="Linking this computer? Paste s3fly://identity?... or your 16 recovery words..." style="flex:1" />
+        <button class="btn btn-primary" onclick="submitRecoverVault()">Link Device</button>
       </div>
     </div>
 
@@ -2039,7 +2051,7 @@ function renderFilesView() {
           ${badgeHtml(kind, c1, c2)}
           <div style="min-width:0">
             <div class="file-name">${esc(f.name)}</div>
-            <div class="file-meta">by <strong>${esc(f.uploaded_by_name)}</strong> · ${S.tech ? `blake3:${f.blake3_root.slice(0,8)} · ${f.shard_count} RS shards` : new Date(f.created_at).toLocaleString()}</div>
+            <div class="file-meta">by <strong>${esc(f.uploaded_by_name)}</strong>${f.uploaded_from_device ? ` · from ${esc(f.uploaded_from_device)}` : ''} · ${S.tech ? `blake3:${f.blake3_root.slice(0,8)} · ${f.shard_count} RS shards` : new Date(f.created_at).toLocaleString()}</div>
           </div>
         </div>
         <div class="file-actions" onclick="event.stopPropagation()">
@@ -2337,6 +2349,9 @@ function renderGroupsView() {
                 <div class="row">
                   <span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>
                   <strong>${deviceIcon(d.device_profile?.device_class)} ${esc(d.device_name)}</strong>
+                  ${(d.is_local || (d.owner_vault_id && d.owner_vault_id === S.vault?.owner_id))
+                    ? '<span class="chip chip-blue">Your device</span>'
+                    : `<span class="chip chip-violet">${esc(d.owner_name ? d.owner_name + ' (Other)' : 'Other member')}</span>`}
                   <span class="chip">${esc(formatPeerTransport(d))}</span>
                 </div>
                 <div class="row">
@@ -2841,19 +2856,29 @@ function renderSettingsView() {
     </div>
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
-      <div class="row-between">
-        <div><strong>Zero-Knowledge Private Vault Key (16-Word · Argon2id)</strong><div class="page-sub">Private files are encrypted with this 16-word recovery phrase before Reed-Solomon sharding. Save it to unlock your Private files on a new device.</div></div>
+      <div class="row-between" style="flex-wrap:wrap;gap:10px">
+        <div><strong>Link My Devices (16-Word Cryptographic User Identity)</strong><div class="page-sub">Scan this QR on your iPhone/iPad or paste the link to share your Private Lockbox and unify "My data" across all your own devices.</div></div>
         <div class="row">
           <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
+          <button class="btn btn-primary btn-sm" onclick="S.showIdQr=!S.showIdQr;renderStage(false)">${S.showIdQr ? 'Hide QR' : 'Show Pairing QR'}</button>
+          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.identity_uri||'')}');toast('Copied s3fly://identity pairing link')">Copy Link</button>
           <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 16-word Private Vault recovery phrase')">Copy Key</button>
         </div>
       </div>
+      ${S.showIdQr && v.qr_svg ? `<div style="padding:14px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:18px;flex-wrap:wrap">
+        <div style="border-radius:10px;overflow:hidden;border:1px solid var(--rim-subtle);background:#fff;line-height:0">${v.qr_svg}</div>
+        <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:6px">
+          <strong>Scan with S3-Hive on iPhone or iPad</strong>
+          <div style="font-size:12px;color:var(--ink-2)">Open S3-Hive on iPhone → Lab &amp; Safety → Link My Devices → Scan QR Code. Existing Private Lockbox files auto-migrate with zero data loss.</div>
+          <div style="font-size:11.5px;color:var(--honey)">Keep this QR private: only scan it with devices you personally own.</div>
+        </div>
+      </div>` : ''}
       ${words.length ? `<div class="ev-words-grid">
         ${words.map((w, i) => `<div class="ev-word-pill"><span class="ev-word-num">${String(i+1).padStart(2,'0')}</span><strong style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px">${esc(w)}</strong></div>`).join('')}
       </div>` : ''}
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Restore on another device: paste your 16-word recovery phrase…" style="flex:1" />
-        <button class="btn btn-primary" onclick="submitRecoverVault()">Restore Vault</button>
+        <input class="input" id="recover-phrase-input" placeholder="Link this computer: paste s3fly://identity?... or 16-word recovery phrase..." style="flex:1" />
+        <button class="btn btn-primary" onclick="submitRecoverVault()">Link Device</button>
       </div>
     </div>
 
@@ -3319,8 +3344,11 @@ async function toggleNode(id, isUp) {
 async function submitRecoverVault() {
   const phrase = document.getElementById('recover-phrase-input').value.trim();
   if (!phrase) return;
-  const info = await apiPost('/_fly/vault/recover', { phrase });
-  toast(`Personal Vault restored (${info.owner_id}) — private files unlocked!`);
+  const res = await apiPost('/_fly/vault/recover', { phrase });
+  const v = res.vault || res;
+  const mig = res.migrated_private_files ? ` · migrated ${res.migrated_private_files} private file(s)` : '';
+  document.getElementById('recover-phrase-input').value = '';
+  toast(`Linked to User '${v.display_name || 'You'}' (${v.owner_id})${mig}`);
   await refreshAll(false);
 }
 async function submitSetPasscode() {

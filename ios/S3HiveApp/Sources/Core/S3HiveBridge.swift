@@ -71,7 +71,9 @@ final class HiveEngine: ObservableObject {
     @Published var snapshots: [HiveSnapshotItem] = []
     @Published var shamirShares: [HiveShamirShare] = []
     @Published var vaultOwnerID: String = ""
+    @Published var userDisplayName: String = ""
     @Published var revealedVaultPhrase: String?
+    @Published var revealedIdentityURI: String?
     @Published var labReport: HiveLabReport?
 
     #if canImport(S3HiveFFI)
@@ -702,11 +704,53 @@ final class HiveEngine: ObservableObject {
                let phrase = obj["recovery_phrase"] as? String {
                 KeychainVault.save(account: "vault_phrase", value: phrase)
                 self.revealedVaultPhrase = phrase
+                self.revealedIdentityURI = obj["identity_uri"] as? String
             }
             return
         }
         #endif
         self.revealedVaultPhrase = KeychainVault.load(account: "vault_phrase") ?? "Connect to your Mac/NAS or build S3HiveCore.xcframework to view local vault phrase"
+    }
+
+    func linkUserIdentity(uriOrPhrase: String) async {
+        let trimmed = uriOrPhrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 8 else {
+            errorBanner = "Scan a valid S3-Hive QR code or paste your 16-word recovery phrase"
+            return
+        }
+        self.errorBanner = nil
+        self.isSyncing = true
+        self.statusBanner = "Linking Cryptographic User Identity & migrating private files..."
+        defer { self.isSyncing = false }
+
+        #if canImport(S3HiveFFI)
+        if let h = rustHandle {
+            let raw = await Task.detached(priority: .userInitiated) { () -> String in
+                trimmed.withCString { cIn in
+                    Self.consumeCString(s3hive_link_user_identity(h.raw, cIn))
+                }
+            }.value
+            if raw.contains("\"ok\":true"), let data = extractEnvelopeData(raw),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let vaultDict = obj["vault"] as? [String: Any]
+                if let phrase = vaultDict?["recovery_phrase"] as? String {
+                    KeychainVault.save(account: "vault_phrase", value: phrase)
+                    self.revealedVaultPhrase = nil
+                    self.revealedIdentityURI = nil
+                }
+                let name = (vaultDict?["display_name"] as? String) ?? "You"
+                let migrated = (obj["migrated_private_files"] as? Int) ?? 0
+                await refreshAll()
+                statusBanner = migrated > 0
+                    ? "Linked to '\(name)' · migrated \(migrated) private file(s) with zero data loss"
+                    : "Linked to User '\(name)' · Private Lockbox & My data unified"
+            } else {
+                errorBanner = extractEnvelopeError(raw) ?? "Could not link User Identity"
+            }
+            return
+        }
+        #endif
+        errorBanner = "Embedded Rust engine required for User Identity linking"
     }
 
     func generateShamir2of3Shares() async {
@@ -901,6 +945,7 @@ final class HiveEngine: ObservableObject {
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
 
         if let vid = obj["vault_owner_id"] as? String { self.vaultOwnerID = vid }
+        if let uname = obj["user_display_name"] as? String, !uname.isEmpty { self.userDisplayName = uname }
         self.irohNodeID = obj["iroh_node_id"] as? String
         self.isP2POnline = (obj["p2p_online"] as? Bool) ?? (self.irohNodeID != nil)
         if let local = obj["local_node"] as? [String: Any] {

@@ -1,7 +1,14 @@
 import SwiftUI
+import UIKit
 
 struct LabSafetyView: View {
     @EnvironmentObject var engine: HiveEngine
+
+    // Link My Devices (Option A: Zero-Server Cryptographic User Identity)
+    @State private var showQRScanner = false
+    @State private var manualLinkInput = ""
+    @State private var showCopiedPill = false
+    @FocusState private var linkInputFocused: Bool
 
     // Interactive Erasure-Coding & Availability Simulator State
     @State private var simPeers: Double = 6
@@ -22,7 +29,172 @@ struct LabSafetyView: View {
     var body: some View {
         NavigationStack {
             Form {
-                // 1. Interactive Erasure-Coding & Availability Simulator
+                // 1. Link My Devices (Option A: Zero-Server Cryptographic User = Shared 16-Word Vault Identity)
+                Section {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Color.blue.opacity(0.14))
+                                .frame(width: 40, height: 40)
+                            Image(systemName: "person.crop.circle.badge.checkmark")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.blue)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(engine.userDisplayName.isEmpty ? "Your Cryptographic User" : engine.userDisplayName)
+                                .font(.subheadline.weight(.bold))
+                            Text(engine.vaultOwnerID.isEmpty ? "16-Word Personal Vault" : engine.vaultOwnerID)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if engine.isSyncing {
+                            ProgressView()
+                        }
+                    }
+                    .padding(.vertical, 2)
+
+                    Button {
+                        linkInputFocused = false
+                        showQRScanner = true
+                    } label: {
+                        Label("Scan QR Code from Mac or iPad", systemImage: "qrcode.viewfinder")
+                            .font(.body.weight(.semibold))
+                    }
+
+                    Button {
+                        linkInputFocused = false
+                        Task { await engine.revealVaultPhraseWithFaceID() }
+                    } label: {
+                        Label("Show My Pairing QR & 16 Words (Face ID)", systemImage: "faceid")
+                    }
+
+                    if let uri = engine.revealedIdentityURI, !uri.isEmpty {
+                        VStack(spacing: 10) {
+                            QRCodeImageView(payload: uri, size: 196)
+                            HStack(spacing: 10) {
+                                Button {
+                                    UIPasteboard.general.string = uri
+                                    withAnimation { showCopiedPill = true }
+                                    Task {
+                                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                                        withAnimation { showCopiedPill = false }
+                                    }
+                                } label: {
+                                    Label(showCopiedPill ? "Copied!" : "Copy Pairing Link", systemImage: "doc.on.doc")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+
+                                Button("Hide") {
+                                    engine.revealedVaultPhrase = nil
+                                    engine.revealedIdentityURI = nil
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            if let phrase = engine.revealedVaultPhrase {
+                                Text(phrase)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    } else if let phrase = engine.revealedVaultPhrase {
+                        Text(phrase)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .padding(.vertical, 4)
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField("Paste s3fly://identity?... or 16 words", text: $manualLinkInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.caption.monospaced())
+                            .submitLabel(.done)
+                            .focused($linkInputFocused)
+                            .onSubmit { linkInputFocused = false }
+
+                        Button("Paste") {
+                            linkInputFocused = false
+                            if let clip = UIPasteboard.general.string {
+                                manualLinkInput = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Button {
+                        linkInputFocused = false
+                        let input = manualLinkInput
+                        manualLinkInput = ""
+                        Task { await engine.linkUserIdentity(uriOrPhrase: input) }
+                    } label: {
+                        Label("Link This iPhone to Identity", systemImage: "link.badge.plus")
+                    }
+                    .disabled(engine.isSyncing || manualLinkInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 8)
+                } header: {
+                    Text("Link My Devices (Same User Identity)")
+                } footer: {
+                    Text("All devices sharing the same 16-word Vault Identity can open your Private Lockbox and count together as My data (with 'from iPhone' / 'from Mac' badges). Existing Private Lockbox files migrate automatically with zero data loss.")
+                }
+
+                // 2. Shamir Threshold Key Recovery
+                Section {
+                    Button {
+                        Task { await engine.generateShamir2of3Shares() }
+                    } label: {
+                        Label("Split Into 2-of-3 Shamir Recovery Shares", systemImage: "key.2.on.ring.fill")
+                    }
+
+                    ForEach(engine.shamirShares) { share in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Share #\(share.index) · \(share.holder_label)")
+                                .font(.caption.weight(.semibold))
+                            Text(String(share.data_hex.prefix(36)) + "...")
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Threshold Key Recovery")
+                } footer: {
+                    Text("Splitting your 16-word key with Shamir GF(2^8) threshold shares lets any 2 of 3 guardians recover your Private Lockbox if you lose all your devices.")
+                }
+
+                // 3. Immutable WORM Recovery Snapshots
+                Section("Immutable WORM Snapshots (\(engine.snapshots.count))") {
+                    Button {
+                        Task { await engine.createWormSnapshot() }
+                    } label: {
+                        Label("Lock 30-Day WORM Snapshot", systemImage: "clock.arrow.circlepath")
+                    }
+
+                    ForEach(engine.snapshots) { snap in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(snap.label).font(.subheadline.weight(.medium))
+                                Text("\(snap.object_count) files · \(snap.pinned_shard_count) pinned shards")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Restore") {
+                                Task { await engine.restoreWormSnapshot(id: snap.snapshot_id) }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                // 4. Interactive Erasure-Coding & Availability Simulator
                 Section {
                     Toggle("Heterogeneous Home Fleet (PC 95%, Mac 65%, iPhone 40%, NAS 99%, Cloud 99.9%)", isOn: $useHomeFleetMix)
 
@@ -52,7 +224,6 @@ struct LabSafetyView: View {
                         }
                     }
 
-                    // Visual D / L / P shard pills
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(0..<simResult.data_shards_k, id: \.self) { _ in
@@ -82,77 +253,12 @@ struct LabSafetyView: View {
                     Text("D = Data · L = Local XOR Parity · P = Global RS Parity. Models temporary read availability separately from permanent hardware failure.")
                 }
 
-                // 2. Constrained Cortex Summary
-                Section("Constrained Cortex Optimizer") {
+                // 5. Constrained Cortex & 224-Node Benchmark
+                Section("Constrained Cortex & 224-Node Benchmark") {
                     Text(engine.optimizerSummary)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                }
 
-                // 3. Face ID Zero-Knowledge Private Vault & Shamir Threshold Recovery
-                Section {
-                    Button {
-                        Task { await engine.revealVaultPhraseWithFaceID() }
-                    } label: {
-                        Label("Reveal 16-Word Vault Phrase (Face ID)", systemImage: "faceid")
-                    }
-
-                    if let phrase = engine.revealedVaultPhrase {
-                        Text(phrase)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(.vertical, 4)
-                    }
-
-                    Button {
-                        Task { await engine.generateShamir2of3Shares() }
-                    } label: {
-                        Label("Split Into 2-of-3 Shamir Recovery Shares", systemImage: "key.2.on.ring.fill")
-                    }
-
-                    ForEach(engine.shamirShares) { share in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Share #\(share.index) · \(share.holder_label)")
-                                .font(.caption.weight(.semibold))
-                            Text(String(share.data_hex.prefix(36)) + "...")
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } header: {
-                    Text("Private Vault & Threshold Key Recovery")
-                } footer: {
-                    Text("Splitting your vault key with Shamir GF(2^8) threshold shares lets any 2 of 3 guardians recover your Private Lockbox if you lose your iPhone.")
-                }
-
-                // 4. Immutable WORM Recovery Snapshots
-                Section("Immutable WORM Snapshots (\(engine.snapshots.count))") {
-                    Button {
-                        Task { await engine.createWormSnapshot() }
-                    } label: {
-                        Label("Lock 30-Day WORM Snapshot", systemImage: "clock.arrow.circlepath")
-                    }
-
-                    ForEach(engine.snapshots) { snap in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(snap.label).font(.subheadline.weight(.medium))
-                                Text("\(snap.object_count) files · \(snap.pinned_shard_count) pinned shards")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Restore") {
-                                Task { await engine.restoreWormSnapshot(id: snap.snapshot_id) }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                }
-
-                // 5. FoundationDB-Style 224-Node Deterministic Lab
-                Section("Deterministic 224-Node Benchmark") {
                     Button {
                         Task {
                             isRunningLab = true
@@ -190,7 +296,27 @@ struct LabSafetyView: View {
                     }
                 }
             }
-            .navigationTitle("Lab & Safety")
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("Identity & Safety")
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button {
+                        linkInputFocused = false
+                    } label: {
+                        Label("Done", systemImage: "keyboard.chevron.compact.down")
+                            .labelStyle(.titleAndIcon)
+                    }
+                }
+            }
+            .sheet(isPresented: $showQRScanner) {
+                QRScannerSheet(
+                    title: "Link to Mac / iPad",
+                    subtitle: "Point at your Mac's S3-Hive Pairing QR Code in Backup & Safety"
+                ) { scanned in
+                    Task { await engine.linkUserIdentity(uriOrPhrase: scanned) }
+                }
+            }
         }
     }
 

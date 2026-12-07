@@ -461,6 +461,9 @@ pub struct ObjectMetadata {
     /// Human-friendly display name of the uploader (e.g. `"Samarth"` or `"Alex (Pollinator)"`).
     #[serde(default)]
     pub uploaded_by_name: String,
+    /// Friendly source device label where this file was uploaded (e.g. `"Mac"`, `"iPhone"`, `"iPad"`).
+    #[serde(default)]
+    pub uploaded_from_device: String,
     /// Owner's Personal Vault fingerprint when stored in a Zero-Knowledge Private Vault.
     #[serde(default)]
     pub vault_owner_id: Option<String>,

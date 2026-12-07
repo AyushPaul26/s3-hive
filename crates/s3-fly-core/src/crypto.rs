@@ -509,6 +509,90 @@ impl PersonalVaultKey {
     }
 }
 
+/// Zero-server Cryptographic User Identity pairing link (`s3fly://identity?v=1&n=...&p=...`)
+/// used in QR codes and 1-tap clipboard sharing to link your Mac, iPhone, and iPad into the
+/// exact same 16-word Personal Vault Identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserIdentityLink {
+    pub display_name: Option<String>,
+    pub recovery_phrase: String,
+}
+
+impl UserIdentityLink {
+    /// Encode `(display_name, recovery_phrase)` into a compact `s3fly://identity?...` URI
+    /// suitable for QR codes and clipboard pairing.
+    pub fn encode(display_name: &str, recovery_phrase: &str) -> String {
+        let name_enc = percent_encoding::utf8_percent_encode(
+            display_name.trim(),
+            percent_encoding::NON_ALPHANUMERIC,
+        )
+        .to_string();
+        let phrase_enc = percent_encoding::utf8_percent_encode(
+            recovery_phrase.trim(),
+            percent_encoding::NON_ALPHANUMERIC,
+        )
+        .to_string();
+        if name_enc.is_empty() {
+            format!("s3fly://identity?v=1&p={phrase_enc}")
+        } else {
+            format!("s3fly://identity?v=1&n={name_enc}&p={phrase_enc}")
+        }
+    }
+
+    /// Parse EITHER an `s3fly://identity?...` / `s3hive://identity?...` QR URI OR a plain
+    /// 16-word (or 8+ char) recovery phrase into `(optional_display_name, recovery_phrase)`.
+    pub fn parse(raw: &str) -> Result<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(S3FlyError::InvalidArgument(
+                "identity link or recovery phrase is empty".into(),
+            ));
+        }
+        if let Some(query) = trimmed
+            .strip_prefix("s3fly://identity?")
+            .or_else(|| trimmed.strip_prefix("s3hive://identity?"))
+        {
+            let mut display_name: Option<String> = None;
+            let mut phrase: Option<String> = None;
+            for pair in query.split('&') {
+                let Some((k, v)) = pair.split_once('=') else {
+                    continue;
+                };
+                let val = percent_encoding::percent_decode_str(v)
+                    .decode_utf8_lossy()
+                    .trim()
+                    .to_string();
+                match k {
+                    "n" | "name" if !val.is_empty() => display_name = Some(val),
+                    "p" | "phrase" if !val.is_empty() => phrase = Some(val),
+                    _ => {}
+                }
+            }
+            let recovery_phrase = phrase.ok_or_else(|| {
+                S3FlyError::InvalidArgument("identity QR link missing recovery phrase".into())
+            })?;
+            if recovery_phrase.len() < 8 {
+                return Err(S3FlyError::InvalidArgument(
+                    "recovery phrase in identity link is too short".into(),
+                ));
+            }
+            return Ok(Self {
+                display_name,
+                recovery_phrase,
+            });
+        }
+        if trimmed.len() < 8 {
+            return Err(S3FlyError::InvalidArgument(
+                "recovery phrase must be at least 8 characters".into(),
+            ));
+        }
+        Ok(Self {
+            display_name: None,
+            recovery_phrase: trimmed.to_string(),
+        })
+    }
+}
+
 /// AWS SigV4 credentials for S3 authentication and presigned URLs.
 #[derive(Debug, Clone)]
 pub struct SigV4Credentials {

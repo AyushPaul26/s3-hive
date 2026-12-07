@@ -323,8 +323,15 @@ impl DesktopCore {
         self.hive.vault_info()
     }
 
-    pub fn recover_vault(&self, phrase: &str) -> Result<VaultInfo, String> {
-        self.hive.recover_vault(phrase).map_err(|e| e.to_string())
+    pub fn recover_vault(
+        &self,
+        phrase_or_uri: &str,
+    ) -> Result<s3_fly_swarm::VaultLinkReport, String> {
+        let hive = Arc::clone(&self.hive);
+        let input = phrase_or_uri.to_string();
+        self.rt
+            .block_on(async move { hive.link_user_identity(&input).await })
+            .map_err(|e| e.to_string())
     }
 
     pub fn web_passcode_enabled(&self) -> bool {

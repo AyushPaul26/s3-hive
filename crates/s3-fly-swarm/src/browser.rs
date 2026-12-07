@@ -40,6 +40,8 @@ pub struct BrowseFileEntry {
     pub storage_scope: StorageVisibility,
     pub uploaded_by_id: String,
     pub uploaded_by_name: String,
+    #[serde(default)]
+    pub uploaded_from_device: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +83,8 @@ pub struct ObjectPreview {
     pub created_at: DateTime<Utc>,
     pub storage_scope: StorageVisibility,
     pub uploaded_by_name: String,
+    #[serde(default)]
+    pub uploaded_from_device: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +97,8 @@ pub struct SearchFileHit {
     pub visibility: StorageVisibility,
     pub storage_scope: StorageVisibility,
     pub uploaded_by_name: String,
+    #[serde(default)]
+    pub uploaded_from_device: String,
     pub created_at: DateTime<Utc>,
     pub score: i32,
 }
@@ -312,6 +318,7 @@ impl HiveOrganism {
                 } else {
                     obj.uploaded_by_name.clone()
                 };
+                let uploaded_from_device = resolve_device_badge(&obj.uploaded_from_device, &uploader_name);
                 files.push(BrowseFileEntry {
                     name: rest.to_string(),
                     key: obj.key.clone(),
@@ -330,6 +337,7 @@ impl HiveOrganism {
                     storage_scope: obj.storage_scope,
                     uploaded_by_id: obj.uploaded_by_id.clone(),
                     uploaded_by_name: uploader_name,
+                    uploaded_from_device,
                 });
             }
         }
@@ -457,6 +465,8 @@ impl HiveOrganism {
         } else {
             meta.uploaded_by_name.clone()
         };
+        let uploaded_from_device =
+            resolve_device_badge(&meta.uploaded_from_device, &uploaded_by_name);
 
         if is_img && bytes.len() <= 8 * 1024 * 1024 {
             let mime = if meta.content_type.starts_with("image/") {
@@ -479,6 +489,7 @@ impl HiveOrganism {
                 created_at: meta.created_at,
                 storage_scope: meta.storage_scope,
                 uploaded_by_name,
+                uploaded_from_device,
             });
         }
 
@@ -501,6 +512,7 @@ impl HiveOrganism {
                 created_at: meta.created_at,
                 storage_scope: meta.storage_scope,
                 uploaded_by_name,
+                uploaded_from_device,
             });
         }
 
@@ -518,6 +530,7 @@ impl HiveOrganism {
             created_at: meta.created_at,
             storage_scope: meta.storage_scope,
             uploaded_by_name,
+            uploaded_from_device,
         })
     }
 
@@ -585,6 +598,13 @@ impl HiveOrganism {
                         Some((f, n)) => (format!("{f}/"), n.to_string()),
                         None => (String::new(), display_key.clone()),
                     };
+                    let uploader_name = if obj.uploaded_by_name.is_empty() {
+                        "Colony Bee".to_string()
+                    } else {
+                        obj.uploaded_by_name.clone()
+                    };
+                    let uploaded_from_device =
+                        resolve_device_badge(&obj.uploaded_from_device, &uploader_name);
                     files.push(SearchFileHit {
                         bucket: bcfg.name.clone(),
                         key: obj.key.clone(),
@@ -593,11 +613,8 @@ impl HiveOrganism {
                         size: obj.size,
                         visibility: obj.storage_scope,
                         storage_scope: obj.storage_scope,
-                        uploaded_by_name: if obj.uploaded_by_name.is_empty() {
-                            "Colony Bee".to_string()
-                        } else {
-                            obj.uploaded_by_name.clone()
-                        },
+                        uploaded_by_name: uploader_name,
+                        uploaded_from_device,
                         created_at: obj.created_at,
                         score,
                     });
@@ -734,5 +751,17 @@ fn guess_image_mime(key: &str) -> &'static str {
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
+    }
+}
+
+fn resolve_device_badge(raw: &str, uploader_name: &str) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    if uploader_name.eq_ignore_ascii_case("mobile") {
+        "iPhone".to_string()
+    } else {
+        String::new()
     }
 }

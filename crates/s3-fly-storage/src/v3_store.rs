@@ -490,6 +490,7 @@ mod tests {
             storage_scope: s3_fly_core::StorageVisibility::Common,
             uploaded_by_id: "queen".into(),
             uploaded_by_name: "Owner".into(),
+            uploaded_from_device: String::new(),
             vault_owner_id: None,
             encrypted_key_b64: None,
             encrypted_key_nonce: None,

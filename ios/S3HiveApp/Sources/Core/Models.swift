@@ -80,6 +80,8 @@ struct HiveFileItem: Identifiable, Codable, Hashable {
     let content_type: String
     let storage_scope: String?
     let encrypted: Bool?
+    let uploaded_by_name: String?
+    let uploaded_from_device: String?
     var id: String { key }
 }
 
@@ -151,6 +153,17 @@ struct HiveGroupStorage: Codable, Hashable {
     let quota_used_percent: Double?
 }
 
+struct HiveGroupDevice: Identifiable, Codable, Hashable {
+    let device_id: String
+    let device_name: String
+    let is_local: Bool
+    let online: Bool
+    let transport: String?
+    let owner_vault_id: String?
+    let owner_name: String?
+    var id: String { device_id }
+}
+
 struct HiveGroupItem: Identifiable, Codable, Hashable {
     let id: String
     let name: String
@@ -159,6 +172,7 @@ struct HiveGroupItem: Identifiable, Codable, Hashable {
     let buckets: [String]?
     let magnet_uri: String?
     let storage: HiveGroupStorage?
+    let devices: [HiveGroupDevice]?
 }
 
 struct HiveSnapshotItem: Identifiable, Codable, Hashable {

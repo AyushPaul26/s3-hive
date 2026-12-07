@@ -195,6 +195,13 @@ pub struct GroupDevice {
     /// Hardware class, age & reliability weightage of this group member device.
     #[serde(default)]
     pub device_profile: DeviceProfile,
+    /// Cryptographic User Identity (`vault_owner_id`) owning this device (`Some("vault-...")`).
+    /// Devices sharing the same `owner_vault_id` belong to the same User (e.g. your Mac + iPhone).
+    #[serde(default)]
+    pub owner_vault_id: Option<String>,
+    /// Human display name of the User owning this device (e.g. `"Samarth"`).
+    #[serde(default)]
+    pub owner_name: Option<String>,
 }
 
 impl GroupDevice {
@@ -317,6 +324,8 @@ impl SwarmGroup {
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
                 device_profile: DeviceProfile::detect_local(),
+                owner_vault_id: None,
+                owner_name: None,
             },
         );
 
@@ -622,6 +631,8 @@ mod tests {
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
                 device_profile: DeviceProfile::default(),
+                owner_vault_id: None,
+                owner_name: None,
             },
         );
         devices.insert(
@@ -640,6 +651,8 @@ mod tests {
                 uploaded_bytes: 0,
                 downloaded_bytes: 0,
                 device_profile: DeviceProfile::default(),
+                owner_vault_id: None,
+                owner_name: None,
             },
         );
 

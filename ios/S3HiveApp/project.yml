@@ -49,6 +49,8 @@ targets:
       - sdk: LocalAuthentication.framework
       - sdk: BackgroundTasks.framework
       - sdk: PhotosUI.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreImage.framework
 
 schemes:
   S3HiveApp:

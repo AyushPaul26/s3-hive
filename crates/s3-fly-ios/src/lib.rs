@@ -250,6 +250,22 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
         .map(|ov| {
             let online_cnt = ov.group.devices.values().filter(|d| d.online).count();
             let total_cnt = ov.group.devices.len();
+            let devices: Vec<serde_json::Value> = ov
+                .group
+                .devices
+                .values()
+                .map(|d| {
+                    serde_json::json!({
+                        "device_id": d.device_id,
+                        "device_name": d.device_name,
+                        "is_local": d.is_local,
+                        "online": d.online,
+                        "transport": d.transport,
+                        "owner_vault_id": d.owner_vault_id,
+                        "owner_name": d.owner_name,
+                    })
+                })
+                .collect();
             serde_json::json!({
                 "id": ov.group.id,
                 "name": ov.group.name,
@@ -258,6 +274,7 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
                 "buckets": ov.group.buckets,
                 "magnet_uri": ov.magnet_uri,
                 "storage": ov.storage,
+                "devices": devices,
             })
         })
         .collect();
@@ -276,6 +293,8 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
         "buckets": buckets,
         "groups": groups,
         "vault_owner_id": vault.owner_id,
+        "user_display_name": vault.display_name,
+        "device_label": vault.device_label,
         "active_syncs": active_syncs,
     })))
 }
@@ -616,6 +635,26 @@ pub unsafe extern "C" fn s3hive_get_vault_json(handle: *mut S3HiveHandle) -> *mu
         return to_c_json::<()>(Err("null handle".into()));
     };
     to_c_json(Ok(h.hive.vault_info()))
+}
+
+/// Zero-loss Cryptographic User Identity linking from a scanned `s3fly://identity?...` QR code
+/// or pasted 16-word recovery phrase! Migrates local Private Lockbox files & syncs all Hives.
+#[no_mangle]
+pub unsafe extern "C" fn s3hive_link_user_identity(
+    handle: *mut S3HiveHandle,
+    uri_or_phrase: *const c_char,
+) -> *mut c_char {
+    let Some(h) = handle.as_ref() else {
+        return to_c_json::<()>(Err("null handle".into()));
+    };
+    let Some(raw) = read_c_str(uri_or_phrase) else {
+        return to_c_json::<()>(Err("identity QR link or 16-word phrase required".into()));
+    };
+    let res = h
+        .rt
+        .block_on(async { h.hive.link_user_identity(&raw).await })
+        .map_err(|e| e.to_string());
+    to_c_json(res)
 }
 
 /// Split the 16-word Private Vault phrase into `(threshold, total)` Shamir GF(2^8) guardian shares.

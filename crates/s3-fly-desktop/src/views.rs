@@ -1490,14 +1490,19 @@ impl S3FlyDesktopApp {
                         let (kind, back_c, mid_c) = file_badge_style(&obj.name);
                         let short_hash = &obj.blake3_root[..8.min(obj.blake3_root.len())];
                         let modified = obj.created_at.format("%b %d, %H:%M").to_string();
+                        let dev_suffix = if obj.uploaded_from_device.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · from {}", obj.uploaded_from_device)
+                        };
                         let meta_line = if tech {
                             format!(
-                                "by {} · {modified} · blake3:{short_hash} · {} reads",
+                                "by {}{dev_suffix} · {modified} · blake3:{short_hash} · {} reads",
                                 obj.uploaded_by_name,
                                 obj.access_count
                             )
                         } else {
-                            format!("by {} · Added {modified}", obj.uploaded_by_name)
+                            format!("by {}{dev_suffix} · {modified}", obj.uploaded_by_name)
                         };
                         let selected = self.selected_preview_key.as_deref() == Some(obj.key.as_str());
 
@@ -3035,6 +3040,32 @@ impl S3FlyDesktopApp {
                                                 .whitespace_nowrap()
                                                 .child(dev.device_name.clone()),
                                         )
+                                        .child({
+                                            let is_same_user = dev.is_local
+                                                || dev.owner_vault_id.as_deref()
+                                                    == Some(self.vault_info.owner_id.as_str());
+                                            if is_same_user {
+                                                soft_chip(
+                                                    "Your device",
+                                                    TINT_BLUE_BG,
+                                                    TINT_BLUE_BD,
+                                                    ACCENT_BLUE,
+                                                )
+                                            } else {
+                                                let lbl = dev
+                                                    .owner_name
+                                                    .as_deref()
+                                                    .filter(|s| !s.is_empty())
+                                                    .map(|n| format!("{n} (Other)"))
+                                                    .unwrap_or_else(|| "Other member".to_string());
+                                                soft_chip(
+                                                    lbl,
+                                                    TINT_VIOLET_BG,
+                                                    TINT_VIOLET_BD,
+                                                    ACCENT_VIOLET,
+                                                )
+                                            }
+                                        })
                                         .child(neutral_chip(format_device_transport(dev))),
                                 )
                                 .child(
@@ -4983,49 +5014,155 @@ impl S3FlyDesktopApp {
                 ),
         );
 
-        // 3. Zero-Knowledge Personal Vault Key & Recovery Phrase
+        // 3. Zero-Server Cryptographic User Identity ("Link My Devices") & 16-Word Vault Key
         let phrase_copy = self.vault_info.recovery_phrase.clone();
+        let id_uri_copy = self.vault_info.identity_uri.clone();
+        let mut vault_card = glass_panel()
+            .p_5()
+            .gap_3()
+            .border_color(rgba(TINT_VIOLET_BD))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(INK_PRIMARY))
+                                            .child("Link My Devices (16-Word Cryptographic User Identity)"),
+                                    )
+                                    .child(soft_chip(
+                                        self.vault_info.owner_id.clone(),
+                                        TINT_VIOLET_BG,
+                                        TINT_VIOLET_BD,
+                                        ACCENT_VIOLET,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child("Scan this QR on your iPhone/iPad or paste the link to unify your own devices: shared Private Lockbox access + combined 'My data' accounting, while other members stay under 'For others'."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .id("set-toggle-qr")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgb(ACCENT_BLUE))
+                                    .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(INK_ON_ACCENT))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_identity_qr = !this.show_identity_qr;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.show_identity_qr {
+                                        "Hide QR"
+                                    } else {
+                                        "Show Pairing QR"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("set-copy-id-link")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgba(GLASS_BTN_BG))
+                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_copy_text(
+                                            id_uri_copy.clone(),
+                                            "Copied s3fly://identity pairing link",
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Copy Link"),
+                            ),
+                    ),
+            );
+
+        if self.show_identity_qr {
+            vault_card = vault_card.child(
+                div()
+                    .w_full()
+                    .p_4()
+                    .rounded(px(12.0))
+                    .bg(rgb(SURFACE_WELL))
+                    .border_1()
+                    .border_color(rgba(RIM_SUBTLE))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_5()
+                    .child(render_qr_code(&self.vault_info.identity_uri, 224.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .child("Scan with S3-Hive on iPhone or iPad"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(INK_SECONDARY))
+                                    .child("Open S3-Hive on iPhone -> Lab & Safety -> Link My Devices -> Scan QR Code. Any existing Private Lockbox files on your iPhone auto-migrate to this User Identity with zero data loss."),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(ACCENT_HONEY))
+                                    .child("Keep this QR private: only scan it with devices you personally own."),
+                            ),
+                    ),
+            );
+        }
+
         page = page.child(
-            glass_panel()
-                .p_5()
-                .gap_3()
-                .border_color(rgba(TINT_VIOLET_BD))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.0))
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(INK_PRIMARY))
-                                        .child("Zero-Knowledge Personal Vault Key (16-Word · 128-bit Argon2id)"),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .text_xs()
-                                        .text_color(rgb(INK_SECONDARY))
-                                        .child("Private files are encrypted with this 16-word Argon2id recovery phrase (sealed 0600 keystore) before RS sharding. Copy it to unlock your vault on another Mac."),
-                                ),
-                        )
-                        .child(soft_chip(
-                            self.vault_info.owner_id.clone(),
-                            TINT_VIOLET_BG,
-                            TINT_VIOLET_BD,
-                            ACCENT_VIOLET,
-                        )),
-                )
+            vault_card
                 .child(
                     div()
                         .flex()
@@ -5065,7 +5202,7 @@ impl S3FlyDesktopApp {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.action_copy_text(
                                         phrase_copy.clone(),
-                                        "Copied 8-word Personal Vault recovery phrase",
+                                        "Copied 16-word Vault Identity recovery phrase",
                                         cx,
                                     );
                                 }))
@@ -5083,7 +5220,7 @@ impl S3FlyDesktopApp {
                             "inp-vault-recover",
                             ActiveInput::VaultRecover,
                             &self.input_vault_phrase,
-                            "Restore on new Mac: paste 16-word recovery phrase (Cmd+V) & click Restore...",
+                            "Link this Mac: paste s3fly://identity?... or 16-word recovery phrase (Cmd+V)...",
                             false,
                             cx,
                         ))
@@ -5104,7 +5241,7 @@ impl S3FlyDesktopApp {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_submit_vault_recover(cx);
                                 }))
-                                .child("Restore Vault"),
+                                .child("Link Device"),
                         ),
                 ),
         );

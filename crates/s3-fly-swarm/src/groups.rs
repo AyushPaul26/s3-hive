@@ -543,6 +543,12 @@ impl GroupRegistry {
                         if !dev.transport.is_empty() {
                             existing.transport = dev.transport.clone();
                         }
+                        if dev.owner_vault_id.is_some() {
+                            existing.owner_vault_id = dev.owner_vault_id.clone();
+                        }
+                        if dev.owner_name.is_some() {
+                            existing.owner_name = dev.owner_name.clone();
+                        }
                     }
                     for h in &dev.have_pieces {
                         existing.have_pieces.insert(h.clone());
@@ -631,6 +637,7 @@ mod tests {
                 storage_scope: scope,
                 uploaded_by_id: by_id.into(),
                 uploaded_by_name: by_name.into(),
+                uploaded_from_device: String::new(),
                 vault_owner_id: vault_owner.map(str::to_string),
                 encrypted_key_b64: None,
                 encrypted_key_nonce: None,

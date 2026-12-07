@@ -260,12 +260,8 @@ impl HiveOrganism {
         let phrase = String::from_utf8(secret_bytes)
             .map_err(|e| S3FlyError::Crypto(format!("recovered vault secret is not valid UTF-8: {e}")))?;
         let restored = PersonalVaultKey::from_recovery_phrase(&phrase);
-        let info = VaultInfo {
-            owner_id: restored.owner_id().to_string(),
-            recovery_phrase: restored.recovery_phrase().to_string(),
-        };
         *self.personal_vault.write() = restored;
-        Ok(info)
+        Ok(self.vault_info())
     }
 
     /// Execute live Cryptographic Proof of Retrievability (PoR) challenges against stored shards.
