@@ -4,6 +4,7 @@
 
 **Pool the computers and drives you already own into an S3-compatible object store.**
 
+[![Latest Release](https://img.shields.io/github/v/release/samarthmahendraneu/s3-hive?style=flat-square&label=Release&color=D2FF00&labelColor=1E231A)](https://github.com/samarthmahendraneu/s3-hive/releases/latest)
 [![Rust core](https://img.shields.io/badge/Core-Rust-D2FF00?style=flat-square&labelColor=1E231A&logo=rust)](Cargo.toml)
 [![MIT license](https://img.shields.io/badge/License-MIT-DCE0D5?style=flat-square&labelColor=1E231A)](LICENSE)
 [![Protocol](https://img.shields.io/badge/Protocol-v2_Binary_QUIC_%2B_S3_XML-DCE0D5?style=flat-square&labelColor=1E231A)](PROTOCOL.md)
@@ -11,7 +12,7 @@
 [![Diagrams](https://img.shields.io/badge/Visuals-Excalidraw_v2_%2B_Animated_GIFs-DCE0D5?style=flat-square&labelColor=1E231A)](docs/diagrams/)
 [![UI](https://img.shields.io/badge/Desktop_%2B_Web-GPUI_Metal_%2B_Apple_HIG_PWA-DCE0D5?style=flat-square&labelColor=1E231A)](crates/s3-fly-desktop/)
 
-[Project site](https://samarthmahendraneu.github.io/s3-hive/) · [Try it locally](#try-it-locally) · [Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
+[Download installers](https://github.com/samarthmahendraneu/s3-hive/releases/latest) · [Project site](https://samarthmahendraneu.github.io/s3-hive/) · [Try it locally](#try-it-locally) · [Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
 <img src="docs/assets/editorial/hardware-mesh.jpg" alt="A laptop, desktop, NAS, phone, and vault appliance linked by lime signal paths" width="880" />
 
@@ -20,6 +21,20 @@
 </div>
 
 ---
+
+## Download
+
+Grab one-click installers directly from **[GitHub Releases](https://github.com/samarthmahendraneu/s3-hive/releases/latest)** (public downloads, no GitHub account required):
+
+| Platform | Package | Notes |
+|---|---|---|
+| **macOS (Apple Silicon)** | [`S3-Hive-macOS-arm64.zip`](https://github.com/samarthmahendraneu/s3-hive/releases/latest) | Unzip and move `S3-Hive.app` to Applications |
+| **Linux (x86_64)** | [`.deb` package / `.tar.gz`](https://github.com/samarthmahendraneu/s3-hive/releases/latest) | Includes `s3-fly-desktop` GUI + `s3-fly-node` CLI |
+| **Windows (x86_64)** | [Setup `.exe` / Portable `.zip`](https://github.com/samarthmahendraneu/s3-hive/releases/latest) | Native DirectX 11 app + `s3-fly-node.exe` |
+| **Android** | [`S3Hive-Android-0.1.0.apk`](https://github.com/samarthmahendraneu/s3-hive/releases/latest) | Signed release APK for in-place upgrades |
+| **iOS / iPadOS** | [`S3HiveApp-unsigned.ipa` + `XCFramework`](https://github.com/samarthmahendraneu/s3-hive/releases/latest) | Sideload via AltStore / SideStore / Sideloadly ([iOS guide](ios/README.md)) |
+
+Every release includes `SHA256SUMS.txt` so you can verify downloads locally with `sha256sum -c SHA256SUMS.txt`.
 
 ## Try it locally
 
@@ -35,7 +50,7 @@ The demo runs nine virtual peers on your machine. Open the Web UI and upload a t
 
 For a demo with separate containers, use the [five-node Docker setup](#2-live-5-node-multi-zone-docker-cluster--22-check-e2e-chaos-suite).
 
-For native packages, sign in to GitHub and open the **Artifacts** section of a successful [desktop build](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml), [Android build](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/android-build.yml), or [iOS build](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/ios-build.yml). The standard iOS artifact needs signing before installation. See the [iOS installation guide](ios/README.md).
+Nightly branch builds are also archived on the [GitHub Actions](https://github.com/samarthmahendraneu/s3-hive/actions) tab if you want to test an untagged commit before the next release.
 
 ## Why S3-Hive?
 

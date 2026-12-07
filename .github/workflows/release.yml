@@ -1,0 +1,108 @@
+name: Release Binaries (Desktop + Android + iOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    name: Build Desktop Installers
+    uses: ./.github/workflows/desktop-build.yml
+    secrets: inherit
+
+  android:
+    name: Build Signed Android APK
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+
+  ios:
+    name: Build iOS IPA & XCFramework
+    uses: ./.github/workflows/ios-build.yml
+    secrets: inherit
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: [desktop, android, ios]
+    if: ${{ always() && !cancelled() && (needs.desktop.result == 'success' || needs.android.result == 'success' || needs.ios.result == 'success') }}
+
+    steps:
+      - name: Download all platform build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt and verify artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-assets/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No release assets found in release-assets/." >&2
+            exit 1
+          fi
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets/
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Write release notes
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          DESKTOP_STATUS: ${{ needs.desktop.result }}
+          ANDROID_STATUS: ${{ needs.android.result }}
+          IOS_STATUS: ${{ needs.ios.result }}
+        shell: bash
+        run: |
+          cat > release-notes.md <<EOF
+          ## S3-Hive ${TAG}
+
+          One-click native binaries for desktop and mobile (no GitHub sign-in or CI artifact lookup required).
+
+          | Platform | Package(s) | Notes |
+          |---|---|---|
+          | **macOS (Apple Silicon)** | \`S3-Hive-macOS-arm64.zip\` | Extract and drag \`S3-Hive.app\` to Applications |
+          | **Linux (x86_64)** | \`.deb\` package & \`.tar.gz\` portable bundle | Includes \`s3-fly-desktop\` GUI + \`s3-fly-node\` CLI |
+          | **Windows (x86_64)** | Setup \`.exe\` installer & portable \`.zip\` | Native DirectX 11 app + \`s3-fly-node.exe\` CLI |
+          | **Android** | \`S3Hive-Android-0.1.0.apk\` | Signed with the permanent release keystore |
+          | **iOS / iPadOS** | \`S3HiveApp-unsigned.ipa\` & \`S3HiveCore.xcframework.zip\` | Sideload with AltStore / SideStore / Sideloadly ([iOS guide](https://github.com/samarthmahendraneu/s3-hive/blob/main/ios/README.md)) |
+          | **Checksums** | \`SHA256SUMS.txt\` | Verify downloads with \`sha256sum -c SHA256SUMS.txt\` |
+
+          ### Build job status
+          - Desktop (macOS / Linux / Windows): \`${DESKTOP_STATUS}\`
+          - Android (Signed APK): \`${ANDROID_STATUS}\`
+          - iOS (IPA + XCFramework): \`${IOS_STATUS}\`
+
+          ### Quick check
+          Once installed on two devices, create a hive on one device, scan the QR code from the other, and drop files into your hive folder or Web UI (\`http://127.0.0.1:9000/ui\`).
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "${{ github.repository }}" --clobber
+            gh release edit "$TAG" --repo "${{ github.repository }}" --title "S3-Hive $TAG" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "S3-Hive $TAG" \
+              --notes-file release-notes.md \
+              --latest
+          fi

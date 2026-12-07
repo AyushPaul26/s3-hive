@@ -1,6 +1,13 @@
 name: Build Native iOS App (IPA + Embedded Rust XCFramework)
 
 on:
+  workflow_call:
+    inputs:
+      sign_for_registered_devices:
+        description: Export an Apple-signed IPA for registered devices
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       sign_for_registered_devices:
