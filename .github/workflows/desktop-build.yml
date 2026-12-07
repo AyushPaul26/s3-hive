@@ -15,6 +15,7 @@ on:
       - 'crates/s3-fly-sim/**'
       - 'crates/s3-fly-server/**'
       - 'crates/s3-fly-desktop/**'
+      - 'crates/vendor/xattr/**'
       - 'desktop/**'
       - '.github/workflows/desktop-build.yml'
 

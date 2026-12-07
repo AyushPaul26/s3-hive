@@ -222,6 +222,7 @@ pub struct HiveOrganism {
     pub(crate) latency: LatencyTracker,
     stripe_size: AtomicUsize,
     repair_budget_bytes_per_sec: AtomicU64,
+    heal_lock: tokio::sync::Mutex<()>,
     total_heals: AtomicU64,
     viral_mitosis_clones: AtomicU64,
     total_youth_migrations: AtomicU64,
@@ -337,6 +338,7 @@ impl HiveOrganism {
             latency: LatencyTracker::default(),
             stripe_size: AtomicUsize::new(DEFAULT_STRIPE_SIZE),
             repair_budget_bytes_per_sec: AtomicU64::new(16 * 1024 * 1024),
+            heal_lock: tokio::sync::Mutex::new(()),
             total_heals: AtomicU64::new(0),
             viral_mitosis_clones: AtomicU64::new(0),
             total_youth_migrations: AtomicU64::new(0),
@@ -2778,6 +2780,8 @@ impl HiveOrganism {
     /// Scan all live objects (every stripe & legacy shard), verify BLAKE3 digest & host liveness,
     /// reconstruct missing/corrupt/co-located shards via Reed-Solomon, and pace background repair I/O!
     pub async fn heal_swarm(&self) -> Result<HealReport> {
+        // Let the active sweep publish healed shards before another sweep reads them.
+        let _heal_guard = self.heal_lock.lock().await;
         let objects = self.metadata.all_live_objects();
         let all_nodes = self.list_nodes();
         let alive_nodes: Vec<NodeInfo> = all_nodes
@@ -5288,6 +5292,11 @@ mod tests {
             SigV4Credentials::default(),
         )
         .unwrap();
+        hive.set_local_device_profile(DeviceProfile::preset(
+            DeviceClass::LinuxServerNas,
+            "Primary test host",
+            1.0,
+        ));
 
         hive.create_bucket("bio-vault").unwrap();
         let payload = Bytes::from("Eleven nines bio-distributed S3-Fly payload! ".repeat(200));
@@ -5325,17 +5334,123 @@ mod tests {
         hive.revive_node("bee-host-01").unwrap();
         hive.revive_node("bee-host-04").unwrap();
         hive.revive_node("bee-host-07").unwrap();
-        let heal = hive.heal_swarm().await.unwrap();
-        assert!(heal.shards_healed >= 1);
+        hive.heal_swarm().await.unwrap();
 
         // Trigger AI Cortex evolutionary optimization step
         let decision = hive.evolve_cortex();
         assert_eq!(decision.generation, 1);
 
         let status = hive.organism_status();
+        assert!(status.total_heals >= 1);
+        assert_eq!(status.alive_nodes, 10);
         assert!(status.durability.meets_eleven_nines);
         assert!(status.durability.meets_four_nines_availability);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn default_bucket_delete_converges_after_stale_peer_replays() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-delete-{}", Uuid::new_v4()));
+        let boot = |id: &str, addr: &str| {
+            HiveOrganism::boot(
+                dir.join(id),
+                id,
+                addr,
+                "az-alpha",
+                9,
+                "test-cluster-secret",
+                SigV4Credentials::default(),
+            )
+            .unwrap()
+        };
+        let peer_a = boot("peer-a", "127.0.0.1:9210");
+        let peer_b = boot("peer-b", "127.0.0.1:9211");
+        let bucket = "shared-files";
+        let key = "report.txt";
+
+        peer_a.create_bucket(bucket).unwrap();
+        let first = peer_a
+            .put_object(
+                bucket,
+                key,
+                Bytes::from_static(b"old contents"),
+                "text/plain".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        peer_b.merge_gossip(peer_a.build_gossip_message()).unwrap();
+        assert_eq!(
+            peer_b.head_object(bucket, key, None).unwrap().revision_id,
+            first.revision_id
+        );
+
+        assert_eq!(
+            peer_a.delete_object(bucket, key, None, "test-client").unwrap(),
+            (false, None)
+        );
+        let stale = peer_b.build_gossip_message();
+        peer_a.merge_gossip(stale.clone()).unwrap();
+        assert!(matches!(
+            peer_a.get_object(bucket, key, None).await,
+            Err(S3FlyError::NoSuchKey(_))
+        ));
+
+        let peer_b_digests = peer_b.metadata.catalog_digest().bucket_digests;
+        let deleted = peer_a.build_gossip_message_for_digests(Some(&peer_b_digests));
+        let wire = serde_json::to_vec(&deleted).unwrap();
+        peer_b
+            .merge_gossip(serde_json::from_slice(&wire).unwrap())
+            .unwrap();
+        peer_b.merge_gossip(stale).unwrap();
+        assert!(matches!(
+            peer_b.head_object(bucket, key, None),
+            Err(S3FlyError::NoSuchKey(_))
+        ));
+        assert!(peer_b
+            .list_objects_v2(bucket, "", None, 100, None)
+            .unwrap()
+            .contents
+            .is_empty());
+        assert!(peer_b.list_object_versions(bucket, "").unwrap().is_empty());
+        assert!(peer_b.metadata.all_referenced_shard_hashes().is_empty());
+
+        drop(peer_b);
+        let peer_b = boot("peer-b", "127.0.0.1:9211");
+        assert!(matches!(
+            peer_b.head_object(bucket, key, None),
+            Err(S3FlyError::NoSuchKey(_))
+        ));
+
+        let replacement = peer_a
+            .put_object(
+                bucket,
+                key,
+                Bytes::from_static(b"recreated contents"),
+                "text/plain".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        peer_b.merge_gossip(peer_a.build_gossip_message()).unwrap();
+        peer_b.merge_gossip(deleted).unwrap();
+        assert_eq!(
+            peer_b.head_object(bucket, key, None).unwrap().revision_id,
+            replacement.revision_id
+        );
+
+        assert_eq!(
+            peer_b
+                .delete_object(bucket, key, Some("null"), "test-client")
+                .unwrap(),
+            (false, Some("null".into()))
+        );
+        peer_b.metadata.delete_bucket(bucket).unwrap();
+        drop(peer_a);
+        drop(peer_b);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

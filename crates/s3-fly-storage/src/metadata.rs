@@ -17,6 +17,14 @@ use uuid::Uuid;
 const BUCKETS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("buckets");
 const OBJECTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("objects");
 const MULTIPART_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("multipart");
+const UNVERSIONED_DELETE_PREFIX: &str = "unversioned-delete:";
+
+// The revision ID also carries the internal marker type through older gossip peers.
+fn is_unversioned_tombstone(meta: &ObjectMetadata) -> bool {
+    meta.is_delete_marker
+        && meta.version_id == "null"
+        && meta.revision_id.starts_with(UNVERSIONED_DELETE_PREFIX)
+}
 
 fn obj_row_key(bucket: &str, key: &str) -> String {
     format!("{bucket}\0{key}")
@@ -197,16 +205,6 @@ impl MetadataStore {
         Ok(())
     }
 
-    fn delete_bucket_row(&self, name: &str) -> Result<()> {
-        let wtx = self.db.begin_write().map_err(db_err)?;
-        {
-            let mut btbl = wtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
-            btbl.remove(name).map_err(db_err)?;
-        }
-        wtx.commit().map_err(db_err)?;
-        Ok(())
-    }
-
     fn persist_object_versions(
         &self,
         bucket: &str,
@@ -332,17 +330,29 @@ impl MetadataStore {
         if !guard.buckets.contains_key(name) {
             return Err(S3FlyError::NoSuchBucket(name.to_string()));
         }
-        let has_live = guard
-            .objects
-            .get(name)
-            .map(|objs| objs.values().any(|vs| !vs.is_empty()))
-            .unwrap_or(false);
-        if has_live {
+        let objects = guard.objects.get(name);
+        if objects.is_some_and(|objects| {
+            objects
+                .values()
+                .flatten()
+                .any(|version| !is_unversioned_tombstone(version))
+        }) {
             return Err(S3FlyError::BucketNotEmpty(name.to_string()));
         }
+
+        let wtx = self.db.begin_write().map_err(db_err)?;
+        {
+            let mut buckets = wtx.open_table(BUCKETS_TABLE).map_err(db_err)?;
+            let mut rows = wtx.open_table(OBJECTS_TABLE).map_err(db_err)?;
+            buckets.remove(name).map_err(db_err)?;
+            for key in objects.into_iter().flat_map(|objects| objects.keys()) {
+                let row = obj_row_key(name, key);
+                rows.remove(row.as_str()).map_err(db_err)?;
+            }
+        }
+        wtx.commit().map_err(db_err)?;
         guard.buckets.remove(name);
         guard.objects.remove(name);
-        self.delete_bucket_row(name)?;
         Ok(())
     }
 
@@ -430,13 +440,13 @@ impl MetadataStore {
     // -------------------------------------------------------------------------
 
     pub fn put_object_meta(&self, mut meta: ObjectMetadata) -> Result<ObjectMetadata> {
+        let mut guard = self.state.write();
         if meta.hlc.physical_ms == 0 {
             meta.hlc = self.tick_hlc("local");
         }
         if meta.revision_id.is_empty() {
             meta.revision_id = Uuid::new_v4().to_string();
         }
-        let mut guard = self.state.write();
         let versioning = guard
             .buckets
             .get(&meta.bucket)
@@ -470,10 +480,20 @@ impl MetadataStore {
                 versions.push(meta.clone());
             }
             VersioningState::Disabled => {
+                if versions
+                    .iter()
+                    .any(|version| is_unversioned_tombstone(version) && meta.hlc <= version.hlc)
+                {
+                    return Err(S3FlyError::PreconditionFailed(
+                        "Object was deleted while this upload was committing".into(),
+                    ));
+                }
                 meta.version_id = "null".to_string();
                 meta.is_latest = true;
+                self.persist_object_versions(&bucket_name, &obj_key, std::slice::from_ref(&meta))?;
                 versions.clear();
                 versions.push(meta.clone());
+                return Ok(meta);
             }
         }
 
@@ -511,6 +531,9 @@ impl MetadataStore {
                 .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?,
         };
 
+        if is_unversioned_tombstone(meta) {
+            return Err(S3FlyError::NoSuchKey(key.to_string()));
+        }
         if meta.is_delete_marker {
             return Err(S3FlyError::NoSuchKey(format!("{key} (delete marker)")));
         }
@@ -624,6 +647,9 @@ impl MetadataStore {
                 .find(|v| v.is_latest)
                 .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?,
         };
+        if is_unversioned_tombstone(target) {
+            return Err(S3FlyError::NoSuchKey(key.to_string()));
+        }
         target.tags = tags;
         let cloned = versions.clone();
         self.persist_object_versions(bucket, key, &cloned)
@@ -639,110 +665,136 @@ impl MetadataStore {
         version_id: Option<&str>,
         force_ransomware_protection: bool,
     ) -> Result<(bool, Option<String>)> {
-        let dm_hlc = self.tick_hlc("local");
         let mut guard = self.state.write();
         let bucket_cfg = guard
             .buckets
             .get_mut(bucket)
             .ok_or_else(|| S3FlyError::NoSuchBucket(bucket.to_string()))?;
 
-        let mut bucket_mutated = false;
         if force_ransomware_protection && bucket_cfg.ransomware_shield {
-            bucket_cfg.versioning = VersioningState::Enabled;
-            bucket_mutated = true;
+            let mut protected = bucket_cfg.clone();
+            protected.versioning = VersioningState::Enabled;
+            self.persist_bucket(&protected)?;
+            *bucket_cfg = protected;
         }
         let versioning = bucket_cfg.versioning;
         let erasure_profile = bucket_cfg.erasure_profile;
-        let bucket_cfg_cloned = bucket_cfg.clone();
-
-        if bucket_mutated {
-            self.persist_bucket(&bucket_cfg_cloned)?;
-        }
-
+        let unversioned = versioning == VersioningState::Disabled;
         let bucket_map = guard.objects.entry(bucket.to_string()).or_default();
 
         if let Some(vid) = version_id {
-            if let Some(versions) = bucket_map.get_mut(key) {
-                let before = versions.len();
-                versions.retain(|v| v.version_id != vid);
-                if versions.len() < before {
-                    if let Some(last) = versions.last_mut() {
-                        last.is_latest = true;
+            if !unversioned || vid != "null" {
+                if let Some(versions) = bucket_map.get_mut(key) {
+                    let mut remaining = versions.clone();
+                    remaining.retain(|v| v.version_id != vid || is_unversioned_tombstone(v));
+                    if remaining.len() < versions.len() {
+                        if let Some(last) = remaining.last_mut() {
+                            last.is_latest = true;
+                        }
+                        self.persist_object_versions(bucket, key, &remaining)?;
+                        if remaining.is_empty() {
+                            bucket_map.remove(key);
+                        } else {
+                            *versions = remaining;
+                        }
+                        return Ok((false, Some(vid.to_string())));
                     }
-                    let cloned = versions.clone();
-                    if versions.is_empty() {
-                        bucket_map.remove(key);
-                    }
-                    self.persist_object_versions(bucket, key, &cloned)?;
-                    return Ok((false, Some(vid.to_string())));
                 }
+                return Ok((false, None));
             }
-            return Ok((false, None));
         }
 
-        match versioning {
-            VersioningState::Enabled | VersioningState::Suspended => {
-                let versions = bucket_map.entry(key.to_string()).or_default();
-                for v in versions.iter_mut() {
-                    v.is_latest = false;
-                }
-                let dm_id = if versioning == VersioningState::Enabled {
-                    Uuid::new_v4().to_string()
-                } else {
-                    "null".to_string()
-                };
-                let now = Utc::now();
-                versions.push(ObjectMetadata {
-                    bucket: bucket.to_string(),
-                    key: key.to_string(),
-                    version_id: dm_id.clone(),
-                    revision_id: Uuid::new_v4().to_string(),
-                    encryption_version_id: None,
-                    is_delete_marker: true,
-                    is_latest: true,
-                    size: 0,
-                    etag: String::new(),
-                    content_type: String::new(),
-                    blake3_root: String::new(),
-                    user_metadata: BTreeMap::new(),
-                    tags: BTreeMap::new(),
-                    storage_class: "STANDARD".to_string(),
-                    encrypted: false,
-                    sse_nonce: None,
-                    created_at: now,
-                    erasure_profile,
-                    encoded_payload_len: 0,
-                    shards: Vec::new(),
-                    stripes: Vec::new(),
-                    hlc: dm_hlc,
-                    key_epoch: 0,
-                    access_count: 0,
-                    last_accessed: now,
-                    storage_scope: StorageVisibility::Common,
-                    uploaded_by_id: String::new(),
-                    uploaded_by_name: String::new(),
-                    uploaded_from_device: String::new(),
-                    vault_owner_id: None,
-                    encrypted_key_b64: None,
-                    encrypted_key_nonce: None,
-                    redundancy_strategy: None,
-                    object_class: None,
-                    compression: s3_fly_core::CompressionCodec::None,
-                    original_uncompressed_size: 0,
-                    dedup_chunks: Vec::new(),
-                    manifest_signature_hex: None,
-                    manifest_signer_pubkey_hex: None,
-                    write_count: 0,
-                });
-                let cloned = versions.clone();
-                self.persist_object_versions(bucket, key, &cloned)?;
-                Ok((true, Some(dm_id)))
-            }
-            VersioningState::Disabled => {
-                bucket_map.remove(key);
-                self.persist_object_versions(bucket, key, &[])?;
-                Ok((false, None))
-            }
+        let current = bucket_map.get(key);
+        let (storage_scope, vault_owner_id) = if unversioned {
+            let Some(live) = current
+                .and_then(|versions| {
+                    versions
+                        .iter()
+                        .rev()
+                        .find(|version| version.is_latest)
+                        .or_else(|| versions.last())
+                })
+                .filter(|version| !version.is_delete_marker)
+            else {
+                return Ok((false, None));
+            };
+            (live.storage_scope, live.vault_owner_id.clone())
+        } else {
+            (StorageVisibility::Common, None)
+        };
+
+        let marker_id = if versioning == VersioningState::Enabled {
+            Uuid::new_v4().to_string()
+        } else {
+            "null".to_string()
+        };
+        let revision_id = if unversioned {
+            format!("{UNVERSIONED_DELETE_PREFIX}{}", Uuid::new_v4())
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let now = Utc::now();
+        let marker = ObjectMetadata {
+            bucket: bucket.to_string(),
+            key: key.to_string(),
+            version_id: marker_id.clone(),
+            revision_id,
+            encryption_version_id: None,
+            is_delete_marker: true,
+            is_latest: true,
+            size: 0,
+            etag: String::new(),
+            content_type: String::new(),
+            blake3_root: String::new(),
+            user_metadata: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            storage_class: "STANDARD".to_string(),
+            encrypted: false,
+            sse_nonce: None,
+            created_at: now,
+            erasure_profile,
+            encoded_payload_len: 0,
+            shards: Vec::new(),
+            stripes: Vec::new(),
+            hlc: self.tick_hlc("local"),
+            key_epoch: 0,
+            access_count: 0,
+            last_accessed: now,
+            storage_scope,
+            uploaded_by_id: String::new(),
+            uploaded_by_name: String::new(),
+            uploaded_from_device: String::new(),
+            vault_owner_id,
+            encrypted_key_b64: None,
+            encrypted_key_nonce: None,
+            redundancy_strategy: None,
+            object_class: None,
+            compression: s3_fly_core::CompressionCodec::None,
+            original_uncompressed_size: 0,
+            dedup_chunks: Vec::new(),
+            manifest_signature_hex: None,
+            manifest_signer_pubkey_hex: None,
+            write_count: 0,
+        };
+        let mut next = if unversioned {
+            Vec::new()
+        } else {
+            current.cloned().unwrap_or_default()
+        };
+        if versioning == VersioningState::Suspended {
+            next.retain(|version| !is_unversioned_tombstone(version));
+        }
+        for version in &mut next {
+            version.is_latest = false;
+        }
+        next.push(marker);
+        self.persist_object_versions(bucket, key, &next)?;
+        bucket_map.insert(key.to_string(), next);
+
+        if unversioned {
+            Ok((false, version_id.map(str::to_owned)))
+        } else {
+            Ok((true, Some(marker_id)))
         }
     }
 
@@ -824,7 +876,12 @@ impl MetadataStore {
         if let Some(bucket_objs) = guard.objects.get(bucket) {
             for (key, versions) in bucket_objs {
                 if key.starts_with(prefix) {
-                    out.extend(versions.iter().cloned());
+                    out.extend(
+                        versions
+                            .iter()
+                            .filter(|version| !is_unversioned_tombstone(version))
+                            .cloned(),
+                    );
                 }
             }
         }
@@ -1061,6 +1118,9 @@ impl MetadataStore {
                     }
                     let before = versions.len();
                     versions.retain(|v| {
+                        if is_unversioned_tombstone(v) {
+                            return true;
+                        }
                         let age = now.signed_duration_since(v.created_at);
                         if v.is_latest {
                             if let Some(days) = rule.expiration_days {
@@ -1297,7 +1357,8 @@ impl MetadataStore {
             }
         }
 
-        drop(guard);
+        // Keep the state lock until the merged rows are durable. Otherwise a concurrent
+        // local delete can commit first and be overwritten on disk by this older merge.
         for bcfg in dirty_buckets {
             self.persist_bucket(&bcfg)?;
         }
