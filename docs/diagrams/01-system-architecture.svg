@@ -1,279 +1,280 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 700" width="1240" height="700">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 700" width="1240" height="700" role="img" aria-labelledby="title description">
+<title id="title">01 // S3-HIVE BIO-DISTRIBUTED HARDWARE MESH</title>
+<desc id="description">Stateless S3 REST + iroh QUIC v2 P2P + Device-Aware RS(k,m) across Real Personal Hardware &amp; Offsite Cloud Witness</desc>
 
   <defs>
     <style>
-      .t-title { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #1d1d1f; }
-      .t-sub   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 400; fill: #6e6e73; }
-      .t-lbl   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #1d1d1f; }
-      .t-mono  { font-family: "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
-      .t-pill  { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-weight: 600; }
+      .t-title { font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #F4F4EE; letter-spacing: -0.02em; }
+      .t-sub   { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 400; fill: #A6AE9D; }
+      .t-lbl   { font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #F4F4EE; }
+      .t-mono  { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
+      .t-pill  { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 0.06em; }
     </style>
-    <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="130%">
-      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.09"/>
+    <filter id="cardShadow" x="-12%" y="-12%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.45"/>
     </filter>
-    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#d97706" flood-opacity="0.28"/>
+    <filter id="voltGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#D2FF00" flood-opacity="0.32"/>
     </filter>
-    <linearGradient id="aluGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#f1f3f7"/>
-      <stop offset="50%" stop-color="#dde1e8"/>
-      <stop offset="100%" stop-color="#c3c9d4"/>
+    <filter id="coralGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#FF4D3D" flood-opacity="0.42"/>
+    </filter>
+    <linearGradient id="gunmetalGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5A6355"/>
+      <stop offset="50%" stop-color="#3F463B"/>
+      <stop offset="100%" stop-color="#282E25"/>
     </linearGradient>
-    <linearGradient id="copperGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#e3b087"/>
-      <stop offset="55%" stop-color="#c78352"/>
-      <stop offset="100%" stop-color="#9e5d33"/>
+    <linearGradient id="weatheredGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5B3930"/>
+      <stop offset="100%" stop-color="#2F1A16"/>
     </linearGradient>
     <linearGradient id="nasGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5a6577"/>
-      <stop offset="100%" stop-color="#2e3748"/>
+      <stop offset="0%" stop-color="#3E4539"/>
+      <stop offset="100%" stop-color="#1E231A"/>
     </linearGradient>
     <linearGradient id="screenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1c2438"/>
-      <stop offset="100%" stop-color="#0f1422"/>
+      <stop offset="0%" stop-color="#161B13"/>
+      <stop offset="100%" stop-color="#0B0D09"/>
     </linearGradient>
-    <linearGradient id="amberShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fde68a"/>
-      <stop offset="55%" stop-color="#f59e0b"/>
-      <stop offset="100%" stop-color="#b45309"/>
+    <linearGradient id="voltShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E6FF66"/>
+      <stop offset="60%" stop-color="#D2FF00"/>
+      <stop offset="100%" stop-color="#A8CE00"/>
     </linearGradient>
-    <linearGradient id="blueShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#bfdbfe"/>
-      <stop offset="55%" stop-color="#3b82f6"/>
-      <stop offset="100%" stop-color="#1d4ed8"/>
+    <linearGradient id="oliveShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#384222"/>
+      <stop offset="100%" stop-color="#222818"/>
     </linearGradient>
-    <linearGradient id="violetShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#e9d5ff"/>
-      <stop offset="55%" stop-color="#8b5cf6"/>
-      <stop offset="100%" stop-color="#5b21b6"/>
+    <linearGradient id="vaultShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#293122"/>
+      <stop offset="100%" stop-color="#12160F"/>
     </linearGradient>
-    <linearGradient id="redShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fecaca"/>
-      <stop offset="55%" stop-color="#ef4444"/>
-      <stop offset="100%" stop-color="#991b1b"/>
+    <linearGradient id="coralShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF786B"/>
+      <stop offset="60%" stop-color="#FF4D3D"/>
+      <stop offset="100%" stop-color="#B82217"/>
     </linearGradient>
-    <linearGradient id="cloudGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fffbeb"/>
-      <stop offset="100%" stop-color="#fde68a"/>
-    </linearGradient>
-    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0071e3"/>
+    <marker id="arrVolt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#D2FF00"/>
     </marker>
-    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#b45309"/>
+    <marker id="arrOlive" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#B2C73A"/>
     </marker>
-    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803d"/>
+    <marker id="arrPaper" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#F4F4EE"/>
     </marker>
-    <marker id="arrViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#6d28d9"/>
+    <marker id="arrCoral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#FF4D3D"/>
     </marker>
-    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
-    </marker>
-    <marker id="arrSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#A6AE9D"/>
     </marker>
   </defs>
 
-<rect x="0" y="0" width="1240" height="700" rx="16" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
-<rect x="20" y="16" width="1200" height="64" rx="10" fill="#fbfbfd" stroke="#ebedf2" stroke-width="1"/>
-<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#b83b28"/>
-<text x="40" y="42" class="t-title" font-size="19">1. S3-Hive Bio-Distributed Organism: Physical Hardware Mesh</text>
-<text x="40" y="65" class="t-sub" font-size="12.5">Stateless S3 REST + iroh QUIC v2 P2P + Device-Aware RS(k,m) across Real Personal Devices &amp; Cloud Witness</text>
-<rect x="24" y="98" width="250" height="578" rx="14" fill="#f4f9ff" stroke="#0071e3" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
-<text x="38" y="120" class="t-pill" font-size="11" fill="#0071e3" letter-spacing="0.06em">CLIENTS &amp; INTERFACES</text>
+<rect x="0" y="0" width="1240" height="700" rx="18" fill="#141811" stroke="#2F3829" stroke-width="1.5"/>
+<g opacity="0.55" fill="none" stroke="#262E20" stroke-width="1.2">
+<path d="M -60 140 C 180 40, 420 220, 680 120 C 920 30, 1080 190, 1320 110"/>
+<path d="M -60 280 C 210 180, 460 360, 740 250 C 980 160, 1110 310, 1320 230"/>
+<path d="M -60 440 C 240 330, 500 510, 790 400 C 1020 310, 1130 460, 1320 390"/>
+<path d="M -60 590 C 260 500, 540 650, 840 550 C 1060 470, 1150 610, 1320 540"/>
+</g>
+<rect x="20" y="16" width="1200" height="64" rx="12" fill="#1E231A" stroke="#2F3829" stroke-width="1.2"/>
+<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#D2FF00"/>
+<text x="40" y="43" class="t-title" font-size="22">01 // S3-HIVE BIO-DISTRIBUTED HARDWARE MESH</text>
+<text x="40" y="64" class="t-sub" font-size="11.5">Stateless S3 REST + iroh QUIC v2 P2P + Device-Aware RS(k,m) across Real Personal Hardware &amp; Offsite Cloud Witness</text>
+<rect x="24" y="98" width="250" height="578" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#D2FF00" stroke-opacity="0.32" stroke-width="1.3" stroke-dasharray="6,5"/>
+<text x="38" y="120" class="t-pill" font-size="10.2" fill="#D2FF00">CLIENTS &amp; NATIVE APPS</text>
 <g transform="translate(74,148)" filter="url(#cardShadow)">
-<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5"/>
+<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4"/>
 <rect x="18" y="6" width="114" height="69" rx="4" fill="url(#screenGrad)"/>
-<rect x="65" y="6" width="20" height="4" rx="2" fill="#0b0d14"/>
-<rect x="24" y="15" width="26" height="53" rx="3" fill="#ffffff" fill-opacity="0.12"/>
-<rect x="55" y="15" width="71" height="20" rx="3" fill="#0071e3" fill-opacity="0.32"/>
-<rect x="55" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<rect x="93" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<circle cx="31" cy="24" r="2.5" fill="#34d399"/>
-<circle cx="31" cy="34" r="2.5" fill="#a78bfa"/>
-<circle cx="31" cy="44" r="2.5" fill="#38bdf8"/>
-<polygon points="10,83 140,83 154,104 -4,104" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5" stroke-linejoin="round"/>
-<polygon points="20,86 130,86 136,95 14,95" fill="#2d3340"/>
-<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#aeb6c4"/>
-<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#8e96a4"/>
+<rect x="65" y="6" width="20" height="4" rx="2" fill="#070806"/>
+<rect x="24" y="15" width="26" height="53" rx="3" fill="#1E231A" stroke="#2F3829" stroke-width="0.8"/>
+<rect x="55" y="15" width="71" height="20" rx="3" fill="#D2FF00" fill-opacity="0.22" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="55" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<rect x="93" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<circle cx="31" cy="24" r="2.3" fill="#D2FF00"/>
+<circle cx="31" cy="34" r="2.3" fill="#B2C73A"/>
+<circle cx="31" cy="44" r="2.3" fill="#F4F4EE"/>
+<polygon points="10,83 140,83 154,104 -4,104" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="20,86 130,86 136,95 14,95" fill="#0D0F0B"/>
+<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#5A6355"/>
+<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#7C8575"/>
 </g>
-<text x="149" y="272" text-anchor="middle" class="t-lbl" font-size="13">Rust GPUI Desktop</text>
-<text x="149" y="288" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">Everyday · Standard · Pro</text>
-<rect x="152" y="135" width="92.8" height="21" rx="10.5" fill="#dbeafe" stroke="#0071e3" stroke-opacity="0.3" stroke-width="1"/>
-<text x="198.4" y="149.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#0071e3">60fps Metal</text>
+<text x="149" y="272" text-anchor="middle" class="t-lbl" font-size="12.5">Rust GPUI Desktop</text>
+<text x="149" y="288" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">macOS · Linux · Windows</text>
+<rect x="148" y="135" width="79.19999999999999" height="21" rx="6" fill="#252E10" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="187.6" y="149.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#D2FF00">60FPS GPU</text>
 <g transform="translate(122,330)" filter="url(#cardShadow)">
-<rect x="0" y="0" width="54" height="100" rx="12" fill="#2c313c" stroke="#64748b" stroke-width="1.8"/>
-<rect x="4" y="4" width="46" height="92" rx="9" fill="#f5f5f7"/>
-<rect x="18" y="8" width="18" height="4.5" rx="2.2" fill="#111827"/>
-<rect x="8" y="18" width="38" height="16" rx="4" fill="#0071e3" fill-opacity="0.16"/>
-<rect x="12" y="24" width="22" height="4" rx="2" fill="#0071e3"/>
-<rect x="8" y="38" width="38" height="14" rx="4" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
-<rect x="8" y="56" width="38" height="14" rx="4" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
-<rect x="8" y="74" width="38" height="12" rx="4" fill="#dcfce7"/>
-<rect x="17" y="90" width="20" height="2.5" rx="1.2" fill="#9ca3af"/>
+<rect x="0" y="0" width="54" height="100" rx="12" fill="#2A3026" stroke="#7C8575" stroke-width="1.6"/>
+<rect x="4" y="4" width="46" height="92" rx="9" fill="#0D0F0B"/>
+<rect x="18" y="8" width="18" height="4.5" rx="2.2" fill="#23291F"/>
+<rect x="8" y="18" width="38" height="16" rx="4" fill="#D2FF00" fill-opacity="0.18" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="12" y="24" width="22" height="4" rx="2" fill="#D2FF00"/>
+<rect x="8" y="38" width="38" height="14" rx="4" fill="#1E231A" stroke="#2F3829" stroke-width="0.9"/>
+<rect x="8" y="56" width="38" height="14" rx="4" fill="#1E231A" stroke="#2F3829" stroke-width="0.9"/>
+<rect x="8" y="74" width="38" height="12" rx="4" fill="#252E10"/>
+<rect x="17" y="90" width="20" height="2.5" rx="1.2" fill="#6E7766"/>
 </g>
-<text x="149" y="447" text-anchor="middle" class="t-lbl" font-size="12.5">iPhone / Android PWA</text>
-<text x="149" y="463" text-anchor="middle" class="t-mono" font-size="10" fill="#6e6e73">ClientOnly · 0 shards</text>
-<rect x="106" y="314" width="72.4" height="21" rx="10.5" fill="#e0f2fe" stroke="#0284c7" stroke-opacity="0.3" stroke-width="1"/>
-<text x="142.2" y="328.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#0284c7">0 Shards</text>
-<g filter="url(#cardShadow)"><rect x="42" y="496" width="214" height="158" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="42" y="496" width="214" height="4" rx="2" fill="#1d1d1f"/></g>
-<text x="56" y="521" class="t-lbl" font-size="12.5" fill="#1d1d1f">Drop-In S3 Clients</text>
-<text x="56" y="541" class="t-mono" font-size="10.0" fill="#374151">• AWS CLI v2 (SigV4)</text>
-<text x="56" y="558" class="t-mono" font-size="10.0" fill="#374151">• Restic snapshots</text>
-<text x="56" y="575" class="t-mono" font-size="10.0" fill="#374151">• Rclone mount/sync</text>
-<text x="56" y="592" class="t-mono" font-size="10.0" fill="#374151">• HTTP Range 206 seek</text>
-<text x="56" y="609" class="t-mono" font-size="10.0" fill="#374151">• Presigned URLs</text>
-<rect x="316" y="98" width="256" height="578" rx="14" fill="#fffdf5" stroke="#b45309" stroke-opacity="0.35" stroke-width="1.5"/>
-<text x="330" y="120" class="t-pill" font-size="11" fill="#b45309" letter-spacing="0.06em">LOCAL S3-HIVE ENGINE</text>
-<g filter="url(#cardShadow)"><rect x="334" y="138" width="220" height="74" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="334" y="138" width="220" height="4" rx="2" fill="#0071e3"/></g>
-<text x="348" y="163" class="t-lbl" font-size="12.5" fill="#0071e3">S3 REST XML &amp; SigV4 Auth</text>
-<text x="348" y="183" class="t-mono" font-size="10.0" fill="#374151">Buckets, Multipart, Range 206</text>
-<g filter="url(#cardShadow)"><rect x="334" y="225" width="220" height="74" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="334" y="225" width="220" height="4" rx="2" fill="#7d4cdb"/></g>
-<text x="348" y="250" class="t-lbl" font-size="12.5" fill="#7d4cdb">AEAD + 3 Privacy Lanes</text>
-<text x="348" y="270" class="t-mono" font-size="10.0" fill="#374151">AES-256-GCM · Argon2id · Sealed</text>
-<g filter="url(#cardShadow)"><rect x="334" y="312" width="220" height="74" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="334" y="312" width="220" height="4" rx="2" fill="#b45309"/></g>
-<text x="348" y="337" class="t-lbl" font-size="12.5" fill="#b45309">4 MiB Striped RS(6,4)</text>
-<text x="348" y="357" class="t-mono" font-size="10.0" fill="#374151">GF(2⁸) Reed-Solomon · BLAKE3</text>
-<g filter="url(#cardShadow)"><rect x="334" y="399" width="220" height="74" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="334" y="399" width="220" height="4" rx="2" fill="#15803d"/></g>
-<text x="348" y="424" class="t-lbl" font-size="12.5" fill="#15803d">ACID redb + L1 Hot Cache</text>
-<text x="348" y="444" class="t-mono" font-size="10.0" fill="#374151">catalog.redb · HLC CRDT merge</text>
-<g filter="url(#cardShadow)"><rect x="334" y="486" width="220" height="74" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="334" y="486" width="220" height="4" rx="2" fill="#dc2626"/></g>
-<text x="348" y="511" class="t-lbl" font-size="12.5" fill="#dc2626">AI Cortex + Immune</text>
-<text x="348" y="531" class="t-mono" font-size="10.0" fill="#374151">UCB1 Bandit · Byzantine Cage</text>
-<g filter="url(#cardShadow)"><rect x="334" y="573" width="220" height="74" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="334" y="573" width="220" height="4" rx="2" fill="#0284c7"/></g>
-<text x="348" y="598" class="t-lbl" font-size="12.5" fill="#0284c7">iroh QUIC v2 &amp; Folder Sync</text>
-<text x="348" y="618" class="t-mono" font-size="10.0" fill="#374151">SH\x02\x00 postcard · 3-way sync</text>
-<rect x="616" y="98" width="600" height="578" rx="14" fill="#f4fdf7" stroke="#15803d" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
-<text x="630" y="120" class="t-pill" font-size="11" fill="#15803d" letter-spacing="0.06em">DECENTRALIZED STORAGE COLONY (REAL MULTI-ZONE HARDWARE)</text>
+<text x="149" y="447" text-anchor="middle" class="t-lbl" font-size="12">iOS &amp; Android</text>
+<text x="149" y="463" text-anchor="middle" class="t-mono" font-size="9.8" fill="#A6AE9D">Embedded Rust Core</text>
+<rect x="106" y="314" width="65.6" height="21" rx="6" fill="#242C14" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="138.8" y="328.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#B2C73A">QR LINK</text>
+<g filter="url(#cardShadow)"><rect x="42" y="496" width="214" height="158" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="42" y="496" width="214" height="3.5" rx="1.8" fill="#F4F4EE"/></g>
+<text x="56" y="521" class="t-lbl" font-size="12.2" fill="#F4F4EE">Drop-In S3 Clients</text>
+<text x="56" y="541" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• AWS CLI v2 (SigV4)</text>
+<text x="56" y="558" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• Restic snapshots</text>
+<text x="56" y="575" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• Rclone mount/sync</text>
+<text x="56" y="592" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• HTTP Range 206 seek</text>
+<text x="56" y="609" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• Presigned URLs</text>
+<rect x="316" y="98" width="256" height="578" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#D2FF00" stroke-opacity="0.32" stroke-width="1.3"/>
+<text x="330" y="120" class="t-pill" font-size="10.2" fill="#D2FF00">LOCAL S3-HIVE ENGINE</text>
+<g filter="url(#cardShadow)"><rect x="334" y="138" width="220" height="74" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="334" y="138" width="220" height="3.5" rx="1.8" fill="#D2FF00"/></g>
+<text x="348" y="163" class="t-lbl" font-size="12.2" fill="#D2FF00">S3 REST XML &amp; SigV4 Auth</text>
+<text x="348" y="183" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Buckets, Multipart, Range 206</text>
+<g filter="url(#cardShadow)"><rect x="334" y="225" width="220" height="74" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="334" y="225" width="220" height="3.5" rx="1.8" fill="#D2FF00"/></g>
+<text x="348" y="250" class="t-lbl" font-size="12.2" fill="#D2FF00">AEAD + 3 Privacy Lanes</text>
+<text x="348" y="270" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">AES-256-GCM · Argon2id · Sealed</text>
+<g filter="url(#cardShadow)"><rect x="334" y="312" width="220" height="74" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="334" y="312" width="220" height="3.5" rx="1.8" fill="#B2C73A"/></g>
+<text x="348" y="337" class="t-lbl" font-size="12.2" fill="#B2C73A">4 MiB Striped RS(6,4)</text>
+<text x="348" y="357" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">GF(2⁸) Reed-Solomon · BLAKE3</text>
+<g filter="url(#cardShadow)"><rect x="334" y="399" width="220" height="74" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="334" y="399" width="220" height="3.5" rx="1.8" fill="#B2C73A"/></g>
+<text x="348" y="424" class="t-lbl" font-size="12.2" fill="#B2C73A">ACID redb + L1 Hot Cache</text>
+<text x="348" y="444" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">catalog.redb · HLC CRDT merge</text>
+<g filter="url(#cardShadow)"><rect x="334" y="486" width="220" height="74" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="334" y="486" width="220" height="3.5" rx="1.8" fill="#FF4D3D"/></g>
+<text x="348" y="511" class="t-lbl" font-size="12.2" fill="#FF4D3D">AI Cortex + Immune</text>
+<text x="348" y="531" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">UCB1 Bandit · Byzantine Cage</text>
+<g filter="url(#cardShadow)"><rect x="334" y="573" width="220" height="74" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="334" y="573" width="220" height="3.5" rx="1.8" fill="#F4F4EE"/></g>
+<text x="348" y="598" class="t-lbl" font-size="12.2" fill="#F4F4EE">iroh QUIC v2 &amp; Folder Sync</text>
+<text x="348" y="618" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">SH\x02\x00 postcard · 3-way sync</text>
+<rect x="616" y="98" width="600" height="578" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#B2C73A" stroke-opacity="0.32" stroke-width="1.3" stroke-dasharray="6,5"/>
+<text x="630" y="120" class="t-pill" font-size="10.2" fill="#B2C73A">DECENTRALIZED STORAGE COLONY (REAL MULTI-ZONE HARDWARE)</text>
 <g transform="translate(676,154)" filter="url(#cardShadow)">
-<polygon points="14,0 116,0 130,18 0,18" fill="#f3f5f8" stroke="#9aa3b2" stroke-width="1.4" stroke-linejoin="round"/>
-<rect x="0" y="18" width="130" height="56" rx="9" fill="url(#aluGrad)" stroke="#8b94a3" stroke-width="1.5"/>
-<line x1="8" y1="20" x2="122" y2="20" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.2"/>
-<rect x="18" y="45" width="12" height="4.5" rx="2" fill="#1e2430"/>
-<rect x="36" y="45" width="12" height="4.5" rx="2" fill="#1e2430"/>
-<rect x="56" y="44.5" width="22" height="5.5" rx="1.5" fill="#1e2430"/>
-<circle cx="110" cy="56" r="3.5" fill="#22c55e"/>
-<circle cx="110" cy="56" r="6" fill="#22c55e" fill-opacity="0.22"/>
-<rect x="14" y="74" width="102" height="8" rx="3" fill="#272c36"/>
+<polygon points="14,0 116,0 130,18 0,18" fill="#5E6759" stroke="#899382" stroke-width="1.3" stroke-linejoin="round"/>
+<rect x="0" y="18" width="130" height="56" rx="9" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4"/>
+<line x1="8" y1="20" x2="122" y2="20" stroke="#F4F4EE" stroke-opacity="0.35" stroke-width="1.1"/>
+<rect x="18" y="45" width="12" height="4.5" rx="2" fill="#0D0F0B"/>
+<rect x="36" y="45" width="12" height="4.5" rx="2" fill="#0D0F0B"/>
+<rect x="56" y="44.5" width="22" height="5.5" rx="1.5" fill="#0D0F0B"/>
+<circle cx="110" cy="56" r="3.5" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="110" cy="56" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="14" y="74" width="102" height="8" rx="3" fill="#0D0F0B"/>
 </g>
-<text x="741" y="253" text-anchor="middle" class="t-lbl" font-size="13">Mac Studio · Zone A</text>
-<text x="741" y="269" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">weight 1.00 · AC · 1.8ms</text>
-<rect x="732" y="140" width="56" height="21" rx="10.5" fill="#dcfce7" stroke="#15803d" stroke-opacity="0.3" stroke-width="1"/>
-<text x="760.0" y="154.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#15803d">Prime</text>
+<text x="741" y="253" text-anchor="middle" class="t-lbl" font-size="12.5">Mac Studio · Zone A</text>
+<text x="741" y="269" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">weight 1.00 · AC · 1.8ms</text>
+<rect x="730" y="140" width="56" height="21" rx="6" fill="#252E10" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="758.0" y="154.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#D2FF00">PRIME</text>
 <g transform="translate(978,146)" filter="url(#cardShadow)">
-<polygon points="10,-10 124,-10 116,0 0,0" fill="#64748b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<polygon points="116,0 124,-10 124,96 116,106" fill="#1e293b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#334155" stroke-width="1.5"/>
-<rect x="10" y="10" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="18" r="1.2" fill="#475569"/>
-<circle cx="59" cy="18" r="1.2" fill="#475569"/>
-<circle cx="66" cy="18" r="1.2" fill="#475569"/>
-<circle cx="73" cy="18" r="1.2" fill="#475569"/>
-<circle cx="100" cy="18" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="18" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="32" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="40" r="1.2" fill="#475569"/>
-<circle cx="59" cy="40" r="1.2" fill="#475569"/>
-<circle cx="66" cy="40" r="1.2" fill="#475569"/>
-<circle cx="73" cy="40" r="1.2" fill="#475569"/>
-<circle cx="100" cy="40" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="40" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="54" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="62" r="1.2" fill="#475569"/>
-<circle cx="59" cy="62" r="1.2" fill="#475569"/>
-<circle cx="66" cy="62" r="1.2" fill="#475569"/>
-<circle cx="73" cy="62" r="1.2" fill="#475569"/>
-<circle cx="100" cy="62" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="62" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="76" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="84" r="1.2" fill="#475569"/>
-<circle cx="59" cy="84" r="1.2" fill="#475569"/>
-<circle cx="66" cy="84" r="1.2" fill="#475569"/>
-<circle cx="73" cy="84" r="1.2" fill="#475569"/>
-<circle cx="100" cy="84" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="84" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+<polygon points="10,-10 124,-10 116,0 0,0" fill="#4A5244" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<polygon points="116,0 124,-10 124,96 116,106" fill="#0D0F0B" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#747E6D" stroke-width="1.4"/>
+<rect x="10" y="10" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="18" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="18" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="32" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="40" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="40" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="54" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="62" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="62" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="76" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="84" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="84" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
 </g>
-<text x="1038" y="269" text-anchor="middle" class="t-lbl" font-size="13">4-Bay Linux NAS · Zone B</text>
-<text x="1038" y="285" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">weight 0.96 · 4×NVMe</text>
-<rect x="1020" y="122" width="72.4" height="21" rx="10.5" fill="#dcfce7" stroke="#15803d" stroke-opacity="0.3" stroke-width="1"/>
-<text x="1056.2" y="136.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#15803d">24/7 LAN</text>
+<text x="1038" y="269" text-anchor="middle" class="t-lbl" font-size="12.5">4-Bay Linux NAS · Zone B</text>
+<text x="1038" y="285" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">weight 0.96 · 4×NVMe</text>
+<rect x="1016" y="122" width="72.4" height="21" rx="6" fill="#252E10" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="1052.2" y="136.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#D2FF00">24/7 LAN</text>
 <g transform="translate(666,344)" filter="url(#cardShadow)">
-<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5"/>
+<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4"/>
 <rect x="18" y="6" width="114" height="69" rx="4" fill="url(#screenGrad)"/>
-<rect x="65" y="6" width="20" height="4" rx="2" fill="#0b0d14"/>
-<rect x="24" y="15" width="26" height="53" rx="3" fill="#ffffff" fill-opacity="0.12"/>
-<rect x="55" y="15" width="71" height="20" rx="3" fill="#15803d" fill-opacity="0.32"/>
-<rect x="55" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<rect x="93" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<circle cx="31" cy="24" r="2.5" fill="#34d399"/>
-<circle cx="31" cy="34" r="2.5" fill="#a78bfa"/>
-<circle cx="31" cy="44" r="2.5" fill="#38bdf8"/>
-<polygon points="10,83 140,83 154,104 -4,104" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5" stroke-linejoin="round"/>
-<polygon points="20,86 130,86 136,95 14,95" fill="#2d3340"/>
-<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#aeb6c4"/>
-<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#8e96a4"/>
+<rect x="65" y="6" width="20" height="4" rx="2" fill="#070806"/>
+<rect x="24" y="15" width="26" height="53" rx="3" fill="#1E231A" stroke="#2F3829" stroke-width="0.8"/>
+<rect x="55" y="15" width="71" height="20" rx="3" fill="#B2C73A" fill-opacity="0.22" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="55" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<rect x="93" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<circle cx="31" cy="24" r="2.3" fill="#D2FF00"/>
+<circle cx="31" cy="34" r="2.3" fill="#B2C73A"/>
+<circle cx="31" cy="44" r="2.3" fill="#F4F4EE"/>
+<polygon points="10,83 140,83 154,104 -4,104" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="20,86 130,86 136,95 14,95" fill="#0D0F0B"/>
+<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#5A6355"/>
+<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#7C8575"/>
 </g>
-<text x="741" y="468" text-anchor="middle" class="t-lbl" font-size="13">MacBook Pro M4 · Zone C</text>
-<text x="741" y="484" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">weight 0.92 · 0.2 yrs</text>
-<rect x="744" y="331" width="99.6" height="21" rx="10.5" fill="#dbeafe" stroke="#0071e3" stroke-opacity="0.3" stroke-width="1"/>
-<text x="793.8" y="345.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#0071e3">Youth Target</text>
+<text x="741" y="468" text-anchor="middle" class="t-lbl" font-size="12.5">MacBook Pro M4 · Zone C</text>
+<text x="741" y="484" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">weight 0.92 · 0.2 yrs</text>
+<rect x="740" y="331" width="99.6" height="21" rx="6" fill="#242C14" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="789.8" y="345.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#B2C73A">YOUTH TARGET</text>
 <g transform="translate(968,368)" filter="url(#cardShadow)">
-<path d="M 34 76 C 14 76 4 64 4 50 C 4 38 14 28 26 27 C 31 11 47 2 66 2 C 87 2 104 14 108 32 C 122 33 134 43 134 56 C 134 68 123 76 108 76 Z" fill="url(#cloudGrad)" stroke="#d97706" stroke-width="1.8"/>
-<rect x="42" y="25" width="54" height="42" rx="7" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
-<path d="M 61 42 V 36 A 8 8 0 0 1 77 36 V 42" fill="none" stroke="#b45309" stroke-width="2.4" stroke-linecap="round"/>
-<rect x="57" y="42" width="24" height="18" rx="4" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.3"/>
-<circle cx="69" cy="50" r="2.2" fill="#ffffff"/>
+<path d="M 30 74 C 12 74 4 63 4 50 C 4 38 14 28 26 27 C 31 12 47 4 66 4 C 87 4 104 15 108 32 C 122 33 134 43 134 55 C 134 67 123 74 108 74 Z" fill="#1E231A" stroke="#B2C73A" stroke-width="1.6"/>
+<rect x="42" y="25" width="54" height="40" rx="7" fill="#0D0F0B" stroke="#D2FF00" stroke-width="1.4"/>
+<path d="M 61 42 V 36 A 8 8 0 0 1 77 36 V 42" fill="none" stroke="#D2FF00" stroke-width="2.2" stroke-linecap="round"/>
+<rect x="57" y="42" width="24" height="17" rx="4" fill="url(#voltShard)" stroke="#182000" stroke-width="1.1"/>
+<circle cx="69" cy="50" r="2.2" fill="#0D0F0B"/>
 </g>
-<text x="1037" y="463" text-anchor="middle" class="t-lbl" font-size="13">S3 Cloud Witness · Offsite</text>
-<text x="1037" y="479" text-anchor="middle" class="t-mono" font-size="10.5" fill="#92400e">B2 / R2 / S3 · .shard only</text>
-<rect x="996" y="352" width="113.2" height="21" rx="10.5" fill="#fef3c7" stroke="#b45309" stroke-opacity="0.3" stroke-width="1"/>
-<text x="1052.6" y="366.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#b45309">Zero-Knowledge</text>
-<g filter="url(#softGlow)"><polygon points="686.2,583.5 686.2,604.5 668.0,615.0 649.8,604.5 649.8,583.5 668.0,573.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="681.1,586.4 681.1,601.6 668.0,609.1 654.9,601.6 654.9,586.4 668.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="668" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D0</text>
-<g filter="url(#softGlow)"><polygon points="741.2,583.5 741.2,604.5 723.0,615.0 704.8,604.5 704.8,583.5 723.0,573.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="736.1,586.4 736.1,601.6 723.0,609.1 709.9,601.6 709.9,586.4 723.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="723" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D1</text>
-<g filter="url(#softGlow)"><polygon points="796.2,583.5 796.2,604.5 778.0,615.0 759.8,604.5 759.8,583.5 778.0,573.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="791.1,586.4 791.1,601.6 778.0,609.1 764.9,601.6 764.9,586.4 778.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="778" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D2</text>
-<g filter="url(#softGlow)"><polygon points="851.2,583.5 851.2,604.5 833.0,615.0 814.8,604.5 814.8,583.5 833.0,573.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="846.1,586.4 846.1,601.6 833.0,609.1 819.9,601.6 819.9,586.4 833.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="833" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D3</text>
-<g filter="url(#softGlow)"><polygon points="906.2,583.5 906.2,604.5 888.0,615.0 869.8,604.5 869.8,583.5 888.0,573.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="901.1,586.4 901.1,601.6 888.0,609.1 874.9,601.6 874.9,586.4 888.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="888" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D4</text>
-<g filter="url(#softGlow)"><polygon points="961.2,583.5 961.2,604.5 943.0,615.0 924.8,604.5 924.8,583.5 943.0,573.0" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.6"/><polygon points="956.1,586.4 956.1,601.6 943.0,609.1 929.9,601.6 929.9,586.4 943.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="943" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">D5</text>
-<g filter="url(#softGlow)"><polygon points="1016.2,583.5 1016.2,604.5 998.0,615.0 979.8,604.5 979.8,583.5 998.0,573.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="1011.1,586.4 1011.1,601.6 998.0,609.1 984.9,601.6 984.9,586.4 998.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="998" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P0</text>
-<g filter="url(#softGlow)"><polygon points="1071.2,583.5 1071.2,604.5 1053.0,615.0 1034.8,604.5 1034.8,583.5 1053.0,573.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="1066.1,586.4 1066.1,601.6 1053.0,609.1 1039.9,601.6 1039.9,586.4 1053.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="1053" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P1</text>
-<g filter="url(#softGlow)"><polygon points="1126.2,583.5 1126.2,604.5 1108.0,615.0 1089.8,604.5 1089.8,583.5 1108.0,573.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="1121.1,586.4 1121.1,601.6 1108.0,609.1 1094.9,601.6 1094.9,586.4 1108.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="1108" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P2</text>
-<g filter="url(#softGlow)"><polygon points="1181.2,583.5 1181.2,604.5 1163.0,615.0 1144.8,604.5 1144.8,583.5 1163.0,573.0" fill="url(#blueShard)" stroke="#1e40af" stroke-width="1.6"/><polygon points="1176.1,586.4 1176.1,601.6 1163.0,609.1 1149.9,601.6 1149.9,586.4 1163.0,578.9" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="1163" y="598" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">P3</text>
-<text x="916" y="644" text-anchor="middle" class="t-mono" font-size="10.2" fill="#475569">RS(6,4) over GF(2⁸): 6 Data + 4 Parity shards · survives ANY 4 simultaneous failures</text>
-<path d="M 232 204 C 276 204, 280 182, 330 182" fill="none" stroke="#0071e3" stroke-width="2.2" marker-end="url(#arrBlue)" stroke-linecap="round"/>
-<rect x="245.5" y="159.0" width="77.0" height="20" rx="10" fill="#ffffff" stroke="#0071e3" stroke-opacity="0.35" stroke-width="1"/>
-<text x="284.0" y="173.0" text-anchor="middle" class="t-mono" font-size="10" fill="#0071e3">GPUI / Web</text>
-<path d="M 182 378 C 254 378, 276 266, 330 266" fill="none" stroke="#0071e3" stroke-width="2.2" marker-end="url(#arrBlue)" stroke-linecap="round"/>
-<rect x="233.5" y="313.0" width="77.0" height="20" rx="10" fill="#ffffff" stroke="#0071e3" stroke-opacity="0.35" stroke-width="1"/>
-<text x="272.0" y="327.0" text-anchor="middle" class="t-mono" font-size="10" fill="#0071e3">PWA + Pass</text>
-<path d="M 258 574 C 292 574, 294 210, 330 210" fill="none" stroke="#475569" stroke-width="2.2" marker-end="url(#arrSlate)" stroke-linecap="round"/>
-<rect x="270.0" y="465.0" width="48.0" height="20" rx="10" fill="#ffffff" stroke="#475569" stroke-opacity="0.35" stroke-width="1"/>
-<text x="294.0" y="479.0" text-anchor="middle" class="t-mono" font-size="10" fill="#475569">SigV4</text>
-<path d="M 556 186 C 612 186, 622 194, 670 194" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
-<rect x="573.5" y="161.0" width="77.0" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-opacity="0.35" stroke-width="1"/>
-<text x="612.0" y="175.0" text-anchor="middle" class="t-mono" font-size="10" fill="#15803d">LAN /_peer</text>
-<path d="M 556 352 C 745 344, 855 248, 972 214" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
-<rect x="831.2" y="281.0" width="89.6" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-opacity="0.35" stroke-width="1"/>
-<text x="876.0" y="295.0" text-anchor="middle" class="t-mono" font-size="10" fill="#15803d">iroh QUIC v2</text>
-<path d="M 556 440 C 606 440, 616 408, 660 408" fill="none" stroke="#0284c7" stroke-width="2.2" marker-end="url(#arrBlue)" stroke-linecap="round"/>
-<rect x="568.4" y="437.0" width="83.3" height="20" rx="10" fill="#ffffff" stroke="#0284c7" stroke-opacity="0.35" stroke-width="1"/>
-<text x="610.0" y="451.0" text-anchor="middle" class="t-mono" font-size="10" fill="#0284c7">X-Hive-Auth</text>
-<path d="M 556 534 C 720 554, 882 512, 964 426" fill="none" stroke="#b45309" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrAmber)" stroke-linecap="round"/>
-<rect x="750.6" y="519.0" width="114.8" height="20" rx="10" fill="#ffffff" stroke="#b45309" stroke-opacity="0.35" stroke-width="1"/>
-<text x="808.0" y="533.0" text-anchor="middle" class="t-mono" font-size="10" fill="#b45309">AWS SigV4 Parity</text>
+<text x="1037" y="461" text-anchor="middle" class="t-lbl" font-size="12.5">S3 Cloud Witness · Offsite</text>
+<text x="1037" y="477" text-anchor="middle" class="t-mono" font-size="10.2" fill="#B2C73A">B2 / R2 / S3 · .shard only</text>
+<rect x="990" y="352" width="113.2" height="21" rx="6" fill="#242C14" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="1046.6" y="366.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#B2C73A">ZERO-KNOWLEDGE</text>
+<g filter="url(#voltGlow)"><polygon points="686.2,583.5 686.2,604.5 668.0,615.0 649.8,604.5 649.8,583.5 668.0,573.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="681.5,586.2 681.5,601.8 668.0,609.5 654.5,601.8 654.5,586.2 668.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="668" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">D0</text>
+<g filter="url(#voltGlow)"><polygon points="741.2,583.5 741.2,604.5 723.0,615.0 704.8,604.5 704.8,583.5 723.0,573.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="736.5,586.2 736.5,601.8 723.0,609.5 709.5,601.8 709.5,586.2 723.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="723" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">D1</text>
+<g filter="url(#voltGlow)"><polygon points="796.2,583.5 796.2,604.5 778.0,615.0 759.8,604.5 759.8,583.5 778.0,573.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="791.5,586.2 791.5,601.8 778.0,609.5 764.5,601.8 764.5,586.2 778.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="778" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">D2</text>
+<g filter="url(#voltGlow)"><polygon points="851.2,583.5 851.2,604.5 833.0,615.0 814.8,604.5 814.8,583.5 833.0,573.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="846.5,586.2 846.5,601.8 833.0,609.5 819.5,601.8 819.5,586.2 833.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="833" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">D3</text>
+<g filter="url(#voltGlow)"><polygon points="906.2,583.5 906.2,604.5 888.0,615.0 869.8,604.5 869.8,583.5 888.0,573.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="901.5,586.2 901.5,601.8 888.0,609.5 874.5,601.8 874.5,586.2 888.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="888" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">D4</text>
+<g filter="url(#voltGlow)"><polygon points="961.2,583.5 961.2,604.5 943.0,615.0 924.8,604.5 924.8,583.5 943.0,573.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="956.5,586.2 956.5,601.8 943.0,609.5 929.5,601.8 929.5,586.2 943.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="943" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">D5</text>
+<g><polygon points="1016.2,583.5 1016.2,604.5 998.0,615.0 979.8,604.5 979.8,583.5 998.0,573.0" fill="url(#oliveShard)" stroke="#B2C73A" stroke-width="1.6"/><polygon points="1011.5,586.2 1011.5,601.8 998.0,609.5 984.5,601.8 984.5,586.2 998.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="998" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#F4F4EE">P0</text>
+<g><polygon points="1071.2,583.5 1071.2,604.5 1053.0,615.0 1034.8,604.5 1034.8,583.5 1053.0,573.0" fill="url(#oliveShard)" stroke="#B2C73A" stroke-width="1.6"/><polygon points="1066.5,586.2 1066.5,601.8 1053.0,609.5 1039.5,601.8 1039.5,586.2 1053.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="1053" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#F4F4EE">P1</text>
+<g><polygon points="1126.2,583.5 1126.2,604.5 1108.0,615.0 1089.8,604.5 1089.8,583.5 1108.0,573.0" fill="url(#oliveShard)" stroke="#B2C73A" stroke-width="1.6"/><polygon points="1121.5,586.2 1121.5,601.8 1108.0,609.5 1094.5,601.8 1094.5,586.2 1108.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="1108" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#F4F4EE">P2</text>
+<g><polygon points="1181.2,583.5 1181.2,604.5 1163.0,615.0 1144.8,604.5 1144.8,583.5 1163.0,573.0" fill="url(#oliveShard)" stroke="#B2C73A" stroke-width="1.6"/><polygon points="1176.5,586.2 1176.5,601.8 1163.0,609.5 1149.5,601.8 1149.5,586.2 1163.0,578.5" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="1163" y="598" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#F4F4EE">P3</text>
+<text x="916" y="644" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">RS(6,4) over GF(2⁸): 6 Data (Volt) + 4 Parity (Olive) · survives ANY 4 simultaneous losses</text>
+<path d="M 232 204 C 276 204, 280 182, 330 182" fill="none" stroke="#D2FF00" stroke-width="2.1" marker-end="url(#arrVolt)" stroke-linecap="round"/>
+<rect x="244.5" y="159.0" width="79.0" height="20" rx="6" fill="#0D0F0B" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="284.0" y="173.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#D2FF00">GPUI / Web</text>
+<path d="M 182 378 C 254 378, 276 266, 330 266" fill="none" stroke="#B2C73A" stroke-width="2.1" marker-end="url(#arrOlive)" stroke-linecap="round"/>
+<rect x="232.5" y="313.0" width="79.0" height="20" rx="6" fill="#0D0F0B" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="272.0" y="327.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#B2C73A">Mobile P2P</text>
+<path d="M 258 574 C 292 574, 294 210, 330 210" fill="none" stroke="#F4F4EE" stroke-width="2.1" marker-end="url(#arrPaper)" stroke-linecap="round"/>
+<rect x="268.0" y="465.0" width="52.0" height="20" rx="6" fill="#0D0F0B" stroke="#F4F4EE" stroke-opacity="0.55" stroke-width="1"/>
+<text x="294.0" y="479.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#F4F4EE">SigV4</text>
+<path d="M 556 186 C 612 186, 622 194, 670 194" fill="none" stroke="#D2FF00" stroke-width="2.1" marker-end="url(#arrVolt)" stroke-linecap="round"/>
+<rect x="572.5" y="161.0" width="79.0" height="20" rx="6" fill="#0D0F0B" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="612.0" y="175.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#D2FF00">LAN /_peer</text>
+<path d="M 556 352 C 745 344, 855 248, 972 214" fill="none" stroke="#D2FF00" stroke-width="2.1" marker-end="url(#arrVolt)" stroke-linecap="round"/>
+<rect x="830.2" y="281.0" width="91.6" height="20" rx="6" fill="#0D0F0B" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="876.0" y="295.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#D2FF00">iroh QUIC v2</text>
+<path d="M 556 440 C 606 440, 616 408, 660 408" fill="none" stroke="#B2C73A" stroke-width="2.1" marker-end="url(#arrOlive)" stroke-linecap="round"/>
+<rect x="567.4" y="437.0" width="85.3" height="20" rx="6" fill="#0D0F0B" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="610.0" y="451.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#B2C73A">X-Hive-Auth</text>
+<path d="M 556 534 C 720 554, 882 512, 964 426" fill="none" stroke="#B2C73A" stroke-width="2.1" stroke-dasharray="6,4" marker-end="url(#arrOlive)" stroke-linecap="round"/>
+<rect x="749.6" y="519.0" width="116.8" height="20" rx="6" fill="#0D0F0B" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="808.0" y="533.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#B2C73A">AWS SigV4 Parity</text>
 </svg>

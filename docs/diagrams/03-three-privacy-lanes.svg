@@ -1,275 +1,276 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 690" width="1240" height="690">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 690" width="1240" height="690" role="img" aria-labelledby="title description">
+<title id="title">03 // THREE STRICT PRIVACY LANES: COMMON · PRIVATE VAULT · LOCAL ONLY</title>
+<desc id="description">Per-file scope isolation enforced cryptographically (distinct keys) and at the ViewerContext API boundary</desc>
 
   <defs>
     <style>
-      .t-title { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #1d1d1f; }
-      .t-sub   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 400; fill: #6e6e73; }
-      .t-lbl   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #1d1d1f; }
-      .t-mono  { font-family: "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
-      .t-pill  { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-weight: 600; }
+      .t-title { font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #F4F4EE; letter-spacing: -0.02em; }
+      .t-sub   { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 400; fill: #A6AE9D; }
+      .t-lbl   { font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #F4F4EE; }
+      .t-mono  { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
+      .t-pill  { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 0.06em; }
     </style>
-    <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="130%">
-      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.09"/>
+    <filter id="cardShadow" x="-12%" y="-12%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.45"/>
     </filter>
-    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#d97706" flood-opacity="0.28"/>
+    <filter id="voltGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#D2FF00" flood-opacity="0.32"/>
     </filter>
-    <linearGradient id="aluGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#f1f3f7"/>
-      <stop offset="50%" stop-color="#dde1e8"/>
-      <stop offset="100%" stop-color="#c3c9d4"/>
+    <filter id="coralGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#FF4D3D" flood-opacity="0.42"/>
+    </filter>
+    <linearGradient id="gunmetalGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5A6355"/>
+      <stop offset="50%" stop-color="#3F463B"/>
+      <stop offset="100%" stop-color="#282E25"/>
     </linearGradient>
-    <linearGradient id="copperGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#e3b087"/>
-      <stop offset="55%" stop-color="#c78352"/>
-      <stop offset="100%" stop-color="#9e5d33"/>
+    <linearGradient id="weatheredGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5B3930"/>
+      <stop offset="100%" stop-color="#2F1A16"/>
     </linearGradient>
     <linearGradient id="nasGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5a6577"/>
-      <stop offset="100%" stop-color="#2e3748"/>
+      <stop offset="0%" stop-color="#3E4539"/>
+      <stop offset="100%" stop-color="#1E231A"/>
     </linearGradient>
     <linearGradient id="screenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1c2438"/>
-      <stop offset="100%" stop-color="#0f1422"/>
+      <stop offset="0%" stop-color="#161B13"/>
+      <stop offset="100%" stop-color="#0B0D09"/>
     </linearGradient>
-    <linearGradient id="amberShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fde68a"/>
-      <stop offset="55%" stop-color="#f59e0b"/>
-      <stop offset="100%" stop-color="#b45309"/>
+    <linearGradient id="voltShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E6FF66"/>
+      <stop offset="60%" stop-color="#D2FF00"/>
+      <stop offset="100%" stop-color="#A8CE00"/>
     </linearGradient>
-    <linearGradient id="blueShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#bfdbfe"/>
-      <stop offset="55%" stop-color="#3b82f6"/>
-      <stop offset="100%" stop-color="#1d4ed8"/>
+    <linearGradient id="oliveShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#384222"/>
+      <stop offset="100%" stop-color="#222818"/>
     </linearGradient>
-    <linearGradient id="violetShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#e9d5ff"/>
-      <stop offset="55%" stop-color="#8b5cf6"/>
-      <stop offset="100%" stop-color="#5b21b6"/>
+    <linearGradient id="vaultShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#293122"/>
+      <stop offset="100%" stop-color="#12160F"/>
     </linearGradient>
-    <linearGradient id="redShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fecaca"/>
-      <stop offset="55%" stop-color="#ef4444"/>
-      <stop offset="100%" stop-color="#991b1b"/>
+    <linearGradient id="coralShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF786B"/>
+      <stop offset="60%" stop-color="#FF4D3D"/>
+      <stop offset="100%" stop-color="#B82217"/>
     </linearGradient>
-    <linearGradient id="cloudGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fffbeb"/>
-      <stop offset="100%" stop-color="#fde68a"/>
-    </linearGradient>
-    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0071e3"/>
+    <marker id="arrVolt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#D2FF00"/>
     </marker>
-    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#b45309"/>
+    <marker id="arrOlive" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#B2C73A"/>
     </marker>
-    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803d"/>
+    <marker id="arrPaper" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#F4F4EE"/>
     </marker>
-    <marker id="arrViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#6d28d9"/>
+    <marker id="arrCoral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#FF4D3D"/>
     </marker>
-    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
-    </marker>
-    <marker id="arrSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#A6AE9D"/>
     </marker>
   </defs>
 
-<rect x="0" y="0" width="1240" height="690" rx="16" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
-<rect x="20" y="16" width="1200" height="64" rx="10" fill="#fbfbfd" stroke="#ebedf2" stroke-width="1"/>
-<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#b83b28"/>
-<text x="40" y="42" class="t-title" font-size="19">3. Three Strict Privacy Lanes: Common vs Private Vault vs Local Only</text>
-<text x="40" y="65" class="t-sub" font-size="12.5">Per-file scope isolation enforced cryptographically (distinct keys) and at the ViewerContext API boundary</text>
-<rect x="24" y="98" width="380" height="570" rx="14" fill="#f3fdf6" stroke="#15803d" stroke-opacity="0.35" stroke-width="1.5"/>
-<text x="38" y="120" class="t-pill" font-size="11" fill="#15803d" letter-spacing="0.06em">LANE 1 · COMMON (SHARED DRIVE)</text>
+<rect x="0" y="0" width="1240" height="690" rx="18" fill="#141811" stroke="#2F3829" stroke-width="1.5"/>
+<g opacity="0.55" fill="none" stroke="#262E20" stroke-width="1.2">
+<path d="M -60 140 C 180 40, 420 220, 680 120 C 920 30, 1080 190, 1320 110"/>
+<path d="M -60 280 C 210 180, 460 360, 740 250 C 980 160, 1110 310, 1320 230"/>
+<path d="M -60 440 C 240 330, 500 510, 790 400 C 1020 310, 1130 460, 1320 390"/>
+<path d="M -60 590 C 260 500, 540 650, 840 550 C 1060 470, 1150 610, 1320 540"/>
+</g>
+<rect x="20" y="16" width="1200" height="64" rx="12" fill="#1E231A" stroke="#2F3829" stroke-width="1.2"/>
+<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#D2FF00"/>
+<text x="40" y="43" class="t-title" font-size="22">03 // THREE STRICT PRIVACY LANES: COMMON · PRIVATE VAULT · LOCAL ONLY</text>
+<text x="40" y="64" class="t-sub" font-size="11.5">Per-file scope isolation enforced cryptographically (distinct keys) and at the ViewerContext API boundary</text>
+<rect x="24" y="98" width="380" height="570" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#B2C73A" stroke-opacity="0.32" stroke-width="1.3"/>
+<text x="38" y="120" class="t-pill" font-size="10.2" fill="#B2C73A">LANE 1 · COMMON (SHARED DRIVE)</text>
 <g transform="translate(48,152)" filter="url(#cardShadow)">
-<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5"/>
+<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4"/>
 <rect x="18" y="6" width="114" height="69" rx="4" fill="url(#screenGrad)"/>
-<rect x="65" y="6" width="20" height="4" rx="2" fill="#0b0d14"/>
-<rect x="24" y="15" width="26" height="53" rx="3" fill="#ffffff" fill-opacity="0.12"/>
-<rect x="55" y="15" width="71" height="20" rx="3" fill="#15803d" fill-opacity="0.32"/>
-<rect x="55" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<rect x="93" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<circle cx="31" cy="24" r="2.5" fill="#34d399"/>
-<circle cx="31" cy="34" r="2.5" fill="#a78bfa"/>
-<circle cx="31" cy="44" r="2.5" fill="#38bdf8"/>
-<polygon points="10,83 140,83 154,104 -4,104" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5" stroke-linejoin="round"/>
-<polygon points="20,86 130,86 136,95 14,95" fill="#2d3340"/>
-<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#aeb6c4"/>
-<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#8e96a4"/>
+<rect x="65" y="6" width="20" height="4" rx="2" fill="#070806"/>
+<rect x="24" y="15" width="26" height="53" rx="3" fill="#1E231A" stroke="#2F3829" stroke-width="0.8"/>
+<rect x="55" y="15" width="71" height="20" rx="3" fill="#B2C73A" fill-opacity="0.22" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="55" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<rect x="93" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<circle cx="31" cy="24" r="2.3" fill="#D2FF00"/>
+<circle cx="31" cy="34" r="2.3" fill="#B2C73A"/>
+<circle cx="31" cy="44" r="2.3" fill="#F4F4EE"/>
+<polygon points="10,83 140,83 154,104 -4,104" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="20,86 130,86 136,95 14,95" fill="#0D0F0B"/>
+<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#5A6355"/>
+<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#7C8575"/>
 </g>
-<text x="123" y="276" text-anchor="middle" class="t-lbl" font-size="13">Colony Member</text>
-<text x="123" y="292" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">Full Read / Write</text>
+<text x="123" y="276" text-anchor="middle" class="t-lbl" font-size="12.5">Colony Member</text>
+<text x="123" y="292" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">Full Read / Write</text>
 <g transform="translate(296,156)" filter="url(#cardShadow)">
-<rect x="0" y="0" width="54" height="100" rx="12" fill="#2c313c" stroke="#64748b" stroke-width="1.8"/>
-<rect x="4" y="4" width="46" height="92" rx="9" fill="#f5f5f7"/>
-<rect x="18" y="8" width="18" height="4.5" rx="2.2" fill="#111827"/>
-<rect x="8" y="18" width="38" height="16" rx="4" fill="#0071e3" fill-opacity="0.16"/>
-<rect x="12" y="24" width="22" height="4" rx="2" fill="#0071e3"/>
-<rect x="8" y="38" width="38" height="14" rx="4" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
-<rect x="8" y="56" width="38" height="14" rx="4" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
-<rect x="8" y="74" width="38" height="12" rx="4" fill="#dcfce7"/>
-<rect x="17" y="90" width="20" height="2.5" rx="1.2" fill="#9ca3af"/>
+<rect x="0" y="0" width="54" height="100" rx="12" fill="#2A3026" stroke="#7C8575" stroke-width="1.6"/>
+<rect x="4" y="4" width="46" height="92" rx="9" fill="#0D0F0B"/>
+<rect x="18" y="8" width="18" height="4.5" rx="2.2" fill="#23291F"/>
+<rect x="8" y="18" width="38" height="16" rx="4" fill="#D2FF00" fill-opacity="0.18" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="12" y="24" width="22" height="4" rx="2" fill="#D2FF00"/>
+<rect x="8" y="38" width="38" height="14" rx="4" fill="#1E231A" stroke="#2F3829" stroke-width="0.9"/>
+<rect x="8" y="56" width="38" height="14" rx="4" fill="#1E231A" stroke="#2F3829" stroke-width="0.9"/>
+<rect x="8" y="74" width="38" height="12" rx="4" fill="#252E10"/>
+<rect x="17" y="90" width="20" height="2.5" rx="1.2" fill="#6E7766"/>
 </g>
-<text x="323" y="273" text-anchor="middle" class="t-lbl" font-size="12.5">Pollinator Guest</text>
-<text x="323" y="289" text-anchor="middle" class="t-mono" font-size="10" fill="#6e6e73">?pass=pol-xxxx</text>
-<rect x="280" y="140" width="79.19999999999999" height="21" rx="10.5" fill="#e0f2fe" stroke="#0284c7" stroke-opacity="0.3" stroke-width="1"/>
-<text x="319.6" y="154.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#0284c7">Revocable</text>
-<path d="M 206 206 L 288 206" fill="none" stroke="#15803d" stroke-width="2.2" marker-start="url(#arrGreen)" marker-end="url(#arrGreen)" stroke-linecap="round"/>
-<rect x="221.1" y="179.0" width="51.8" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-opacity="0.35" stroke-width="1"/>
-<text x="247.0" y="193.0" text-anchor="middle" class="t-mono" font-size="10" fill="#15803d">Common</text>
+<text x="323" y="273" text-anchor="middle" class="t-lbl" font-size="12">Pollinator Guest</text>
+<text x="323" y="289" text-anchor="middle" class="t-mono" font-size="9.8" fill="#A6AE9D">?pass=pol-xxxx</text>
+<rect x="280" y="140" width="79.19999999999999" height="21" rx="6" fill="#242C14" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="319.6" y="154.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#B2C73A">REVOCABLE</text>
+<path d="M 206 206 L 288 206" fill="none" stroke="#B2C73A" stroke-width="2.1" marker-start="url(#arrOlive)" marker-end="url(#arrOlive)" stroke-linecap="round"/>
+<rect x="220.1" y="179.0" width="53.8" height="20" rx="6" fill="#0D0F0B" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="247.0" y="193.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#B2C73A">Common</text>
 <g transform="translate(154,344)" filter="url(#cardShadow)">
-<polygon points="10,-10 124,-10 116,0 0,0" fill="#64748b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<polygon points="116,0 124,-10 124,96 116,106" fill="#1e293b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#334155" stroke-width="1.5"/>
-<rect x="10" y="10" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="18" r="1.2" fill="#475569"/>
-<circle cx="59" cy="18" r="1.2" fill="#475569"/>
-<circle cx="66" cy="18" r="1.2" fill="#475569"/>
-<circle cx="73" cy="18" r="1.2" fill="#475569"/>
-<circle cx="100" cy="18" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="18" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="32" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="40" r="1.2" fill="#475569"/>
-<circle cx="59" cy="40" r="1.2" fill="#475569"/>
-<circle cx="66" cy="40" r="1.2" fill="#475569"/>
-<circle cx="73" cy="40" r="1.2" fill="#475569"/>
-<circle cx="100" cy="40" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="40" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="54" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="62" r="1.2" fill="#475569"/>
-<circle cx="59" cy="62" r="1.2" fill="#475569"/>
-<circle cx="66" cy="62" r="1.2" fill="#475569"/>
-<circle cx="73" cy="62" r="1.2" fill="#475569"/>
-<circle cx="100" cy="62" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="62" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="76" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="84" r="1.2" fill="#475569"/>
-<circle cx="59" cy="84" r="1.2" fill="#475569"/>
-<circle cx="66" cy="84" r="1.2" fill="#475569"/>
-<circle cx="73" cy="84" r="1.2" fill="#475569"/>
-<circle cx="100" cy="84" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="84" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+<polygon points="10,-10 124,-10 116,0 0,0" fill="#4A5244" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<polygon points="116,0 124,-10 124,96 116,106" fill="#0D0F0B" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#747E6D" stroke-width="1.4"/>
+<rect x="10" y="10" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="18" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="18" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="32" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="40" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="40" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="54" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="62" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="62" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="76" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="84" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="84" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
 </g>
-<text x="214" y="467" text-anchor="middle" class="t-lbl" font-size="13">Swarm Peers + Witness</text>
-<text x="214" y="483" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">Encrypted RS(6,4) shards</text>
-<path d="M 124 294 C 124 330, 140 356, 150 368" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
-<g filter="url(#cardShadow)"><rect x="42" y="510" width="344" height="140" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="42" y="510" width="344" height="4" rx="2" fill="#15803d"/></g>
-<text x="56" y="535" class="t-lbl" font-size="12.5" fill="#15803d">Security &amp; Access Rules</text>
-<text x="56" y="555" class="t-mono" font-size="10.0" fill="#374151">Key: Swarm Group Epoch Key (AES-256-GCM)</text>
-<text x="56" y="572" class="t-mono" font-size="10.0" fill="#374151">Readers: Group Members + Active Guests</text>
-<text x="56" y="589" class="t-mono" font-size="10.0" fill="#374151">Revoke: Rotates key_epoch forward</text>
-<text x="56" y="606" class="t-mono" font-size="10.0" fill="#374151">Durability: 11+ Nines across all zones</text>
-<rect x="430" y="98" width="380" height="570" rx="14" fill="#fbf7ff" stroke="#7d4cdb" stroke-opacity="0.35" stroke-width="1.5"/>
-<text x="444" y="120" class="t-pill" font-size="11" fill="#7d4cdb" letter-spacing="0.06em">LANE 2 · PRIVATE VAULT (ZERO-KNOWLEDGE)</text>
+<text x="214" y="467" text-anchor="middle" class="t-lbl" font-size="12.5">Swarm Peers + Witness</text>
+<text x="214" y="483" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">Encrypted RS(6,4) shards</text>
+<path d="M 124 294 C 124 330, 140 356, 150 368" fill="none" stroke="#B2C73A" stroke-width="2.1" marker-end="url(#arrOlive)" stroke-linecap="round"/>
+<g filter="url(#cardShadow)"><rect x="42" y="510" width="344" height="140" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="42" y="510" width="344" height="3.5" rx="1.8" fill="#B2C73A"/></g>
+<text x="56" y="535" class="t-lbl" font-size="12.2" fill="#B2C73A">Security &amp; Access Rules</text>
+<text x="56" y="555" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Key: Swarm Group Epoch Key (AES-256-GCM)</text>
+<text x="56" y="572" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Readers: Group Members + Active Guests</text>
+<text x="56" y="589" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Revoke: Rotates key_epoch forward</text>
+<text x="56" y="606" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Durability: 11+ Nines across all zones</text>
+<rect x="430" y="98" width="380" height="570" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#D2FF00" stroke-opacity="0.32" stroke-width="1.3"/>
+<text x="444" y="120" class="t-pill" font-size="10.2" fill="#D2FF00">LANE 2 · PRIVATE VAULT (ZERO-KNOWLEDGE)</text>
 <g transform="translate(572,148)" filter="url(#cardShadow)">
-<rect x="0" y="0" width="96" height="88" rx="14" fill="#2e1065" stroke="#7d4cdb" stroke-width="2"/>
-<rect x="9" y="9" width="78" height="70" rx="9" fill="#4c1d95" stroke="#a78bfa" stroke-width="1.2"/>
-<rect x="-3" y="18" width="6" height="14" rx="2" fill="#94a3b8"/>
-<rect x="-3" y="56" width="6" height="14" rx="2" fill="#94a3b8"/>
-<circle cx="48" cy="44" r="22" fill="#1e1b4b" stroke="#c4b5fd" stroke-width="2"/>
-<line x1="48" y1="44" x2="63.0" y2="44.0" stroke="#a78bfa" stroke-width="1.5"/>
-<line x1="48" y1="44" x2="58.6" y2="54.6" stroke="#a78bfa" stroke-width="1.5"/>
-<line x1="48" y1="44" x2="48.0" y2="59.0" stroke="#a78bfa" stroke-width="1.5"/>
-<line x1="48" y1="44" x2="37.4" y2="54.6" stroke="#a78bfa" stroke-width="1.5"/>
-<line x1="48" y1="44" x2="33.0" y2="44.0" stroke="#a78bfa" stroke-width="1.5"/>
-<line x1="48" y1="44" x2="37.4" y2="33.4" stroke="#a78bfa" stroke-width="1.5"/>
-<line x1="48" y1="44" x2="48.0" y2="29.0" stroke="#a78bfa" stroke-width="1.5"/>
-<line x1="48" y1="44" x2="58.6" y2="33.4" stroke="#a78bfa" stroke-width="1.5"/>
-<circle cx="48" cy="44" r="8" fill="url(#amberShard)" stroke="#fef3c7" stroke-width="1.2"/>
+<rect x="0" y="0" width="96" height="88" rx="14" fill="#0D0F0B" stroke="#D2FF00" stroke-width="1.8"/>
+<rect x="9" y="9" width="78" height="70" rx="9" fill="#1E231A" stroke="#2F3829" stroke-width="1.2"/>
+<rect x="-3" y="18" width="6" height="14" rx="2" fill="#6E7766"/>
+<rect x="-3" y="56" width="6" height="14" rx="2" fill="#6E7766"/>
+<circle cx="48" cy="44" r="22" fill="#141811" stroke="#D2FF00" stroke-width="2" filter="url(#voltGlow)"/>
+<line x1="48" y1="44" x2="63.0" y2="44.0" stroke="#B2C73A" stroke-width="1.3"/>
+<line x1="48" y1="44" x2="58.6" y2="54.6" stroke="#B2C73A" stroke-width="1.3"/>
+<line x1="48" y1="44" x2="48.0" y2="59.0" stroke="#B2C73A" stroke-width="1.3"/>
+<line x1="48" y1="44" x2="37.4" y2="54.6" stroke="#B2C73A" stroke-width="1.3"/>
+<line x1="48" y1="44" x2="33.0" y2="44.0" stroke="#B2C73A" stroke-width="1.3"/>
+<line x1="48" y1="44" x2="37.4" y2="33.4" stroke="#B2C73A" stroke-width="1.3"/>
+<line x1="48" y1="44" x2="48.0" y2="29.0" stroke="#B2C73A" stroke-width="1.3"/>
+<line x1="48" y1="44" x2="58.6" y2="33.4" stroke="#B2C73A" stroke-width="1.3"/>
+<circle cx="48" cy="44" r="7.5" fill="#D2FF00"/>
 </g>
-<text x="620" y="254" text-anchor="middle" class="t-lbl" font-size="13">Personal 128-bit Vault</text>
-<text x="620" y="270" text-anchor="middle" class="t-mono" font-size="10" fill="#6e6e73">16 words → Argon2id 16 MiB</text>
-<g filter="url(#softGlow)"><polygon points="511.1,325.0 511.1,347.0 492.0,358.0 472.9,347.0 472.9,325.0 492.0,314.0" fill="url(#violetShard)" stroke="#4c1d95" stroke-width="1.6"/><polygon points="505.7,328.1 505.7,343.9 492.0,351.8 478.3,343.9 478.3,328.1 492.0,320.2" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="492" y="340" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">ZK0</text>
-<g filter="url(#softGlow)"><polygon points="596.1,325.0 596.1,347.0 577.0,358.0 557.9,347.0 557.9,325.0 577.0,314.0" fill="url(#violetShard)" stroke="#4c1d95" stroke-width="1.6"/><polygon points="590.7,328.1 590.7,343.9 577.0,351.8 563.3,343.9 563.3,328.1 577.0,320.2" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="577" y="340" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">ZK1</text>
-<g filter="url(#softGlow)"><polygon points="681.1,325.0 681.1,347.0 662.0,358.0 642.9,347.0 642.9,325.0 662.0,314.0" fill="url(#violetShard)" stroke="#4c1d95" stroke-width="1.6"/><polygon points="675.7,328.1 675.7,343.9 662.0,351.8 648.3,343.9 648.3,328.1 662.0,320.2" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="662" y="340" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">ZK2</text>
-<g filter="url(#softGlow)"><polygon points="766.1,325.0 766.1,347.0 747.0,358.0 727.9,347.0 727.9,325.0 747.0,314.0" fill="url(#violetShard)" stroke="#4c1d95" stroke-width="1.6"/><polygon points="760.7,328.1 760.7,343.9 747.0,351.8 733.3,343.9 733.3,328.1 747.0,320.2" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>
-<text x="747" y="340" text-anchor="middle" class="t-mono" font-size="10.5" font-weight="700" fill="#ffffff">ZK3</text>
-<path d="M 620 272 L 540 312" fill="none" stroke="#7d4cdb" stroke-width="2.2" marker-end="url(#arrViolet)" stroke-linecap="round"/>
-<path d="M 620 272 L 700 312" fill="none" stroke="#7d4cdb" stroke-width="2.2" marker-end="url(#arrViolet)" stroke-linecap="round"/>
+<text x="620" y="254" text-anchor="middle" class="t-lbl" font-size="12.5">Personal 128-bit Vault</text>
+<text x="620" y="270" text-anchor="middle" class="t-mono" font-size="9.8" fill="#A6AE9D">16 words → Argon2id 16 MiB</text>
+<g filter="url(#voltGlow)"><polygon points="511.1,325.0 511.1,347.0 492.0,358.0 472.9,347.0 472.9,325.0 492.0,314.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="506.1,327.9 506.1,344.1 492.0,352.3 477.9,344.1 477.9,327.9 492.0,319.7" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="492" y="340" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">ZK0</text>
+<g filter="url(#voltGlow)"><polygon points="596.1,325.0 596.1,347.0 577.0,358.0 557.9,347.0 557.9,325.0 577.0,314.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="591.1,327.9 591.1,344.1 577.0,352.3 562.9,344.1 562.9,327.9 577.0,319.7" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="577" y="340" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">ZK1</text>
+<g filter="url(#voltGlow)"><polygon points="681.1,325.0 681.1,347.0 662.0,358.0 642.9,347.0 642.9,325.0 662.0,314.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="676.1,327.9 676.1,344.1 662.0,352.3 647.9,344.1 647.9,327.9 662.0,319.7" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="662" y="340" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">ZK2</text>
+<g filter="url(#voltGlow)"><polygon points="766.1,325.0 766.1,347.0 747.0,358.0 727.9,347.0 727.9,325.0 747.0,314.0" fill="url(#voltShard)" stroke="#D2FF00" stroke-width="1.6"/><polygon points="761.1,327.9 761.1,344.1 747.0,352.3 732.9,344.1 732.9,327.9 747.0,319.7" fill="none" stroke="#F4F4EE" stroke-opacity="0.28" stroke-width="0.9"/></g>
+<text x="747" y="340" text-anchor="middle" class="t-mono" font-size="10.2" font-weight="700" fill="#182000">ZK3</text>
+<path d="M 620 272 L 540 312" fill="none" stroke="#D2FF00" stroke-width="2.1" marker-end="url(#arrVolt)" stroke-linecap="round"/>
+<path d="M 620 272 L 700 312" fill="none" stroke="#D2FF00" stroke-width="2.1" marker-end="url(#arrVolt)" stroke-linecap="round"/>
 <g transform="translate(560,384)" filter="url(#cardShadow)">
-<polygon points="10,-10 124,-10 116,0 0,0" fill="#64748b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<polygon points="116,0 124,-10 124,96 116,106" fill="#1e293b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#334155" stroke-width="1.5"/>
-<rect x="10" y="10" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="18" r="1.2" fill="#475569"/>
-<circle cx="59" cy="18" r="1.2" fill="#475569"/>
-<circle cx="66" cy="18" r="1.2" fill="#475569"/>
-<circle cx="73" cy="18" r="1.2" fill="#475569"/>
-<circle cx="100" cy="18" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="18" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="32" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="40" r="1.2" fill="#475569"/>
-<circle cx="59" cy="40" r="1.2" fill="#475569"/>
-<circle cx="66" cy="40" r="1.2" fill="#475569"/>
-<circle cx="73" cy="40" r="1.2" fill="#475569"/>
-<circle cx="100" cy="40" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="40" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="54" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="62" r="1.2" fill="#475569"/>
-<circle cx="59" cy="62" r="1.2" fill="#475569"/>
-<circle cx="66" cy="62" r="1.2" fill="#475569"/>
-<circle cx="73" cy="62" r="1.2" fill="#475569"/>
-<circle cx="100" cy="62" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="62" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="76" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="84" r="1.2" fill="#475569"/>
-<circle cx="59" cy="84" r="1.2" fill="#475569"/>
-<circle cx="66" cy="84" r="1.2" fill="#475569"/>
-<circle cx="73" cy="84" r="1.2" fill="#475569"/>
-<circle cx="100" cy="84" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="84" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+<polygon points="10,-10 124,-10 116,0 0,0" fill="#4A5244" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<polygon points="116,0 124,-10 124,96 116,106" fill="#0D0F0B" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#747E6D" stroke-width="1.4"/>
+<rect x="10" y="10" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="18" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="18" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="32" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="40" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="40" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="54" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="62" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="62" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="76" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="84" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="84" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
 </g>
-<text x="620" y="507" text-anchor="middle" class="t-lbl" font-size="13">Peers Host Blind Shards</text>
-<text x="620" y="523" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">Cannot decrypt keys or names</text>
-<g filter="url(#cardShadow)"><rect x="448" y="536" width="344" height="114" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="448" y="536" width="344" height="4" rx="2" fill="#7d4cdb"/></g>
-<text x="462" y="561" class="t-lbl" font-size="12.5" fill="#7d4cdb">Zero-Knowledge Guarantee</text>
-<text x="462" y="581" class="t-mono" font-size="10.0" fill="#374151">Encrypted BEFORE RS sharding on device</text>
-<text x="462" y="598" class="t-mono" font-size="10.0" fill="#374151">Peers store opaque ciphertext only</text>
-<text x="462" y="615" class="t-mono" font-size="10.0" fill="#374151">Guests &amp; Peers see ZERO Private files</text>
-<rect x="836" y="98" width="380" height="570" rx="14" fill="#f2faff" stroke="#0284c7" stroke-opacity="0.35" stroke-width="1.5"/>
-<text x="850" y="120" class="t-pill" font-size="11" fill="#0284c7" letter-spacing="0.06em">LANE 3 · LOCAL ONLY (THIS DEVICE)</text>
+<text x="620" y="507" text-anchor="middle" class="t-lbl" font-size="12.5">Peers Host Blind Shards</text>
+<text x="620" y="523" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">Cannot decrypt keys or names</text>
+<g filter="url(#cardShadow)"><rect x="448" y="536" width="344" height="114" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="448" y="536" width="344" height="3.5" rx="1.8" fill="#D2FF00"/></g>
+<text x="462" y="561" class="t-lbl" font-size="12.2" fill="#D2FF00">Zero-Knowledge Guarantee</text>
+<text x="462" y="581" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Encrypted BEFORE RS sharding on device</text>
+<text x="462" y="598" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Peers store opaque ciphertext only</text>
+<text x="462" y="615" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Guests &amp; Peers see ZERO Private files</text>
+<rect x="836" y="98" width="380" height="570" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#F4F4EE" stroke-opacity="0.32" stroke-width="1.3"/>
+<text x="850" y="120" class="t-pill" font-size="10.2" fill="#F4F4EE">LANE 3 · LOCAL ONLY (THIS DEVICE)</text>
 <g transform="translate(950,160)" filter="url(#cardShadow)">
-<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5"/>
+<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4"/>
 <rect x="18" y="6" width="114" height="69" rx="4" fill="url(#screenGrad)"/>
-<rect x="65" y="6" width="20" height="4" rx="2" fill="#0b0d14"/>
-<rect x="24" y="15" width="26" height="53" rx="3" fill="#ffffff" fill-opacity="0.12"/>
-<rect x="55" y="15" width="71" height="20" rx="3" fill="#0284c7" fill-opacity="0.32"/>
-<rect x="55" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<rect x="93" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<circle cx="31" cy="24" r="2.5" fill="#34d399"/>
-<circle cx="31" cy="34" r="2.5" fill="#a78bfa"/>
-<circle cx="31" cy="44" r="2.5" fill="#38bdf8"/>
-<polygon points="10,83 140,83 154,104 -4,104" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5" stroke-linejoin="round"/>
-<polygon points="20,86 130,86 136,95 14,95" fill="#2d3340"/>
-<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#aeb6c4"/>
-<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#8e96a4"/>
+<rect x="65" y="6" width="20" height="4" rx="2" fill="#070806"/>
+<rect x="24" y="15" width="26" height="53" rx="3" fill="#1E231A" stroke="#2F3829" stroke-width="0.8"/>
+<rect x="55" y="15" width="71" height="20" rx="3" fill="#F4F4EE" fill-opacity="0.22" stroke="#F4F4EE" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="55" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<rect x="93" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<circle cx="31" cy="24" r="2.3" fill="#D2FF00"/>
+<circle cx="31" cy="34" r="2.3" fill="#B2C73A"/>
+<circle cx="31" cy="44" r="2.3" fill="#F4F4EE"/>
+<polygon points="10,83 140,83 154,104 -4,104" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="20,86 130,86 136,95 14,95" fill="#0D0F0B"/>
+<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#5A6355"/>
+<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#7C8575"/>
 </g>
-<text x="1025" y="284" text-anchor="middle" class="t-lbl" font-size="13">This Computer Only</text>
-<text x="1025" y="300" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">0 network egress · Local SSD</text>
-<rect x="1028" y="147" width="86.0" height="21" rx="10.5" fill="#e0f2fe" stroke="#0284c7" stroke-opacity="0.3" stroke-width="1"/>
-<text x="1071.0" y="161.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#0284c7">Local Only</text>
-<rect x="868" y="346" width="316" height="128" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5" stroke-dasharray="6,4"/>
-<text x="1026" y="382" text-anchor="middle" class="t-lbl" font-size="13.5" fill="#dc2626">STRICT NETWORK BOUNDARY</text>
-<text x="1026" y="408" text-anchor="middle" class="t-mono" font-size="11" fill="#7f1d1d">0 shards replicated to LAN or iroh</text>
-<text x="1026" y="428" text-anchor="middle" class="t-mono" font-size="11" fill="#7f1d1d">0 shards sent to Cloud Witness</text>
-<text x="1026" y="448" text-anchor="middle" class="t-mono" font-size="11" fill="#7f1d1d">Excluded from Guest &amp; Peer search</text>
-<g filter="url(#cardShadow)"><rect x="854" y="510" width="344" height="140" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="854" y="510" width="344" height="4" rx="2" fill="#0284c7"/></g>
-<text x="868" y="535" class="t-lbl" font-size="12.5" fill="#0284c7">Ideal Use Cases</text>
-<text x="868" y="555" class="t-mono" font-size="10.0" fill="#374151">Key: Host-bound machine_key.bin (0600)</text>
-<text x="868" y="572" class="t-mono" font-size="10.0" fill="#374151">Readers: Unlocked local user only</text>
-<text x="868" y="589" class="t-mono" font-size="10.0" fill="#374151">Zero bandwidth or peer disk footprint</text>
-<text x="868" y="606" class="t-mono" font-size="10.0" fill="#374151">Ideal for drafts, temp keys, caches</text>
+<text x="1025" y="284" text-anchor="middle" class="t-lbl" font-size="12.5">This Computer Only</text>
+<text x="1025" y="300" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">0 network egress · Local SSD</text>
+<rect x="1024" y="147" width="86.0" height="21" rx="6" fill="#0D0F0B" stroke="#F4F4EE" stroke-opacity="0.55" stroke-width="1"/>
+<text x="1067.0" y="161.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#F4F4EE">LOCAL ONLY</text>
+<rect x="868" y="346" width="316" height="128" rx="12" fill="#2B1412" stroke="#FF4D3D" stroke-width="1.4" stroke-dasharray="6,4"/>
+<text x="1026" y="382" text-anchor="middle" class="t-pill" font-size="12" fill="#FF4D3D">STRICT NETWORK BOUNDARY</text>
+<text x="1026" y="408" text-anchor="middle" class="t-mono" font-size="10.5" fill="#F4F4EE">0 shards replicated to LAN or iroh</text>
+<text x="1026" y="428" text-anchor="middle" class="t-mono" font-size="10.5" fill="#F4F4EE">0 shards sent to Cloud Witness</text>
+<text x="1026" y="448" text-anchor="middle" class="t-mono" font-size="10.5" fill="#F4F4EE">Excluded from Guest &amp; Peer search</text>
+<g filter="url(#cardShadow)"><rect x="854" y="510" width="344" height="140" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="854" y="510" width="344" height="3.5" rx="1.8" fill="#F4F4EE"/></g>
+<text x="868" y="535" class="t-lbl" font-size="12.2" fill="#F4F4EE">Ideal Use Cases</text>
+<text x="868" y="555" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Key: Host-bound machine_key.bin (0600)</text>
+<text x="868" y="572" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Readers: Unlocked local user only</text>
+<text x="868" y="589" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Zero bandwidth or peer disk footprint</text>
+<text x="868" y="606" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Ideal for drafts, temp keys, caches</text>
 </svg>

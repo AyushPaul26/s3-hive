@@ -1,243 +1,244 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680" role="img" aria-labelledby="title description">
+<title id="title">07 // LIVE OS TELEMETRY, YOUTH MIGRATION &amp; CLOUD WITNESS QUORUM</title>
+<desc id="description">Real OS probes steer shards off aging, full, or high-wear drives onto fresh Macs &amp; NAS, plus 24/7 offsite S3 quorum</desc>
 
   <defs>
     <style>
-      .t-title { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #1d1d1f; }
-      .t-sub   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 400; fill: #6e6e73; }
-      .t-lbl   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #1d1d1f; }
-      .t-mono  { font-family: "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
-      .t-pill  { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-weight: 600; }
+      .t-title { font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-weight: 700; fill: #F4F4EE; letter-spacing: -0.02em; }
+      .t-sub   { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 400; fill: #A6AE9D; }
+      .t-lbl   { font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-weight: 600; fill: #F4F4EE; }
+      .t-mono  { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
+      .t-pill  { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 0.06em; }
     </style>
-    <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="130%">
-      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.09"/>
+    <filter id="cardShadow" x="-12%" y="-12%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.45"/>
     </filter>
-    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#d97706" flood-opacity="0.28"/>
+    <filter id="voltGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#D2FF00" flood-opacity="0.32"/>
     </filter>
-    <linearGradient id="aluGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#f1f3f7"/>
-      <stop offset="50%" stop-color="#dde1e8"/>
-      <stop offset="100%" stop-color="#c3c9d4"/>
+    <filter id="coralGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#FF4D3D" flood-opacity="0.42"/>
+    </filter>
+    <linearGradient id="gunmetalGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5A6355"/>
+      <stop offset="50%" stop-color="#3F463B"/>
+      <stop offset="100%" stop-color="#282E25"/>
     </linearGradient>
-    <linearGradient id="copperGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#e3b087"/>
-      <stop offset="55%" stop-color="#c78352"/>
-      <stop offset="100%" stop-color="#9e5d33"/>
+    <linearGradient id="weatheredGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5B3930"/>
+      <stop offset="100%" stop-color="#2F1A16"/>
     </linearGradient>
     <linearGradient id="nasGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5a6577"/>
-      <stop offset="100%" stop-color="#2e3748"/>
+      <stop offset="0%" stop-color="#3E4539"/>
+      <stop offset="100%" stop-color="#1E231A"/>
     </linearGradient>
     <linearGradient id="screenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1c2438"/>
-      <stop offset="100%" stop-color="#0f1422"/>
+      <stop offset="0%" stop-color="#161B13"/>
+      <stop offset="100%" stop-color="#0B0D09"/>
     </linearGradient>
-    <linearGradient id="amberShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fde68a"/>
-      <stop offset="55%" stop-color="#f59e0b"/>
-      <stop offset="100%" stop-color="#b45309"/>
+    <linearGradient id="voltShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E6FF66"/>
+      <stop offset="60%" stop-color="#D2FF00"/>
+      <stop offset="100%" stop-color="#A8CE00"/>
     </linearGradient>
-    <linearGradient id="blueShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#bfdbfe"/>
-      <stop offset="55%" stop-color="#3b82f6"/>
-      <stop offset="100%" stop-color="#1d4ed8"/>
+    <linearGradient id="oliveShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#384222"/>
+      <stop offset="100%" stop-color="#222818"/>
     </linearGradient>
-    <linearGradient id="violetShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#e9d5ff"/>
-      <stop offset="55%" stop-color="#8b5cf6"/>
-      <stop offset="100%" stop-color="#5b21b6"/>
+    <linearGradient id="vaultShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#293122"/>
+      <stop offset="100%" stop-color="#12160F"/>
     </linearGradient>
-    <linearGradient id="redShard" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fecaca"/>
-      <stop offset="55%" stop-color="#ef4444"/>
-      <stop offset="100%" stop-color="#991b1b"/>
+    <linearGradient id="coralShard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF786B"/>
+      <stop offset="60%" stop-color="#FF4D3D"/>
+      <stop offset="100%" stop-color="#B82217"/>
     </linearGradient>
-    <linearGradient id="cloudGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fffbeb"/>
-      <stop offset="100%" stop-color="#fde68a"/>
-    </linearGradient>
-    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0071e3"/>
+    <marker id="arrVolt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#D2FF00"/>
     </marker>
-    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#b45309"/>
+    <marker id="arrOlive" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#B2C73A"/>
     </marker>
-    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803d"/>
+    <marker id="arrPaper" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#F4F4EE"/>
     </marker>
-    <marker id="arrViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#6d28d9"/>
+    <marker id="arrCoral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#FF4D3D"/>
     </marker>
-    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
-    </marker>
-    <marker id="arrSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#A6AE9D"/>
     </marker>
   </defs>
 
-<rect x="0" y="0" width="1240" height="680" rx="16" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
-<rect x="20" y="16" width="1200" height="64" rx="10" fill="#fbfbfd" stroke="#ebedf2" stroke-width="1"/>
-<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#b83b28"/>
-<text x="40" y="42" class="t-title" font-size="19">7. Live OS Hardware Telemetry, Youth Migration &amp; Cloud Witness Quorum</text>
-<text x="40" y="65" class="t-sub" font-size="12.5">Real OS probes steer shards off aging, full, or high-wear drives onto fresh Macs &amp; NAS, plus 24/7 offsite S3 quorum</text>
-<rect x="24" y="98" width="262" height="558" rx="14" fill="#fff9f9" stroke="#dc2626" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
-<text x="38" y="120" class="t-pill" font-size="11" fill="#dc2626" letter-spacing="0.06em">AGING &amp; CLIENTONLY NODES</text>
+<rect x="0" y="0" width="1240" height="680" rx="18" fill="#141811" stroke="#2F3829" stroke-width="1.5"/>
+<g opacity="0.55" fill="none" stroke="#262E20" stroke-width="1.2">
+<path d="M -60 140 C 180 40, 420 220, 680 120 C 920 30, 1080 190, 1320 110"/>
+<path d="M -60 280 C 210 180, 460 360, 740 250 C 980 160, 1110 310, 1320 230"/>
+<path d="M -60 440 C 240 330, 500 510, 790 400 C 1020 310, 1130 460, 1320 390"/>
+<path d="M -60 590 C 260 500, 540 650, 840 550 C 1060 470, 1150 610, 1320 540"/>
+</g>
+<rect x="20" y="16" width="1200" height="64" rx="12" fill="#1E231A" stroke="#2F3829" stroke-width="1.2"/>
+<rect x="20" y="16" width="5" height="64" rx="2.5" fill="#D2FF00"/>
+<text x="40" y="43" class="t-title" font-size="22">07 // LIVE OS TELEMETRY, YOUTH MIGRATION &amp; CLOUD WITNESS QUORUM</text>
+<text x="40" y="64" class="t-sub" font-size="11.5">Real OS probes steer shards off aging, full, or high-wear drives onto fresh Macs &amp; NAS, plus 24/7 offsite S3 quorum</text>
+<rect x="24" y="98" width="262" height="558" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#FF4D3D" stroke-opacity="0.32" stroke-width="1.3" stroke-dasharray="6,5"/>
+<text x="38" y="120" class="t-pill" font-size="10.2" fill="#FF4D3D">AGING &amp; CLIENTONLY NODES</text>
 <g transform="translate(76,152)" filter="url(#cardShadow)">
-<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#copperGrad)" stroke="#8c562c" stroke-width="1.5"/>
-<rect x="18" y="6" width="114" height="69" rx="4" fill="#241913"/>
-<rect x="65" y="6" width="20" height="4" rx="2" fill="#0b0d14"/>
-<rect x="24" y="15" width="26" height="53" rx="3" fill="#ffffff" fill-opacity="0.12"/>
-<rect x="55" y="15" width="71" height="20" rx="3" fill="#0071e3" fill-opacity="0.32"/>
-<rect x="55" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<rect x="93" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<circle cx="31" cy="24" r="2.5" fill="#34d399"/>
-<circle cx="31" cy="34" r="2.5" fill="#a78bfa"/>
-<circle cx="31" cy="44" r="2.5" fill="#38bdf8"/>
-<polygon points="10,83 140,83 154,104 -4,104" fill="url(#copperGrad)" stroke="#8c562c" stroke-width="1.5" stroke-linejoin="round"/>
-<polygon points="20,86 130,86 136,95 14,95" fill="#2d3340"/>
-<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#aeb6c4"/>
-<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#8e96a4"/>
+<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#weatheredGrad)" stroke="#FF4D3D" stroke-width="1.4"/>
+<rect x="18" y="6" width="114" height="69" rx="4" fill="#241614"/>
+<rect x="65" y="6" width="20" height="4" rx="2" fill="#070806"/>
+<rect x="24" y="15" width="26" height="53" rx="3" fill="#1E231A" stroke="#2F3829" stroke-width="0.8"/>
+<rect x="55" y="15" width="71" height="20" rx="3" fill="#D2FF00" fill-opacity="0.22" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="55" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<rect x="93" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<circle cx="31" cy="24" r="2.3" fill="#D2FF00"/>
+<circle cx="31" cy="34" r="2.3" fill="#B2C73A"/>
+<circle cx="31" cy="44" r="2.3" fill="#F4F4EE"/>
+<polygon points="10,83 140,83 154,104 -4,104" fill="url(#weatheredGrad)" stroke="#FF4D3D" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="20,86 130,86 136,95 14,95" fill="#0D0F0B"/>
+<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#5A6355"/>
+<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#FF4D3D"/>
 </g>
-<text x="151" y="276" text-anchor="middle" class="t-lbl" font-size="13">Old MacBook (6.5 yrs)</text>
-<text x="151" y="292" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">SMART 82% · Disk 93%</text>
-<rect x="154" y="139" width="65.6" height="21" rx="10.5" fill="#fee2e2" stroke="#dc2626" stroke-opacity="0.3" stroke-width="1"/>
-<text x="186.8" y="153.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#dc2626">FLAGGED</text>
+<text x="151" y="276" text-anchor="middle" class="t-lbl" font-size="12.5">Old MacBook (6.5 yrs)</text>
+<text x="151" y="292" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">SMART 82% · Disk 93%</text>
+<rect x="150" y="139" width="65.6" height="21" rx="6" fill="#2B1412" stroke="#FF4D3D" stroke-opacity="0.55" stroke-width="1"/>
+<text x="182.8" y="153.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#FF4D3D">FLAGGED</text>
 <g transform="translate(126,360)" filter="url(#cardShadow)">
-<rect x="0" y="0" width="54" height="100" rx="12" fill="#2c313c" stroke="#64748b" stroke-width="1.8"/>
-<rect x="4" y="4" width="46" height="92" rx="9" fill="#f5f5f7"/>
-<rect x="18" y="8" width="18" height="4.5" rx="2.2" fill="#111827"/>
-<rect x="8" y="18" width="38" height="16" rx="4" fill="#0071e3" fill-opacity="0.16"/>
-<rect x="12" y="24" width="22" height="4" rx="2" fill="#0071e3"/>
-<rect x="8" y="38" width="38" height="14" rx="4" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
-<rect x="8" y="56" width="38" height="14" rx="4" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
-<rect x="8" y="74" width="38" height="12" rx="4" fill="#dcfce7"/>
-<rect x="17" y="90" width="20" height="2.5" rx="1.2" fill="#9ca3af"/>
+<rect x="0" y="0" width="54" height="100" rx="12" fill="#2A3026" stroke="#7C8575" stroke-width="1.6"/>
+<rect x="4" y="4" width="46" height="92" rx="9" fill="#0D0F0B"/>
+<rect x="18" y="8" width="18" height="4.5" rx="2.2" fill="#23291F"/>
+<rect x="8" y="18" width="38" height="16" rx="4" fill="#D2FF00" fill-opacity="0.18" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="12" y="24" width="22" height="4" rx="2" fill="#D2FF00"/>
+<rect x="8" y="38" width="38" height="14" rx="4" fill="#1E231A" stroke="#2F3829" stroke-width="0.9"/>
+<rect x="8" y="56" width="38" height="14" rx="4" fill="#1E231A" stroke="#2F3829" stroke-width="0.9"/>
+<rect x="8" y="74" width="38" height="12" rx="4" fill="#252E10"/>
+<rect x="17" y="90" width="20" height="2.5" rx="1.2" fill="#6E7766"/>
 </g>
-<text x="153" y="477" text-anchor="middle" class="t-lbl" font-size="12.5">Mom's iPhone 16</text>
-<text x="153" y="493" text-anchor="middle" class="t-mono" font-size="10" fill="#6e6e73">ClientOnly · 0 shards</text>
-<rect x="110" y="344" width="99.6" height="21" rx="10.5" fill="#e0f2fe" stroke="#0284c7" stroke-opacity="0.3" stroke-width="1"/>
-<text x="159.8" y="358.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#0284c7">Battery Safe</text>
-<g filter="url(#cardShadow)"><rect x="42" y="524" width="226" height="114" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="42" y="524" width="226" height="4" rx="2" fill="#0284c7"/></g>
-<text x="56" y="549" class="t-lbl" font-size="12.5" fill="#0284c7">Why Protect Phones?</text>
-<text x="56" y="569" class="t-mono" font-size="10.0" fill="#374151">StorageRole::ClientOnly</text>
-<text x="56" y="586" class="t-mono" font-size="10.0" fill="#374151">Zero background shard churn</text>
-<text x="56" y="603" class="t-mono" font-size="10.0" fill="#374151">Preserves mobile battery/SSD</text>
-<text x="56" y="620" class="t-mono" font-size="10.0" fill="#374151">Full upload &amp; browse access</text>
-<rect x="316" y="98" width="314" height="558" rx="14" fill="#fffdf5" stroke="#b45309" stroke-opacity="0.35" stroke-width="1.5"/>
-<text x="330" y="120" class="t-pill" font-size="11" fill="#b45309" letter-spacing="0.06em">TELEMETRY &amp; WEIGHT SCORER</text>
-<g filter="url(#cardShadow)"><rect x="336" y="140" width="274" height="180" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="336" y="140" width="274" height="4" rx="2" fill="#b45309"/></g>
-<text x="350" y="165" class="t-lbl" font-size="12.5" fill="#b45309">Live OS Hardware Probes (30s)</text>
-<text x="350" y="185" class="t-mono" font-size="10.0" fill="#374151">Disk: df -k on data_dir</text>
-<text x="350" y="202" class="t-mono" font-size="10.0" fill="#374151">  disk_used &gt;= 90% ⇒ drain off</text>
-<text x="350" y="219" class="t-mono" font-size="10.0" fill="#374151">Power: pmset -g batt (macOS)</text>
-<text x="350" y="236" class="t-mono" font-size="10.0" fill="#374151">       /sys/class/power_supply</text>
-<text x="350" y="253" class="t-mono" font-size="10.0" fill="#374151">Uptime: kern.boottime / /proc</text>
-<text x="350" y="270" class="t-mono" font-size="10.0" fill="#374151">NVMe Wear: SMART &gt;= 75% ⇒ flag</text>
-<text x="350" y="287" class="t-mono" font-size="10.0" fill="#374151">Network: heartbeat_ok / total</text>
-<g filter="url(#cardShadow)"><rect x="336" y="340" width="274" height="152" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="336" y="340" width="274" height="4" rx="2" fill="#7d4cdb"/></g>
-<text x="350" y="365" class="t-lbl" font-size="12.5" fill="#7d4cdb">Honest Effective Durability</text>
-<text x="350" y="385" class="t-mono" font-size="10.0" fill="#374151">IID Markov: 15.9 nines (ideal)</text>
-<text x="350" y="402" class="t-mono" font-size="10.0" fill="#374151">Effective Durability penalizes:</text>
-<text x="350" y="419" class="t-mono" font-size="10.0" fill="#374151">• Single home power/Wi-Fi zone</text>
-<text x="350" y="436" class="t-mono" font-size="10.0" fill="#374151">• Sleeping laptops (Poisson-Bin)</text>
-<text x="350" y="453" class="t-mono" font-size="10.0" fill="#374151">• Emits quorum_warning until</text>
-<text x="350" y="470" class="t-mono" font-size="10.0" fill="#374151">  offsite Cloud Witness attached</text>
-<g filter="url(#cardShadow)"><rect x="336" y="512" width="274" height="126" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="336" y="512" width="274" height="4" rx="2" fill="#15803d"/></g>
-<text x="350" y="537" class="t-lbl" font-size="12.5" fill="#15803d">Autonomous Youth Migration</text>
-<text x="350" y="557" class="t-mono" font-size="10.0" fill="#374151">POST /_fly/nodes/migrate-youth</text>
-<text x="350" y="574" class="t-mono" font-size="10.0" fill="#374151">Copies shards from aging/full</text>
-<text x="350" y="591" class="t-mono" font-size="10.0" fill="#374151">drives → newer high-weight Macs</text>
-<text x="350" y="608" class="t-mono" font-size="10.0" fill="#374151">Paced by LEDBAT repair budget</text>
-<rect x="660" y="98" width="556" height="558" rx="14" fill="#f4fdf7" stroke="#15803d" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6,5"/>
-<text x="674" y="120" class="t-pill" font-size="11" fill="#15803d" letter-spacing="0.06em">PRIME STORAGE TARGETS + OFFSITE QUORUM</text>
+<text x="153" y="477" text-anchor="middle" class="t-lbl" font-size="12">Mobile Peer</text>
+<text x="153" y="493" text-anchor="middle" class="t-mono" font-size="9.8" fill="#A6AE9D">ClientOnly · 0 shards</text>
+<rect x="110" y="344" width="99.6" height="21" rx="6" fill="#242C14" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="159.8" y="358.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#B2C73A">BATTERY SAFE</text>
+<g filter="url(#cardShadow)"><rect x="42" y="524" width="226" height="114" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="42" y="524" width="226" height="3.5" rx="1.8" fill="#B2C73A"/></g>
+<text x="56" y="549" class="t-lbl" font-size="12.2" fill="#B2C73A">Why Protect Phones?</text>
+<text x="56" y="569" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">StorageRole::ClientOnly</text>
+<text x="56" y="586" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Zero background shard churn</text>
+<text x="56" y="603" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Preserves mobile battery/SSD</text>
+<text x="56" y="620" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Full upload &amp; browse access</text>
+<rect x="316" y="98" width="314" height="558" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#D2FF00" stroke-opacity="0.32" stroke-width="1.3"/>
+<text x="330" y="120" class="t-pill" font-size="10.2" fill="#D2FF00">TELEMETRY &amp; WEIGHT SCORER</text>
+<g filter="url(#cardShadow)"><rect x="336" y="140" width="274" height="180" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="336" y="140" width="274" height="3.5" rx="1.8" fill="#D2FF00"/></g>
+<text x="350" y="165" class="t-lbl" font-size="12.2" fill="#D2FF00">Live OS Hardware Probes (30s)</text>
+<text x="350" y="185" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Disk: df -k on data_dir</text>
+<text x="350" y="202" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">  disk_used &gt;= 90% ⇒ drain off</text>
+<text x="350" y="219" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Power: pmset -g batt (macOS)</text>
+<text x="350" y="236" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">       /sys/class/power_supply</text>
+<text x="350" y="253" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Uptime: kern.boottime / /proc</text>
+<text x="350" y="270" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">NVMe Wear: SMART &gt;= 75% ⇒ flag</text>
+<text x="350" y="287" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Network: heartbeat_ok / total</text>
+<g filter="url(#cardShadow)"><rect x="336" y="340" width="274" height="152" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="336" y="340" width="274" height="3.5" rx="1.8" fill="#B2C73A"/></g>
+<text x="350" y="365" class="t-lbl" font-size="12.2" fill="#B2C73A">Honest Effective Durability</text>
+<text x="350" y="385" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">IID Markov: 15.9 nines (ideal)</text>
+<text x="350" y="402" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Effective Durability penalizes:</text>
+<text x="350" y="419" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• Single home power/Wi-Fi zone</text>
+<text x="350" y="436" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• Sleeping laptops (Poisson-Bin)</text>
+<text x="350" y="453" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">• Emits quorum_warning until</text>
+<text x="350" y="470" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">  offsite Cloud Witness attached</text>
+<g filter="url(#cardShadow)"><rect x="336" y="512" width="274" height="126" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="336" y="512" width="274" height="3.5" rx="1.8" fill="#D2FF00"/></g>
+<text x="350" y="537" class="t-lbl" font-size="12.2" fill="#D2FF00">Autonomous Youth Migration</text>
+<text x="350" y="557" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">POST /_fly/nodes/migrate-youth</text>
+<text x="350" y="574" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Copies shards from aging/full</text>
+<text x="350" y="591" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">drives → newer high-weight Macs</text>
+<text x="350" y="608" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Paced by LEDBAT repair budget</text>
+<rect x="660" y="98" width="556" height="558" rx="14" fill="#1E231A" fill-opacity="0.72" stroke="#D2FF00" stroke-opacity="0.32" stroke-width="1.3" stroke-dasharray="6,5"/>
+<text x="674" y="120" class="t-pill" font-size="10.2" fill="#D2FF00">PRIME STORAGE TARGETS + OFFSITE QUORUM</text>
 <g transform="translate(704,152)" filter="url(#cardShadow)">
-<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5"/>
+<rect x="12" y="0" width="126" height="82" rx="8" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4"/>
 <rect x="18" y="6" width="114" height="69" rx="4" fill="url(#screenGrad)"/>
-<rect x="65" y="6" width="20" height="4" rx="2" fill="#0b0d14"/>
-<rect x="24" y="15" width="26" height="53" rx="3" fill="#ffffff" fill-opacity="0.12"/>
-<rect x="55" y="15" width="71" height="20" rx="3" fill="#15803d" fill-opacity="0.32"/>
-<rect x="55" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<rect x="93" y="39" width="33" height="29" rx="3" fill="#ffffff" fill-opacity="0.10"/>
-<circle cx="31" cy="24" r="2.5" fill="#34d399"/>
-<circle cx="31" cy="34" r="2.5" fill="#a78bfa"/>
-<circle cx="31" cy="44" r="2.5" fill="#38bdf8"/>
-<polygon points="10,83 140,83 154,104 -4,104" fill="url(#aluGrad)" stroke="#8e96a4" stroke-width="1.5" stroke-linejoin="round"/>
-<polygon points="20,86 130,86 136,95 14,95" fill="#2d3340"/>
-<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#aeb6c4"/>
-<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#8e96a4"/>
+<rect x="65" y="6" width="20" height="4" rx="2" fill="#070806"/>
+<rect x="24" y="15" width="26" height="53" rx="3" fill="#1E231A" stroke="#2F3829" stroke-width="0.8"/>
+<rect x="55" y="15" width="71" height="20" rx="3" fill="#D2FF00" fill-opacity="0.22" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="0.8"/>
+<rect x="55" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<rect x="93" y="39" width="33" height="29" rx="3" fill="#1E231A"/>
+<circle cx="31" cy="24" r="2.3" fill="#D2FF00"/>
+<circle cx="31" cy="34" r="2.3" fill="#B2C73A"/>
+<circle cx="31" cy="44" r="2.3" fill="#F4F4EE"/>
+<polygon points="10,83 140,83 154,104 -4,104" fill="url(#gunmetalGrad)" stroke="#7C8575" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="20,86 130,86 136,95 14,95" fill="#0D0F0B"/>
+<rect x="60" y="97" width="30" height="5" rx="1.5" fill="#5A6355"/>
+<rect x="-4" y="104" width="158" height="3.5" rx="1.8" fill="#7C8575"/>
 </g>
-<text x="779" y="276" text-anchor="middle" class="t-lbl" font-size="13">New MacBook Pro M4</text>
-<text x="779" y="292" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">0.2 yrs · Weight 0.94</text>
-<rect x="782" y="139" width="99.6" height="21" rx="10.5" fill="#dcfce7" stroke="#15803d" stroke-opacity="0.3" stroke-width="1"/>
-<text x="831.8" y="153.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#15803d">YOUTH TARGET</text>
+<text x="779" y="276" text-anchor="middle" class="t-lbl" font-size="12.5">New MacBook Pro M4</text>
+<text x="779" y="292" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">0.2 yrs · Weight 0.94</text>
+<rect x="778" y="139" width="99.6" height="21" rx="6" fill="#252E10" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="827.8" y="153.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#D2FF00">YOUTH TARGET</text>
 <g transform="translate(996,146)" filter="url(#cardShadow)">
-<polygon points="10,-10 124,-10 116,0 0,0" fill="#64748b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<polygon points="116,0 124,-10 124,96 116,106" fill="#1e293b" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
-<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#334155" stroke-width="1.5"/>
-<rect x="10" y="10" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="18" r="1.2" fill="#475569"/>
-<circle cx="59" cy="18" r="1.2" fill="#475569"/>
-<circle cx="66" cy="18" r="1.2" fill="#475569"/>
-<circle cx="73" cy="18" r="1.2" fill="#475569"/>
-<circle cx="100" cy="18" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="18" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="32" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="40" r="1.2" fill="#475569"/>
-<circle cx="59" cy="40" r="1.2" fill="#475569"/>
-<circle cx="66" cy="40" r="1.2" fill="#475569"/>
-<circle cx="73" cy="40" r="1.2" fill="#475569"/>
-<circle cx="100" cy="40" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="40" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="54" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="62" r="1.2" fill="#475569"/>
-<circle cx="59" cy="62" r="1.2" fill="#475569"/>
-<circle cx="66" cy="62" r="1.2" fill="#475569"/>
-<circle cx="73" cy="62" r="1.2" fill="#475569"/>
-<circle cx="100" cy="62" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="62" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
-<rect x="10" y="76" width="78" height="16" rx="3" fill="#111827" stroke="#64748b" stroke-width="1.2"/>
-<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#334155"/>
-<circle cx="52" cy="84" r="1.2" fill="#475569"/>
-<circle cx="59" cy="84" r="1.2" fill="#475569"/>
-<circle cx="66" cy="84" r="1.2" fill="#475569"/>
-<circle cx="73" cy="84" r="1.2" fill="#475569"/>
-<circle cx="100" cy="84" r="3.5" fill="#22c55e"/>
-<circle cx="100" cy="84" r="6.5" fill="#22c55e" fill-opacity="0.24"/>
+<polygon points="10,-10 124,-10 116,0 0,0" fill="#4A5244" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<polygon points="116,0 124,-10 124,96 116,106" fill="#0D0F0B" stroke="#6E7766" stroke-width="1.1" stroke-linejoin="round"/>
+<rect x="0" y="0" width="116" height="106" rx="7" fill="url(#nasGrad)" stroke="#747E6D" stroke-width="1.4"/>
+<rect x="10" y="10" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="15" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="18" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="18" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="18" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="32" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="37" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="40" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="40" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="40" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="54" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="59" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="62" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="62" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="62" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
+<rect x="10" y="76" width="78" height="16" rx="3" fill="#0D0F0B" stroke="#4A5244" stroke-width="1.2"/>
+<rect x="16" y="81" width="24" height="6" rx="1.5" fill="#2A3125"/>
+<circle cx="52" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="59" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="66" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="73" cy="84" r="1.2" fill="#4E5847"/>
+<circle cx="100" cy="84" r="3.4" fill="#D2FF00" filter="url(#voltGlow)"/>
+<circle cx="100" cy="84" r="6.5" fill="#D2FF00" fill-opacity="0.22"/>
 </g>
-<text x="1056" y="269" text-anchor="middle" class="t-lbl" font-size="13">Home 4-Bay NAS</text>
-<text x="1056" y="285" text-anchor="middle" class="t-mono" font-size="10.5" fill="#6e6e73">AC Power · Weight 0.98</text>
-<rect x="1038" y="122" width="86.0" height="21" rx="10.5" fill="#dcfce7" stroke="#15803d" stroke-opacity="0.3" stroke-width="1"/>
-<text x="1081.0" y="136.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#15803d">PRIME HOST</text>
+<text x="1056" y="269" text-anchor="middle" class="t-lbl" font-size="12.5">Home 4-Bay NAS</text>
+<text x="1056" y="285" text-anchor="middle" class="t-mono" font-size="10.2" fill="#A6AE9D">AC Power · Weight 0.98</text>
+<rect x="1034" y="122" width="86.0" height="21" rx="6" fill="#252E10" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="1077.0" y="136.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#D2FF00">PRIME HOST</text>
 <g transform="translate(864,386)" filter="url(#cardShadow)">
-<path d="M 34 76 C 14 76 4 64 4 50 C 4 38 14 28 26 27 C 31 11 47 2 66 2 C 87 2 104 14 108 32 C 122 33 134 43 134 56 C 134 68 123 76 108 76 Z" fill="url(#cloudGrad)" stroke="#d97706" stroke-width="1.8"/>
-<rect x="42" y="25" width="54" height="42" rx="7" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
-<path d="M 61 42 V 36 A 8 8 0 0 1 77 36 V 42" fill="none" stroke="#b45309" stroke-width="2.4" stroke-linecap="round"/>
-<rect x="57" y="42" width="24" height="18" rx="4" fill="url(#amberShard)" stroke="#92400e" stroke-width="1.3"/>
-<circle cx="69" cy="50" r="2.2" fill="#ffffff"/>
+<path d="M 30 74 C 12 74 4 63 4 50 C 4 38 14 28 26 27 C 31 12 47 4 66 4 C 87 4 104 15 108 32 C 122 33 134 43 134 55 C 134 67 123 74 108 74 Z" fill="#1E231A" stroke="#B2C73A" stroke-width="1.6"/>
+<rect x="42" y="25" width="54" height="40" rx="7" fill="#0D0F0B" stroke="#D2FF00" stroke-width="1.4"/>
+<path d="M 61 42 V 36 A 8 8 0 0 1 77 36 V 42" fill="none" stroke="#D2FF00" stroke-width="2.2" stroke-linecap="round"/>
+<rect x="57" y="42" width="24" height="17" rx="4" fill="url(#voltShard)" stroke="#182000" stroke-width="1.1"/>
+<circle cx="69" cy="50" r="2.2" fill="#0D0F0B"/>
 </g>
-<text x="933" y="481" text-anchor="middle" class="t-lbl" font-size="13">Encrypted S3 Cloud Witness</text>
-<text x="933" y="497" text-anchor="middle" class="t-mono" font-size="10.5" fill="#92400e">Backblaze B2 / R2 / AWS S3 / MinIO</text>
-<rect x="892" y="370" width="120.0" height="21" rx="10.5" fill="#fef3c7" stroke="#b45309" stroke-opacity="0.3" stroke-width="1"/>
-<text x="952.0" y="384.5" text-anchor="middle" class="t-pill" font-size="10.5" fill="#b45309">+1 Offsite Zone</text>
-<g filter="url(#cardShadow)"><rect x="696" y="526" width="486" height="112" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/><rect x="696" y="526" width="486" height="4" rx="2" fill="#b45309"/></g>
-<text x="710" y="551" class="t-lbl" font-size="12.5" fill="#b45309">Sleeping-Laptop Quorum Solved</text>
-<text x="710" y="571" class="t-mono" font-size="10.0" fill="#374151">When laptops close lids at night, NAS + Cloud Witness keep quorum alive.</text>
-<text x="710" y="588" class="t-mono" font-size="10.0" fill="#374151">Witness stores ONLY opaque encrypted .shard files signed with AWS SigV4.</text>
-<text x="710" y="605" class="t-mono" font-size="10.0" fill="#374151">Cloud provider NEVER sees filenames, bucket catalogs, or decryption keys.</text>
-<path d="M 232 212 L 332 212" fill="none" stroke="#dc2626" stroke-width="2.2" marker-end="url(#arrRed)" stroke-linecap="round"/>
-<rect x="248.7" y="185.0" width="70.7" height="20" rx="10" fill="#ffffff" stroke="#dc2626" stroke-opacity="0.35" stroke-width="1"/>
-<text x="284.0" y="199.0" text-anchor="middle" class="t-mono" font-size="10" fill="#dc2626">Telemetry</text>
-<path d="M 614 218 L 698 212" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
-<rect x="627.0" y="187.0" width="58.1" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-opacity="0.35" stroke-width="1"/>
-<text x="656.0" y="201.0" text-anchor="middle" class="t-mono" font-size="10" fill="#15803d">Migrate</text>
-<path d="M 614 252 C 760 278, 864 234, 990 212" fill="none" stroke="#15803d" stroke-width="2.2" marker-end="url(#arrGreen)" stroke-linecap="round"/>
-<rect x="809.8" y="257.0" width="108.5" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-opacity="0.35" stroke-width="1"/>
-<text x="864.0" y="271.0" text-anchor="middle" class="t-mono" font-size="10" fill="#15803d">Prime Placement</text>
-<path d="M 614 418 C 724 418, 766 436, 860 436" fill="none" stroke="#b45309" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrAmber)" stroke-linecap="round"/>
-<rect x="674.0" y="393.0" width="140.0" height="20" rx="10" fill="#ffffff" stroke="#b45309" stroke-opacity="0.35" stroke-width="1"/>
-<text x="744.0" y="407.0" text-anchor="middle" class="t-mono" font-size="10" fill="#b45309">SigV4 Offsite Parity</text>
+<text x="933" y="479" text-anchor="middle" class="t-lbl" font-size="12.5">Encrypted S3 Cloud Witness</text>
+<text x="933" y="495" text-anchor="middle" class="t-mono" font-size="10.2" fill="#B2C73A">Backblaze B2 / R2 / AWS S3 / MinIO</text>
+<rect x="886" y="370" width="120.0" height="21" rx="6" fill="#242C14" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="946.0" y="384.5" text-anchor="middle" class="t-pill" font-size="9.8" fill="#B2C73A">+1 OFFSITE ZONE</text>
+<g filter="url(#cardShadow)"><rect x="696" y="526" width="486" height="112" rx="12" fill="#0D0F0B" stroke="#2F3829" stroke-width="1.2"/><rect x="696" y="526" width="486" height="3.5" rx="1.8" fill="#B2C73A"/></g>
+<text x="710" y="551" class="t-lbl" font-size="12.2" fill="#B2C73A">Sleeping-Laptop Quorum Solved</text>
+<text x="710" y="571" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">When laptops close lids at night, NAS + Cloud Witness keep quorum alive.</text>
+<text x="710" y="588" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Witness stores ONLY opaque encrypted .shard files signed with AWS SigV4.</text>
+<text x="710" y="605" class="t-mono" font-size="9.9" fill="#F4F4EE" fill-opacity="0.88">Cloud provider NEVER sees filenames, bucket catalogs, or decryption keys.</text>
+<path d="M 232 212 L 332 212" fill="none" stroke="#FF4D3D" stroke-width="2.1" marker-end="url(#arrCoral)" stroke-linecap="round"/>
+<rect x="247.7" y="185.0" width="72.7" height="20" rx="6" fill="#0D0F0B" stroke="#FF4D3D" stroke-opacity="0.55" stroke-width="1"/>
+<text x="284.0" y="199.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#FF4D3D">Telemetry</text>
+<path d="M 614 218 L 698 212" fill="none" stroke="#D2FF00" stroke-width="2.1" marker-end="url(#arrVolt)" stroke-linecap="round"/>
+<rect x="626.0" y="187.0" width="60.1" height="20" rx="6" fill="#0D0F0B" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="656.0" y="201.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#D2FF00">Migrate</text>
+<path d="M 614 252 C 654 252, 659 319, 711 319 H 933 C 969 319, 961 212, 990 212" fill="none" stroke="#D2FF00" stroke-width="2.1" marker-end="url(#arrVolt)" stroke-linecap="round"/>
+<rect x="826.8" y="318.0" width="110.5" height="20" rx="6" fill="#0D0F0B" stroke="#D2FF00" stroke-opacity="0.55" stroke-width="1"/>
+<text x="882.0" y="332.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#D2FF00">Prime Placement</text>
+<path d="M 614 418 C 724 418, 766 436, 860 436" fill="none" stroke="#B2C73A" stroke-width="2.1" stroke-dasharray="6,4" marker-end="url(#arrOlive)" stroke-linecap="round"/>
+<rect x="673.0" y="393.0" width="142.0" height="20" rx="6" fill="#0D0F0B" stroke="#B2C73A" stroke-opacity="0.55" stroke-width="1"/>
+<text x="744.0" y="407.0" text-anchor="middle" class="t-mono" font-size="9.8" fill="#B2C73A">SigV4 Offsite Parity</text>
 </svg>

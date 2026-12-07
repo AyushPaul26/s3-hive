@@ -7,7 +7,7 @@
   <meta name="description" content="Pool the Macs, Linux machines, Windows PCs, iPhones, Android phones, and NAS drives you already own into a self-healing, zero-knowledge S3-compatible storage swarm." />
   <meta property="og:title" content="S3-Hive | Own Your Cloud. No Central Boss." />
   <meta property="og:description" content="Leaderless, zero-knowledge, S3-compatible storage swarm with native macOS, Linux, Windows, iOS, and Android apps in pure Rust." />
-  <meta property="og:image" content="book/assets/plate_hardware_swarm.jpg" />
+  <meta property="og:image" content="https://samarthmahendraneu.github.io/s3-hive/assets/editorial/hardware-mesh.jpg" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231E231A'/%3E%3Cpolygon points='32,8 52,20 52,44 32,56 12,44 12,20' fill='none' stroke='%23D2FF00' stroke-width='4.5' stroke-linejoin='round'/%3E%3Cpolygon points='32,20 42,26 42,38 32,44 22,38 22,26' fill='%23D2FF00'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -51,19 +51,19 @@
     <div class="menu-grid">
       <div class="menu-visuals" aria-hidden="true">
         <figure class="menu-tile is-active" data-preview="home">
-          <img src="book/assets/plate_hardware_swarm.jpg" alt="S3-Hive Hardware Mesh" />
+          <img src="assets/editorial/hardware-mesh.jpg" alt="" decoding="async" />
           <figcaption>01 / HARDWARE SWARM</figcaption>
         </figure>
         <figure class="menu-tile" data-preview="modes">
-          <img src="book/assets/plate_folder_sync_p2p.jpg" alt="Folder Sync & iroh QUIC" />
+          <img src="assets/editorial/on-lan.jpg" alt="" decoding="async" />
           <figcaption>02 / ON LAN &amp; OFF GRID</figcaption>
         </figure>
         <figure class="menu-tile" data-preview="architecture">
-          <img src="book/assets/plate_reed_solomon.jpg" alt="Striped Reed-Solomon Erasure Coding" />
+          <img src="assets/editorial/erasure-shards.jpg" alt="" decoding="async" />
           <figcaption>03 / STRIPED RS(6,4)</figcaption>
         </figure>
         <figure class="menu-tile" data-preview="book">
-          <img src="book/assets/plate_immune_healing.jpg" alt="Immune Healing & Privacy Lanes" />
+          <img src="assets/editorial/immune-repair.jpg" alt="" decoding="async" />
           <figcaption>04 / IMMUNE &amp; VAULT</figcaption>
         </figure>
       </div>
@@ -131,7 +131,7 @@
 
         <div class="hero-stage">
           <div class="hero-frame chamfer-card">
-            <img src="book/assets/plate_hardware_swarm.jpg" alt="S3-Hive Distributed Real Hardware Mesh across Mac Studio, MacBook, NAS, Phone, and Cloud Witness" class="hero-plate" />
+            <img src="assets/editorial/hardware-mesh.jpg" alt="A laptop, desktop, NAS, phone, and vault appliance linked by lime signal paths" class="hero-plate" fetchpriority="high" />
             <div class="chamfer-tag">
               <span class="tag-title">REAL HARDWARE MESH</span>
               <span class="tag-meta">5 PLATFORMS</span>
@@ -139,7 +139,7 @@
           </div>
 
           <!-- Signature Bottom-Left Chamfered Telemetry Widget -->
-          <aside class="telemetry-widget" aria-label="Live S3-Hive architecture metrics">
+          <aside class="telemetry-widget" aria-label="S3-Hive simulation metrics">
             <div class="telemetry-head">
               <span class="status-dot"></span>
               <span class="eyebrow">SWARM TELEMETRY</span>
@@ -159,7 +159,7 @@
               </div>
               <div>
                 <div class="tel-val">-93.3%</div>
-                <div class="tel-lbl">REPAIR TRAFFIC VS 3X</div>
+                <div class="tel-lbl">REPAIR TRAFFIC VS RS(6,4)</div>
               </div>
             </div>
           </aside>
@@ -236,7 +236,7 @@
         <div class="split-cards">
           <article class="split-card">
             <div class="split-media">
-              <img src="book/assets/plate_folder_sync_p2p.jpg" alt="On LAN Wi-Fi Folder Sync and Burst Sharding" loading="lazy" />
+              <img src="assets/editorial/on-lan.jpg" alt="Two laptops connected through a local network switch" loading="lazy" />
               <span class="split-badge">LOCAL GIGABIT</span>
             </div>
             <div class="split-body">
@@ -253,7 +253,7 @@
 
           <article class="split-card">
             <div class="split-media">
-              <img src="book/assets/plate_three_lanes.jpg" alt="Off Grid Zero-Knowledge P2P and Encrypted Cloud Witness" loading="lazy" />
+              <img src="assets/editorial/off-grid.jpg" alt="A phone and remote storage vault connected across a topographic relief" loading="lazy" />
               <span class="split-badge badge-olive">GLOBAL 5G+ P2P</span>
             </div>
             <div class="split-body">
@@ -406,7 +406,10 @@
         <div class="gallery-grid">
           <figure class="anim-card">
             <div class="anim-frame">
-              <img src="diagrams/animated/anim-reed-solomon-healing.gif" alt="Striped Reed-Solomon RS(6,4) Scatter and Macrophage Self-Healing" loading="lazy" />
+              <picture>
+                <source media="(prefers-reduced-motion: reduce)" srcset="diagrams/animated/anim-reed-solomon-healing.png" />
+                <img src="diagrams/animated/anim-reed-solomon-healing.gif" alt="Striped Reed-Solomon RS(6,4) Scatter and Macrophage Self-Healing" loading="lazy" decoding="async" />
+              </picture>
             </div>
             <figcaption>
               <span class="eyebrow">01 / SELF-HEALING</span>
@@ -417,7 +420,10 @@
 
           <figure class="anim-card">
             <div class="anim-frame">
-              <img src="diagrams/animated/anim-hedged-quorum-read.gif" alt="Hedged Speculative Quorum Read and Straggler Cancellation" loading="lazy" />
+              <picture>
+                <source media="(prefers-reduced-motion: reduce)" srcset="diagrams/animated/anim-hedged-quorum-read.png" />
+                <img src="diagrams/animated/anim-hedged-quorum-read.gif" alt="Hedged Speculative Quorum Read and Straggler Cancellation" loading="lazy" decoding="async" />
+              </picture>
             </div>
             <figcaption>
               <span class="eyebrow">02 / TAIL LATENCY</span>
@@ -428,7 +434,10 @@
 
           <figure class="anim-card">
             <div class="anim-frame">
-              <img src="diagrams/animated/anim-three-lanes-privacy.gif" alt="Three Privacy Lanes: Common, Private Lockbox, and Local Only" loading="lazy" />
+              <picture>
+                <source media="(prefers-reduced-motion: reduce)" srcset="diagrams/animated/anim-three-lanes-privacy.png" />
+                <img src="diagrams/animated/anim-three-lanes-privacy.gif" alt="Three Privacy Lanes: Common, Private Lockbox, and Local Only" loading="lazy" decoding="async" />
+              </picture>
             </div>
             <figcaption>
               <span class="eyebrow">03 / ZERO KNOWLEDGE</span>
@@ -439,7 +448,10 @@
 
           <figure class="anim-card">
             <div class="anim-frame">
-              <img src="diagrams/animated/anim-folder-sync.gif" alt="3-Way BLAKE3 Bidirectional Folder Sync" loading="lazy" />
+              <picture>
+                <source media="(prefers-reduced-motion: reduce)" srcset="diagrams/animated/anim-folder-sync.png" />
+                <img src="diagrams/animated/anim-folder-sync.gif" alt="3-Way BLAKE3 Bidirectional Folder Sync" loading="lazy" decoding="async" />
+              </picture>
             </div>
             <figcaption>
               <span class="eyebrow">04 / ZERO DATA LOSS</span>
@@ -505,8 +517,8 @@
             <div class="bench-row bench-winner">
               <span><strong>S3-Hive v3 Adaptive</strong><em>Hybrid + LRC + Lazy + Dedup</em></span>
               <span class="mono">99.959%</span>
-              <span class="mono">391.4 GB (-93.3%)</span>
-              <span class="mono">1.20x (-60.1%)</span>
+              <span class="mono">391.4 GB</span>
+              <span class="mono">1.20x</span>
               <span class="mono">0.0000%</span>
             </div>
             <div class="bench-foot">
@@ -516,7 +528,7 @@
           </div>
 
           <figure class="bench-chart">
-            <img src="book/assets/charts/chart_06_v3_deterministic_lab.png" alt="S3-Hive v3 224-Node Deterministic Simulation Benchmark Chart" loading="lazy" />
+            <img src="assets/benchmark-224-node.svg" width="600" height="550" alt="Seed 42 benchmark comparing read availability, repair traffic, and storage amplification across three storage strategies" loading="lazy" />
           </figure>
         </div>
 
@@ -547,8 +559,8 @@
 
         <!-- The 216-Page Engineering Book -->
         <div id="book" class="book-showcase">
-          <div class="book-cover-wrap">
-            <img src="book/assets/cover_honeybee.jpg" alt="Designing Bio-Distributed Object Storage: Inside S3-Hive Book Cover" loading="lazy" />
+          <div class="book-art">
+            <img src="assets/editorial/book-study.jpg" alt="A honeybee resting on a machined hexagonal lattice" loading="lazy" />
           </div>
           <div class="book-copy">
             <span class="eyebrow">FREE OPEN-SOURCE ENGINEERING BOOK · 216 PAGES</span>

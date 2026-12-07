@@ -4,15 +4,15 @@
 
 **What if nature designed Amazon S3 across the Macs, NAS servers, phones, and offsite cloud buckets you already own?**
 
-[![Rust](https://img.shields.io/badge/Rust-100%25_Pure_Rust-B83B28?style=flat-square&logo=rust)](Cargo.toml)
-[![Protocol](https://img.shields.io/badge/Protocol-v2_Binary_QUIC_%2B_S3_XML-0071E3?style=flat-square)](PROTOCOL.md)
-[![Book](https://img.shields.io/badge/Engineering_Book-216_Page_PDF-C87D1B?style=flat-square)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
-[![Diagrams](https://img.shields.io/badge/Visuals-Excalidraw_v2_%2B_Animated_GIFs-1E7F43?style=flat-square)](docs/diagrams/)
-[![UI](https://img.shields.io/badge/Desktop_%2B_Web-GPUI_Metal_%2B_Apple_HIG_PWA-6D3AC7?style=flat-square)](crates/s3-fly-desktop/)
+[![Rust](https://img.shields.io/badge/Rust-100%25_Pure_Rust-D2FF00?style=flat-square&labelColor=1E231A&logo=rust)](Cargo.toml)
+[![Protocol](https://img.shields.io/badge/Protocol-v2_Binary_QUIC_%2B_S3_XML-DCE0D5?style=flat-square&labelColor=1E231A)](PROTOCOL.md)
+[![Book](https://img.shields.io/badge/Engineering_Book-216_Page_PDF-DCE0D5?style=flat-square&labelColor=1E231A)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
+[![Diagrams](https://img.shields.io/badge/Visuals-Excalidraw_v2_%2B_Animated_GIFs-DCE0D5?style=flat-square&labelColor=1E231A)](docs/diagrams/)
+[![UI](https://img.shields.io/badge/Desktop_%2B_Web-GPUI_Metal_%2B_Apple_HIG_PWA-DCE0D5?style=flat-square&labelColor=1E231A)](crates/s3-fly-desktop/)
 
-<br/>
+[Explore the project site](https://samarthmahendraneu.github.io/s3-hive/)
 
-<img src="docs/book/assets/plate_hardware_swarm.jpg" alt="S3-Hive Distributed Real Hardware Mesh" width="880" />
+<img src="docs/assets/editorial/hardware-mesh.jpg" alt="A laptop, desktop, NAS, phone, and vault appliance linked by lime signal paths" width="880" />
 
 *A leaderless, zero-knowledge, S3-compatible storage swarm connecting MacBooks, Mac Studios, Linux NAS towers, iPhones (`ClientOnly`), and encrypted Backblaze B2, Cloudflare R2, or AWS S3 Cloud Witnesses.*
 
@@ -48,21 +48,33 @@ Saving personal or team files usually leaves you stuck between two frustrating c
   <tr>
     <td width="50%" align="center">
       <b>1. Striped RS(6,4) Scatter &amp; Macrophage Self-Healing</b><br/><br/>
-      <img src="docs/diagrams/animated/anim-reed-solomon-healing.gif" alt="Reed-Solomon Self-Healing Animation" width="100%" />
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/diagrams/animated/anim-reed-solomon-healing.png" />
+        <img src="docs/diagrams/animated/anim-reed-solomon-healing.gif" alt="Reed-Solomon Self-Healing Animation" width="100%" />
+      </picture>
     </td>
     <td width="50%" align="center">
       <b>2. Hedged Speculative Quorum Read (Straggler Cancellation)</b><br/><br/>
-      <img src="docs/diagrams/animated/anim-hedged-quorum-read.gif" alt="Hedged Quorum Read Animation" width="100%" />
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/diagrams/animated/anim-hedged-quorum-read.png" />
+        <img src="docs/diagrams/animated/anim-hedged-quorum-read.gif" alt="Hedged Quorum Read Animation" width="100%" />
+      </picture>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <b>3. Three Privacy Lanes: Member vs. Pollinator Guest Isolation</b><br/><br/>
-      <img src="docs/diagrams/animated/anim-three-lanes-privacy.gif" alt="Three Privacy Lanes Animation" width="100%" />
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/diagrams/animated/anim-three-lanes-privacy.png" />
+        <img src="docs/diagrams/animated/anim-three-lanes-privacy.gif" alt="Three Privacy Lanes Animation" width="100%" />
+      </picture>
     </td>
     <td width="50%" align="center">
       <b>4. 3-Way BLAKE3 Bidirectional Folder Sync &amp; Conflict Safety</b><br/><br/>
-      <img src="docs/diagrams/animated/anim-folder-sync.gif" alt="Bidirectional Folder Sync Animation" width="100%" />
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/diagrams/animated/anim-folder-sync.png" />
+        <img src="docs/diagrams/animated/anim-folder-sync.gif" alt="Bidirectional Folder Sync Animation" width="100%" />
+      </picture>
     </td>
   </tr>
 </table>
@@ -75,7 +87,7 @@ Saving personal or team files usually leaves you stuck between two frustrating c
   <tr>
     <td width="270" align="center" valign="top">
       <a href="docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf">
-        <img src="docs/book/assets/cover_honeybee.jpg" alt="Designing Bio-Distributed Object Storage Cover" width="230" />
+        <img src="docs/assets/editorial/book-study.jpg" alt="A honeybee resting on a machined hexagonal lattice" width="230" />
       </a>
       <br/><br/>
       <a href="docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf">
@@ -211,14 +223,14 @@ cargo run -p s3-fly-server -- \
 Inspired by FoundationDB's deterministic simulation testing, `crates/s3-fly-sim` replays identical seeded fault schedules (`ChaCha8Rng` + virtual clock) across **224 heterogeneous nodes** (100 phones, 100 laptops, 20 NAS anchors, and 4 Cloud Witnesses) under 23 network partitions, 17 zone power outages, 3 permanent disk failures, 7 Byzantine peers, and ±4,500 ms clock skew:
 
 <div align="center">
-  <img src="docs/book/assets/charts/chart_06_v3_deterministic_lab.png" alt="S3-Hive v3 224-Node Deterministic Simulation Benchmark" width="840" />
+  <img src="docs/assets/benchmark-224-node.svg" alt="Seed 42 benchmark comparing read availability, repair traffic, and storage amplification across three storage strategies" width="600" />
 </div>
 
 | Architecture (`seed=42`, 15 simulated days) | Data Loss | Read Avail | 15-Day Repair Traffic | Storage Amp | p99 Latency | Energy/Day | Meta Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **MeshHold-Style Replication (`3x`)** | `0.0000%` | `99.873%` | `3,034.3 GB` | `3.00x` | `7.2 ms` | `2,101 Wh` | `0` |
 | **Static Reed-Solomon `RS(6,4)`** | `0.0000%` | `99.340%` | `5,804.8 GB` | `1.67x` | `12.8 ms` | `2,249 Wh` | `0` |
-| **S3-Hive v3 Adaptive (Hybrid + LRC + Lazy + Dedup)** | **`0.0000%`** | **`99.959%`** | **`391.4 GB` (-93.3%)** | **`1.20x` (-60.1%)** | **`9.9 ms`** | **`1,960 Wh`** | **`0`** |
+| **S3-Hive v3 Adaptive (Hybrid + LRC + Lazy + Dedup)** | **`0.0000%`** | **`99.959%`** | **`391.4 GB`** | **`1.20x`** | **`9.9 ms`** | **`1,960 Wh`** | **`0`** |
 
 Reproduce these exact bit-for-bit numbers anytime: `cargo run -p s3-fly-sim -- --seed 42`, or explore the live **Interactive Erasure-Coding & Availability Simulator**, **Constrained Cortex Optimizer**, **Immutable WORM Snapshots**, **Shamir `(t, n)` Vault Recovery**, **Proof of Retrievability Auditor**, and **Dynamic Storage Roles (`Anchor` / `Mobile` / `Dormant` / `CloudWitness` / `EdgeCache` / `ClientOnly`)** inside the **Lab & SLA** tab in both the Web UI and native GPUI desktop app.
 
