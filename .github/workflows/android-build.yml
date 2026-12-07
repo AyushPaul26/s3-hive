@@ -56,6 +56,27 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Configure permanent Android release keystore (if GitHub Secrets are set)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            KS_PATH="${RUNNER_TEMP}/s3hive-release.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KS_PATH}"
+            chmod 600 "${KS_PATH}"
+            echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "${GITHUB_ENV}"
+            echo "ANDROID_KEYSTORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "ANDROID_KEY_ALIAS=${ANDROID_KEY_ALIAS:-s3hive}" >> "${GITHUB_ENV}"
+            echo "ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-${ANDROID_KEYSTORE_PASSWORD}}" >> "${GITHUB_ENV}"
+            echo "Configured permanent release keystore for seamless in-place APK upgrades."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; falling back to temporary debug keystore."
+            echo "Run ./android/scripts/create_release_keystore.sh once and add the 4 secrets for in-place updates."
+          fi
+
       - name: Build S3Hive Android APK (Release)
         working-directory: android
         run: |
@@ -63,6 +84,10 @@ jobs:
           mkdir -p ../dist/android
           cp app/build/outputs/apk/release/app-release.apk ../dist/android/S3Hive-Android-0.1.0.apk
           ls -lh ../dist/android/S3Hive-Android-0.1.0.apk
+
+      - name: Cleanup temporary keystore file
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/s3hive-release.jks"
 
       - name: Upload S3Hive Android APK artifact
         uses: actions/upload-artifact@v4

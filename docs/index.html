@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>S3-Hive | Bio-Distributed Zero-Knowledge Cloud Storage in Pure Rust</title>
+  <meta name="description" content="Pool the Macs, Linux machines, Windows PCs, iPhones, Android phones, and NAS drives you already own into a self-healing, zero-knowledge S3-compatible storage swarm." />
+  <meta property="og:title" content="S3-Hive | Own Your Cloud. No Central Boss." />
+  <meta property="og:description" content="Leaderless, zero-knowledge, S3-compatible storage swarm with native macOS, Linux, Windows, iOS, and Android apps in pure Rust." />
+  <meta property="og:image" content="book/assets/plate_hardware_swarm.jpg" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231E231A'/%3E%3Cpolygon points='32,8 52,20 52,44 32,56 12,44 12,20' fill='none' stroke='%23D2FF00' stroke-width='4.5' stroke-linejoin='round'/%3E%3Cpolygon points='32,20 42,26 42,38 32,44 22,38 22,26' fill='%23D2FF00'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <!-- Adaptive Fixed Navigation Header (auto-switches light/dark per section) -->
+  <header class="nav" id="site-nav" data-nav-theme="light">
+    <a href="#home" class="brand-lockup" aria-label="S3-Hive Home">
+      <span class="brand-serif">S3</span>
+      <span class="brand-sans">HIVE</span>
+    </a>
+
+    <a href="#home" class="brand-monogram" aria-label="Back to top">
+      <svg viewBox="0 0 44 44" width="32" height="32" fill="none" aria-hidden="true">
+        <polygon points="22,3 38,12.5 38,31.5 22,41 6,31.5 6,12.5" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" />
+        <polygon points="22,13 30,17.5 30,26.5 22,31 14,26.5 14,17.5" fill="currentColor" />
+      </svg>
+    </a>
+
+    <div class="nav-actions">
+      <a href="#platforms" class="btn-volt">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3v10m0 0l-4-4m4 4l4-4M4 16h12" />
+        </svg>
+        <span>GET APPS</span>
+      </a>
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false">
+        <span class="menu-bars" aria-hidden="true">
+          <span></span>
+          <span></span>
+        </span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Full-Screen 50/50 Tactical Overlay Menu -->
+  <div class="menu-overlay" id="menu-overlay" aria-hidden="true">
+    <div class="topo-bg topo-dark" aria-hidden="true"></div>
+    <div class="menu-grid">
+      <div class="menu-visuals" aria-hidden="true">
+        <figure class="menu-tile is-active" data-preview="home">
+          <img src="book/assets/plate_hardware_swarm.jpg" alt="S3-Hive Hardware Mesh" />
+          <figcaption>01 / HARDWARE SWARM</figcaption>
+        </figure>
+        <figure class="menu-tile" data-preview="modes">
+          <img src="book/assets/plate_folder_sync_p2p.jpg" alt="Folder Sync & iroh QUIC" />
+          <figcaption>02 / ON LAN &amp; OFF GRID</figcaption>
+        </figure>
+        <figure class="menu-tile" data-preview="architecture">
+          <img src="book/assets/plate_reed_solomon.jpg" alt="Striped Reed-Solomon Erasure Coding" />
+          <figcaption>03 / STRIPED RS(6,4)</figcaption>
+        </figure>
+        <figure class="menu-tile" data-preview="book">
+          <img src="book/assets/plate_immune_healing.jpg" alt="Immune Healing & Privacy Lanes" />
+          <figcaption>04 / IMMUNE &amp; VAULT</figcaption>
+        </figure>
+      </div>
+
+      <nav class="menu-links-col" aria-label="Primary sections">
+        <div class="menu-nav-list">
+          <a href="#home" class="menu-link is-current" data-target="home">HOME</a>
+          <a href="#modes" class="menu-link" data-target="modes">ON LAN / OFF GRID</a>
+          <a href="#platforms" class="menu-link" data-target="platforms">FIVE APPS</a>
+          <a href="#architecture" class="menu-link" data-target="architecture">ARCHITECTURE</a>
+          <a href="#benchmarks" class="menu-link" data-target="benchmarks">224-NODE LAB</a>
+          <a href="#book" class="menu-link" data-target="book">THE 216P BOOK</a>
+        </div>
+
+        <div class="menu-crest">
+          <svg viewBox="0 0 120 38" width="108" height="34" fill="none" aria-hidden="true">
+            <path d="M22 30C12 24 10 13 18 6M28 32C19 28 17 18 24 11M98 30C108 24 110 13 102 6M92 32C101 28 103 18 96 11" stroke="#D2FF00" stroke-width="1.6" stroke-linecap="round" opacity="0.85" />
+            <polygon points="60,5 72,12 72,26 60,33 48,26 48,12" stroke="#F4F4EE" stroke-width="2" stroke-linejoin="round" />
+            <polygon points="60,12 66,15.5 66,22.5 60,26 54,22.5 54,15.5" fill="#D2FF00" />
+          </svg>
+          <span class="eyebrow">10 PURE-RUST CRATES · ZERO CLOUD RENT</span>
+        </div>
+
+        <div class="menu-foot-links">
+          <a href="https://github.com/samarthmahendraneu/s3-hive" target="_blank" rel="noopener">GITHUB</a>
+          <a href="https://github.com/samarthmahendraneu/s3-hive/actions" target="_blank" rel="noopener">CI BUILDS</a>
+          <a href="book/S3-Hive-Bio-Distributed-Object-Storage.pdf" target="_blank" rel="noopener">READ PDF</a>
+          <a href="#quickstart" class="menu-quick-link">QUICK START</a>
+        </div>
+      </nav>
+    </div>
+  </div>
+
+  <main>
+    <!-- SECTION 1: HERO (Warm Alabaster Paper + Faint Topographic Contours) -->
+    <section id="home" class="section section-light hero" data-theme="light">
+      <div class="topo-bg topo-light" aria-hidden="true"></div>
+      <div class="container hero-inner">
+        <div class="hero-top-meta">
+          <span class="eyebrow">S3-HIVE · V0.1.0 · BIO-DISTRIBUTED OBJECT STORAGE</span>
+          <span class="eyebrow mono-dim">RS(6,4) · IROH QUIC V2 · ARGON2ID VAULT</span>
+        </div>
+
+        <h1 class="hero-headline">
+          <span class="reveal-line"><span class="reveal-text">OWN YOUR <em class="serif-inline">Cloud.</em></span></span>
+          <span class="reveal-line"><span class="reveal-text">NO CENTRAL <em class="serif-inline">Boss.</em></span></span>
+        </h1>
+
+        <p class="hero-lead">
+          Turn the Macs, Linux towers, Windows PCs, iPhones, Android phones, and NAS drives you already own into a self-healing, zero-knowledge, Amazon S3-compatible storage swarm.
+        </p>
+
+        <div class="hero-cta-row">
+          <a href="#platforms" class="btn-volt btn-lg">
+            <span>DOWNLOAD FOR YOUR DEVICE</span>
+            <span class="btn-arrow" aria-hidden="true">&#8599;</span>
+          </a>
+          <a href="https://github.com/samarthmahendraneu/s3-hive" target="_blank" rel="noopener" class="btn-outline-dark btn-lg">
+            <span>VIEW SOURCE ON GITHUB</span>
+          </a>
+          <a href="book/S3-Hive-Bio-Distributed-Object-Storage.pdf" target="_blank" rel="noopener" class="btn-ghost-dark">
+            <span>READ 216-PAGE BOOK &#8594;</span>
+          </a>
+        </div>
+
+        <div class="hero-stage">
+          <div class="hero-frame chamfer-card">
+            <img src="book/assets/plate_hardware_swarm.jpg" alt="S3-Hive Distributed Real Hardware Mesh across Mac Studio, MacBook, NAS, Phone, and Cloud Witness" class="hero-plate" />
+            <div class="chamfer-tag">
+              <span class="tag-title">REAL HARDWARE MESH</span>
+              <span class="tag-meta">5 PLATFORMS</span>
+            </div>
+          </div>
+
+          <!-- Signature Bottom-Left Chamfered Telemetry Widget -->
+          <aside class="telemetry-widget" aria-label="Live S3-Hive architecture metrics">
+            <div class="telemetry-head">
+              <span class="status-dot"></span>
+              <span class="eyebrow">SWARM TELEMETRY</span>
+            </div>
+            <div class="telemetry-grid">
+              <div>
+                <div class="tel-val">0.0000%</div>
+                <div class="tel-lbl">DATA LOSS (224-NODE LAB)</div>
+              </div>
+              <div>
+                <div class="tel-val">99.959%</div>
+                <div class="tel-lbl">READ AVAILABILITY</div>
+              </div>
+              <div>
+                <div class="tel-val">1.20x</div>
+                <div class="tel-lbl">STORAGE AMPLIFICATION</div>
+              </div>
+              <div>
+                <div class="tel-val">-93.3%</div>
+                <div class="tel-lbl">REPAIR TRAFFIC VS 3X</div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: DARK OLIVE MARQUEE & EDITORIAL IMPACT STATEMENT -->
+    <section id="statement" class="section section-olive" data-theme="dark">
+      <div class="topo-bg topo-dark" aria-hidden="true"></div>
+
+      <div class="marquee-wrap" aria-hidden="true">
+        <div class="marquee-track">
+          <span>PURE RUST</span><span class="m-serif">Zero Electron</span>
+          <span>RS(6,4) ERASURE</span><span class="m-serif">Eleven Nines</span>
+          <span>16-WORD VAULT</span><span class="m-serif">Zero Knowledge</span>
+          <span>IROH QUIC V2</span><span class="m-serif">5G+ &amp; Wi-Fi</span>
+          <span>PURE RUST</span><span class="m-serif">Zero Electron</span>
+          <span>RS(6,4) ERASURE</span><span class="m-serif">Eleven Nines</span>
+          <span>16-WORD VAULT</span><span class="m-serif">Zero Knowledge</span>
+          <span>IROH QUIC V2</span><span class="m-serif">5G+ &amp; Wi-Fi</span>
+        </div>
+        <div class="marquee-track marquee-reverse">
+          <span>MACOS METAL</span><span class="m-serif">Linux Vulkan</span>
+          <span>WINDOWS DX11</span><span class="m-serif">iOS SwiftUI</span>
+          <span>ANDROID COMPOSE</span><span class="m-serif">S3 REST XML</span>
+          <span>WORM SNAPSHOTS</span><span class="m-serif">Self-Healing</span>
+          <span>MACOS METAL</span><span class="m-serif">Linux Vulkan</span>
+          <span>WINDOWS DX11</span><span class="m-serif">iOS SwiftUI</span>
+          <span>ANDROID COMPOSE</span><span class="m-serif">S3 REST XML</span>
+          <span>WORM SNAPSHOTS</span><span class="m-serif">Self-Healing</span>
+        </div>
+      </div>
+
+      <div class="container statement-block">
+        <span class="eyebrow eyebrow-volt">WHY S3-HIVE EXISTS</span>
+        <h2 class="impact-heading reveal-on-scroll">
+          STOP PAYING <em class="serif-olive">Cloud Rent</em> TO STORE YOUR OWN MEMORIES. POOL EVERY MACHINE YOU OWN INTO ONE <em class="serif-olive">Zero-Knowledge</em> HIVE THAT HEALS ITSELF, <em class="serif-olive">Survives</em> HARDWARE DEATH, AND SPEAKS NATIVE <em class="serif-olive">Amazon S3.</em>
+        </h2>
+
+        <div class="pillar-strip">
+          <article class="pillar-item">
+            <span class="pillar-num">01</span>
+            <h3>ZERO-SERVER IDENTITY</h3>
+            <p>Link your Mac, PC, Linux box, iPhone, and Android phone with one scannable 16-word QR code. Zero cloud accounts, automatic zero-loss Private Lockbox migration.</p>
+          </article>
+          <article class="pillar-item">
+            <span class="pillar-num">02</span>
+            <h3>3 PRIVACY LANES</h3>
+            <p>Every file lives strictly in <strong>Common</strong> (group shared), <strong>Private Lockbox</strong> (client-side Argon2id encrypted before sharding), or <strong>Local Only</strong>.</p>
+          </article>
+          <article class="pillar-item">
+            <span class="pillar-num">03</span>
+            <h3>ADAPTIVE IMMUNE DEFENSE</h3>
+            <p>BLAKE3 bit-rot quarantine, LEDBAT-paced Macrophage repair, WORM snapshots, and Ransomware Mass-Delete Shield keep your files intact automatically.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: ON LAN / OFF GRID SYMMETRICAL SPLIT (Warm Alabaster) -->
+    <section id="modes" class="section section-light" data-theme="light">
+      <div class="container">
+        <div class="section-header-split">
+          <div>
+            <span class="eyebrow">DUAL-TRANSPORT ARCHITECTURE</span>
+            <h2 class="section-title">FAST <em class="serif-inline">On LAN.</em> UNSTOPPABLE <em class="serif-inline">Off Grid.</em></h2>
+          </div>
+          <p class="section-sub">
+            At home, devices discover each other automatically and burst shards at gigabit Wi-Fi speed. On the road, mutual Ed25519 QUIC tunnels punch straight through NAT and cellular firewalls with zero port forwarding.
+          </p>
+        </div>
+
+        <div class="split-cards">
+          <article class="split-card">
+            <div class="split-media">
+              <img src="book/assets/plate_folder_sync_p2p.jpg" alt="On LAN Wi-Fi Folder Sync and Burst Sharding" loading="lazy" />
+              <span class="split-badge">LOCAL GIGABIT</span>
+            </div>
+            <div class="split-body">
+              <h3 class="split-heading">ON <em class="serif-inline">LAN</em></h3>
+              <p>Zero-config BEP-14 multicast peer discovery, 8-way parallel burst uploads, O(1) HTTP 206 seeking on 4K video stripes, and Dropbox-style 3-way BLAKE3 folder sync with atomic conflict preservation.</p>
+              <ul class="spec-list">
+                <li><span>DISCOVERY</span><strong>BEP-14 UDP Multicast</strong></li>
+                <li><span>FOLDER SYNC</span><strong>3-Way BLAKE3 + Atomic Rename</strong></li>
+                <li><span>S3 GATEWAY</span><strong>AWS SigV4 · aws / restic / rclone</strong></li>
+              </ul>
+              <a href="#quickstart" class="square-cta" aria-label="See LAN quick start">&#8599;</a>
+            </div>
+          </article>
+
+          <article class="split-card">
+            <div class="split-media">
+              <img src="book/assets/plate_three_lanes.jpg" alt="Off Grid Zero-Knowledge P2P and Encrypted Cloud Witness" loading="lazy" />
+              <span class="split-badge badge-olive">GLOBAL 5G+ P2P</span>
+            </div>
+            <div class="split-body">
+              <h3 class="split-heading">OFF <em class="serif-inline">GRID</em></h3>
+              <p>Connect over 5G+ or hotel Wi-Fi via <code>iroh 1.6</code> QUIC v2 binary frames and BitTorrent Mainline DHT rendezvous. Attach Backblaze B2, Cloudflare R2, or AWS S3 as an opaque encrypted Cloud Witness so quorum stays alive even when laptops sleep.</p>
+              <ul class="spec-list">
+                <li><span>TRANSPORT</span><strong>iroh QUIC v2 + Postcard Binary</strong></li>
+                <li><span>ENCRYPTION</span><strong>AES-256-GCM + Key Epoch Rotation</strong></li>
+                <li><span>WITNESS</span><strong>Opaque .shard Blobs on B2 / R2 / S3</strong></li>
+              </ul>
+              <a href="#platforms" class="square-cta" aria-label="Download mobile and desktop apps">&#8599;</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: NEAR-BLACK CHAMFERED PLATFORM HALL OF FAME -->
+    <section id="platforms" class="section section-obsidian" data-theme="dark">
+      <div class="container">
+        <div class="section-header-split">
+          <div>
+            <span class="eyebrow eyebrow-volt">NATIVE APPS · ZERO ELECTRON · ONE RUST ENGINE</span>
+            <h2 class="section-title text-light">FIVE <em class="serif-olive">Native</em> PLATFORMS.</h2>
+          </div>
+          <p class="section-sub text-light-muted">
+            Every desktop and mobile app runs the exact same pure-Rust encryption, erasure coding, and P2P core natively on device hardware. Automated builds ship on every push to <code>main</code>.
+          </p>
+        </div>
+
+        <div class="platform-grid">
+          <a class="plat-card chamfer-dark" href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml" target="_blank" rel="noopener">
+            <div class="plat-top">
+              <span class="plat-index">01</span>
+              <span class="plat-pill">METAL · 60 FPS</span>
+            </div>
+            <h3>macOS</h3>
+            <p>Native Apple Metal GPUI desktop app with Everyday, Standard &amp; Pro modes, live 3D honeycomb telemetry, and instant QR device pairing.</p>
+            <div class="plat-specs">
+              <span>S3-Hive.app (.zip)</span>
+              <span>Apple Silicon &amp; Intel</span>
+            </div>
+            <div class="chamfer-tag">
+              <span class="tag-title">MACOS</span>
+              <span class="tag-meta">ARM64</span>
+            </div>
+          </a>
+
+          <a class="plat-card chamfer-dark" href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml" target="_blank" rel="noopener">
+            <div class="plat-top">
+              <span class="plat-index">02</span>
+              <span class="plat-pill">VULKAN · WAYLAND/X11</span>
+            </div>
+            <h3>Linux</h3>
+            <p>GPU-accelerated Vulkan desktop app plus headless <code>s3-fly-node</code> daemon, XDG data layout, and ready-to-install Debian and portable bundles.</p>
+            <div class="plat-specs">
+              <span>.deb + .tar.gz</span>
+              <span>Ubuntu / Debian / Arch</span>
+            </div>
+            <div class="chamfer-tag">
+              <span class="tag-title">LINUX</span>
+              <span class="tag-meta">.DEB</span>
+            </div>
+          </a>
+
+          <a class="plat-card chamfer-dark" href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml" target="_blank" rel="noopener">
+            <div class="plat-top">
+              <span class="plat-index">03</span>
+              <span class="plat-pill">DIRECTX 11</span>
+            </div>
+            <h3>Windows</h3>
+            <p>Native DirectX 11 desktop GUI with zero console window, Inno Setup installer, Start Menu shortcuts, and <code>%LOCALAPPDATA%</code> storage.</p>
+            <div class="plat-specs">
+              <span>Setup .exe + Portable .zip</span>
+              <span>Windows 10 / 11 x64</span>
+            </div>
+            <div class="chamfer-tag">
+              <span class="tag-title">WINDOWS</span>
+              <span class="tag-meta">.EXE</span>
+            </div>
+          </a>
+
+          <a class="plat-card chamfer-dark" href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/ios-build.yml" target="_blank" rel="noopener">
+            <div class="plat-top">
+              <span class="plat-index">04</span>
+              <span class="plat-pill">SWIFTUI · XCFRAMEWORK</span>
+            </div>
+            <h3>iOS &amp; iPadOS</h3>
+            <p>Native SwiftUI app embedding Rust via XCFramework: PhotosPicker, Face ID Private Lockbox, live AVFoundation QR pairing, and overnight charging sync.</p>
+            <div class="plat-specs">
+              <span>S3HiveApp.ipa</span>
+              <span>arm64 · iOS 16+</span>
+            </div>
+            <div class="chamfer-tag">
+              <span class="tag-title">IOS</span>
+              <span class="tag-meta">.IPA</span>
+            </div>
+          </a>
+
+          <a class="plat-card chamfer-dark" href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/android-build.yml" target="_blank" rel="noopener">
+            <div class="plat-top">
+              <span class="plat-index">05</span>
+              <span class="plat-pill">COMPOSE · RUST JNI</span>
+            </div>
+            <h3>Android</h3>
+            <p>Native Material 3 Jetpack Compose app powered by <code>libs3_fly_android.so</code>: CameraX + ZXing QR scanner, WorkManager charging sync, zero Play Services.</p>
+            <div class="plat-specs">
+              <span>S3Hive-Android.apk</span>
+              <span>arm64 / armv7 / x86_64</span>
+            </div>
+            <div class="chamfer-tag">
+              <span class="tag-title">ANDROID</span>
+              <span class="tag-meta">.APK</span>
+            </div>
+          </a>
+
+          <a class="plat-card chamfer-dark" href="#quickstart">
+            <div class="plat-top">
+              <span class="plat-index">06</span>
+              <span class="plat-pill">DOCKER · S3 GATEWAY</span>
+            </div>
+            <h3>NAS &amp; Cloud CLI</h3>
+            <p>Drop-in AWS SigV4 S3 endpoint (secured by default) for <code>aws s3</code>, <code>restic</code>, <code>rclone</code>, plus a 5-container localhost chaos cluster.</p>
+            <div class="plat-specs">
+              <span>Docker Compose + CLI</span>
+              <span>SigV4 Strict Default</span>
+            </div>
+            <div class="chamfer-tag">
+              <span class="tag-title">SERVER</span>
+              <span class="tag-meta">DOCKER</span>
+            </div>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: SAGE-STONE ANIMATED ARCHITECTURE GALLERY -->
+    <section id="architecture" class="section section-sage" data-theme="light">
+      <div class="container">
+        <div class="section-header-split">
+          <div>
+            <span class="eyebrow">VISUAL SYSTEMS ENGINEERING</span>
+            <h2 class="section-title">ARCHITECTURE <em class="serif-inline">In Motion.</em></h2>
+          </div>
+          <p class="section-sub">
+            Every protocol stage, from 4 MiB striped Reed-Solomon scatter to hedged straggler cancellation, 3-lane cryptographic isolation, and 3-way folder sync, runs live across real hardware.
+          </p>
+        </div>
+
+        <div class="gallery-grid">
+          <figure class="anim-card">
+            <div class="anim-frame">
+              <img src="diagrams/animated/anim-reed-solomon-healing.gif" alt="Striped Reed-Solomon RS(6,4) Scatter and Macrophage Self-Healing" loading="lazy" />
+            </div>
+            <figcaption>
+              <span class="eyebrow">01 / SELF-HEALING</span>
+              <h3>Striped RS(6,4) &amp; Macrophage Repair</h3>
+              <p>Splits files into 4 MiB stripes over GF(2<sup>8</sup>), verifies BLAKE3 hashes on read, quarantines bit-rot, and rebuilds lost shards automatically.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="anim-card">
+            <div class="anim-frame">
+              <img src="diagrams/animated/anim-hedged-quorum-read.gif" alt="Hedged Speculative Quorum Read and Straggler Cancellation" loading="lazy" />
+            </div>
+            <figcaption>
+              <span class="eyebrow">02 / TAIL LATENCY</span>
+              <h3>Hedged Speculative Quorum Reads</h3>
+              <p>Races the fastest pheromone-ranked peers and cancels slow stragglers the moment any k-of-n shards verify cleanly.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="anim-card">
+            <div class="anim-frame">
+              <img src="diagrams/animated/anim-three-lanes-privacy.gif" alt="Three Privacy Lanes: Common, Private Lockbox, and Local Only" loading="lazy" />
+            </div>
+            <figcaption>
+              <span class="eyebrow">03 / ZERO KNOWLEDGE</span>
+              <h3>Three Strict Privacy Lanes</h3>
+              <p>Private Lockbox encrypts filenames and bytes with your 16-word Argon2id key before sharding. Guests never see Private or Local files.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="anim-card">
+            <div class="anim-frame">
+              <img src="diagrams/animated/anim-folder-sync.gif" alt="3-Way BLAKE3 Bidirectional Folder Sync" loading="lazy" />
+            </div>
+            <figcaption>
+              <span class="eyebrow">04 / ZERO DATA LOSS</span>
+              <h3>3-Way BLAKE3 Folder Sync</h3>
+              <p>Paginates full bucket listings before deletes, writes via atomic temp-fsync-rename, and guarantees conflict copies preserve offline edits.</p>
+            </figcaption>
+          </figure>
+        </div>
+
+        <!-- Editable Excalidraw & SVG Blueprint Strip -->
+        <div class="blueprint-bar">
+          <span class="eyebrow">8 EDITABLE EXCALIDRAW + VECTOR SVG BLUEPRINTS</span>
+          <div class="blueprint-links">
+            <a href="diagrams/01-system-architecture.svg" target="_blank" rel="noopener">01 System Mesh</a>
+            <a href="diagrams/02-striped-reed-solomon.svg" target="_blank" rel="noopener">02 Striped RS</a>
+            <a href="diagrams/03-three-privacy-lanes.svg" target="_blank" rel="noopener">03 Privacy Lanes</a>
+            <a href="diagrams/04-crypto-key-hierarchy.svg" target="_blank" rel="noopener">04 Key Hierarchy</a>
+            <a href="diagrams/05-hedged-reads-and-cortex.svg" target="_blank" rel="noopener">05 AI Cortex</a>
+            <a href="diagrams/06-immune-and-healing.svg" target="_blank" rel="noopener">06 Immune Lab</a>
+            <a href="diagrams/07-cloud-witness-and-youth-migration.svg" target="_blank" rel="noopener">07 Youth Migration</a>
+            <a href="diagrams/08-bidirectional-folder-sync-and-p2p.svg" target="_blank" rel="noopener">08 Folder Sync P2P</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 6: CURVED-TOP LIGHT BENCHMARKS, QUICK START & THE 216-PAGE BOOK -->
+    <section id="benchmarks" class="section section-light section-curved-top" data-theme="light">
+      <div class="container">
+        <div class="section-header-split">
+          <div>
+            <span class="eyebrow">FOUNDATIONDB-STYLE DETERMINISTIC SIMULATION · SEED 42</span>
+            <h2 class="section-title">224 NODES. <em class="serif-inline">Zero Loss.</em></h2>
+          </div>
+          <p class="section-sub">
+            15 simulated days across 100 phones, 100 laptops, 20 NAS anchors, and 4 Cloud Witnesses under 23 partitions, 17 zone power outages, 3 permanent disk deaths, 7 Byzantine peers, and &plusmn;4,500 ms clock skew.
+          </p>
+        </div>
+
+        <div class="bench-layout">
+          <div class="bench-table-card">
+            <div class="bench-row bench-head">
+              <span>ARCHITECTURE</span>
+              <span>READ AVAIL</span>
+              <span>15D REPAIR</span>
+              <span>STORAGE AMP</span>
+              <span>LOSS</span>
+            </div>
+            <div class="bench-row">
+              <span><strong>MeshHold 3x Replication</strong></span>
+              <span class="mono">99.873%</span>
+              <span class="mono">3,034.3 GB</span>
+              <span class="mono">3.00x</span>
+              <span class="mono">0.0000%</span>
+            </div>
+            <div class="bench-row">
+              <span><strong>Static RS(6,4)</strong></span>
+              <span class="mono">99.340%</span>
+              <span class="mono">5,804.8 GB</span>
+              <span class="mono">1.67x</span>
+              <span class="mono">0.0000%</span>
+            </div>
+            <div class="bench-row bench-winner">
+              <span><strong>S3-Hive v3 Adaptive</strong><em>Hybrid + LRC + Lazy + Dedup</em></span>
+              <span class="mono">99.959%</span>
+              <span class="mono">391.4 GB (-93.3%)</span>
+              <span class="mono">1.20x (-60.1%)</span>
+              <span class="mono">0.0000%</span>
+            </div>
+            <div class="bench-foot">
+              <code>cargo run -p s3-fly-sim -- --seed 42</code>
+              <span>Reproduce bit-for-bit locally</span>
+            </div>
+          </div>
+
+          <figure class="bench-chart">
+            <img src="book/assets/charts/chart_06_v3_deterministic_lab.png" alt="S3-Hive v3 224-Node Deterministic Simulation Benchmark Chart" loading="lazy" />
+          </figure>
+        </div>
+
+        <!-- Interactive Quick Start Terminal -->
+        <div id="quickstart" class="quickstart-block">
+          <div class="qs-header">
+            <div>
+              <span class="eyebrow">GET RUNNING IN 60 SECONDS</span>
+              <h3 class="qs-title">Quick <em class="serif-inline">Start.</em></h3>
+            </div>
+            <div class="qs-tabs" role="tablist" aria-label="Quick start options">
+              <button class="qs-tab is-active" type="button" data-tab="desktop" role="tab" aria-selected="true">Desktop</button>
+              <button class="qs-tab" type="button" data-tab="docker" role="tab" aria-selected="false">5-Node Docker</button>
+              <button class="qs-tab" type="button" data-tab="cli" role="tab" aria-selected="false">AWS CLI / Restic</button>
+              <button class="qs-tab" type="button" data-tab="mobile" role="tab" aria-selected="false">Android &amp; iOS</button>
+            </div>
+          </div>
+
+          <div class="terminal-shell">
+            <div class="terminal-bar">
+              <span class="term-dots"><i></i><i></i><i></i></span>
+              <span class="term-label" id="term-label">s3-fly-desktop · macOS / Linux / Windows</span>
+              <button class="btn-copy" id="copy-code-btn" type="button">COPY</button>
+            </div>
+            <pre class="terminal-code"><code id="qs-code"></code></pre>
+          </div>
+        </div>
+
+        <!-- The 216-Page Engineering Book -->
+        <div id="book" class="book-showcase">
+          <div class="book-cover-wrap">
+            <img src="book/assets/cover_honeybee.jpg" alt="Designing Bio-Distributed Object Storage: Inside S3-Hive Book Cover" loading="lazy" />
+          </div>
+          <div class="book-copy">
+            <span class="eyebrow">FREE OPEN-SOURCE ENGINEERING BOOK · 216 PAGES</span>
+            <h2 class="section-title">Designing <em class="serif-inline">Bio-Distributed</em> Object Storage.</h2>
+            <p>
+              A conversational, O'Reilly-style deep dive through all 10 Rust crates: Galois Field GF(2<sup>8</sup>) Reed-Solomon &amp; Azure-style LRC, exact Poisson-Binomial availability math, Argon2id 16-word vaults, iroh QUIC v2 binary framing, LEDBAT Macrophages, UCB1 AI Cortex, WORM snapshots, Shamir recovery, and deterministic simulation.
+            </p>
+            <div class="book-meta-row">
+              <span>15 CHAPTERS + 4 APPENDICES</span>
+              <span>20 FIGURES &amp; CHARTS</span>
+              <span>10.6 MB PDF</span>
+            </div>
+            <div class="book-actions">
+              <a href="book/S3-Hive-Bio-Distributed-Object-Storage.pdf" target="_blank" rel="noopener" class="btn-volt btn-lg">
+                <span>DOWNLOAD FULL PDF</span>
+                <span class="btn-arrow" aria-hidden="true">&#8599;</span>
+              </a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/blob/main/PROTOCOL.md" target="_blank" rel="noopener" class="btn-outline-dark btn-lg">
+                <span>READ PROTOCOL.MD</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SECTION 7: VOLT HALO FRAMING NOTCHED DARK OLIVE FOOTER -->
+  <footer class="footer-halo" data-theme="dark">
+    <div class="footer-shell">
+      <div class="topo-bg topo-dark" aria-hidden="true"></div>
+      <div class="footer-inner">
+        <div class="footer-top">
+          <div class="footer-brand">
+            <span class="brand-serif">S3</span>
+            <span class="brand-sans">HIVE</span>
+            <p class="footer-tagline">Leaderless, zero-knowledge, S3-compatible storage built in pure Rust for every device you own.</p>
+          </div>
+
+          <div class="footer-cols">
+            <div>
+              <h4>EXPLORE</h4>
+              <a href="#home">Home</a>
+              <a href="#modes">On LAN / Off Grid</a>
+              <a href="#platforms">Five Platforms</a>
+              <a href="#architecture">Architecture</a>
+              <a href="#benchmarks">224-Node Lab</a>
+            </div>
+            <div>
+              <h4>ARTIFACTS</h4>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml" target="_blank" rel="noopener">Linux (.deb / .tar.gz)</a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml" target="_blank" rel="noopener">Windows (.exe / .zip)</a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml" target="_blank" rel="noopener">macOS (S3-Hive.app)</a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/android-build.yml" target="_blank" rel="noopener">Android (.apk)</a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/actions/workflows/ios-build.yml" target="_blank" rel="noopener">iOS (.ipa)</a>
+            </div>
+            <div>
+              <h4>DOCS</h4>
+              <a href="book/S3-Hive-Bio-Distributed-Object-Storage.pdf" target="_blank" rel="noopener">216-Page Book (PDF)</a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/blob/main/PROTOCOL.md" target="_blank" rel="noopener">Protocol Spec</a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/blob/main/android/README.md" target="_blank" rel="noopener">Android Guide</a>
+              <a href="https://github.com/samarthmahendraneu/s3-hive/blob/main/ios/README.md" target="_blank" rel="noopener">iOS Guide</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="footer-cta-band">
+          <a href="https://github.com/samarthmahendraneu/s3-hive" target="_blank" rel="noopener" class="btn-volt btn-xl">
+            <span>STAR S3-HIVE ON GITHUB</span>
+            <span class="btn-arrow" aria-hidden="true">&#8599;</span>
+          </a>
+        </div>
+
+        <div class="footer-bottom">
+          <span class="eyebrow">MIT LICENSE · PURE RUST · ZERO TELEMETRY</span>
+          <span class="eyebrow">MACOS · LINUX · WINDOWS · IOS · ANDROID</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js"></script>
+</body>
+</html>

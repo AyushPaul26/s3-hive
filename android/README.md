@@ -7,6 +7,21 @@ Runs the full pure-Rust S3-Hive storage engine (`crates/s3-fly-android` -> `libs
 - **Identity & Safety**: Zero-server Option A Cryptographic User Identity QR pairing (scan from Mac/Linux/Windows/iPhone with automatic zero-loss Private Lockbox migration), WORM immutable snapshots, PoR audits, and the Poisson-Binomial Availability Lab.
 - **Mobile Peer**: Live Android `BatteryManager` charging state and `WorkManager` overnight charging sync.
 
+## Permanent Release Keystore (Seamless In-Place Updates)
+
+By default, builds without a release keystore fall back to a temporary debug key. To ensure every future GitHub Actions APK updates cleanly in-place without uninstalling:
+
+1. Generate your personal keystore once (stored safely outside Git at `~/.s3hive-keys/s3hive-release.jks`):
+   ```bash
+   ./android/scripts/create_release_keystore.sh
+   ```
+2. Add the 4 printed values to **GitHub -> Settings -> Secrets and variables -> Actions**:
+   - `ANDROID_KEYSTORE_BASE64`
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS`
+   - `ANDROID_KEY_PASSWORD`
+3. Every future workflow run automatically increments `versionCode` using `GITHUB_RUN_NUMBER` and signs with your permanent key.
+
 ## Building Locally
 
 1. Install Rust Android targets and `cargo-ndk`:

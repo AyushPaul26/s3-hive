@@ -16,3 +16,16 @@
 .vscode/
 *.swp
 *.swo
+
+# Build outputs & release signing secrets (NEVER commit private keystores!)
+/dist
+/build
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+android/keystore.properties
+android/.gradle/
+android/app/build/
+android/app/src/main/jniLibs/
