@@ -2,40 +2,57 @@
 
 # S3-Hive: Bio-Distributed Object Storage in Pure Rust
 
-**What if nature designed Amazon S3 across the Macs, NAS servers, phones, and offsite cloud buckets you already own?**
+**Pool the computers and drives you already own into an S3-compatible object store.**
 
-[![Rust](https://img.shields.io/badge/Rust-100%25_Pure_Rust-D2FF00?style=flat-square&labelColor=1E231A&logo=rust)](Cargo.toml)
+[![Rust core](https://img.shields.io/badge/Core-Rust-D2FF00?style=flat-square&labelColor=1E231A&logo=rust)](Cargo.toml)
+[![MIT license](https://img.shields.io/badge/License-MIT-DCE0D5?style=flat-square&labelColor=1E231A)](LICENSE)
 [![Protocol](https://img.shields.io/badge/Protocol-v2_Binary_QUIC_%2B_S3_XML-DCE0D5?style=flat-square&labelColor=1E231A)](PROTOCOL.md)
 [![Book](https://img.shields.io/badge/Engineering_Book-216_Page_PDF-DCE0D5?style=flat-square&labelColor=1E231A)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
 [![Diagrams](https://img.shields.io/badge/Visuals-Excalidraw_v2_%2B_Animated_GIFs-DCE0D5?style=flat-square&labelColor=1E231A)](docs/diagrams/)
 [![UI](https://img.shields.io/badge/Desktop_%2B_Web-GPUI_Metal_%2B_Apple_HIG_PWA-DCE0D5?style=flat-square&labelColor=1E231A)](crates/s3-fly-desktop/)
 
-[Explore the project site](https://samarthmahendraneu.github.io/s3-hive/)
+[Project site](https://samarthmahendraneu.github.io/s3-hive/) · [Try it locally](#try-it-locally) · [Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
 <img src="docs/assets/editorial/hardware-mesh.jpg" alt="A laptop, desktop, NAS, phone, and vault appliance linked by lime signal paths" width="880" />
 
-*A leaderless, zero-knowledge, S3-compatible storage swarm connecting MacBooks, Mac Studios, Linux NAS towers, iPhones (`ClientOnly`), and encrypted Backblaze B2, Cloudflare R2, or AWS S3 Cloud Witnesses.*
+*A peer-to-peer storage swarm with Reed–Solomon repair, encrypted Private Vault files, and optional offsite Cloud Witnesses.*
 
 </div>
 
 ---
 
+## Try it locally
+
+With [stable Rust](https://rustup.rs/) and a system linker installed, start a headless demo from a fresh clone.
+
+```sh
+git clone https://github.com/samarthmahendraneu/s3-hive.git
+cd s3-hive
+cargo run --locked -p s3-fly-server --bin s3-fly-node -- --disable-iroh --virtual-peers 9
+```
+
+The demo runs nine virtual peers on your machine. Open the Web UI and upload a test file. [Local Web UI](http://127.0.0.1:9000/ui)
+
+For a demo with separate containers, use the [five-node Docker setup](#2-live-5-node-multi-zone-docker-cluster--22-check-e2e-chaos-suite).
+
+For native packages, sign in to GitHub and open the **Artifacts** section of a successful [desktop build](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/desktop-build.yml), [Android build](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/android-build.yml), or [iOS build](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/ios-build.yml). The standard iOS artifact needs signing before installation. See the [iOS installation guide](ios/README.md).
+
 ## Why S3-Hive?
 
 Saving personal or team files usually leaves you stuck between two frustrating choices. You can pay monthly rent to a cloud giant forever while they hold your metadata and index your files, or you can trust a single external USB drive and hope coffee, disk corruption, or ransomware never catches up with you.
 
-**S3-Hive** gives you a third path. Inspired by how a honeybee colony stores food, repairs broken cells, and defends itself with **no central boss**, S3-Hive pools the everyday hardware you already own into a self-healing, zero-knowledge Amazon S3 compatible swarm. It comes with a **pure-Rust Apple Metal desktop app** (`GPUI`, zero Electron), a built-in **Apple HIG Daylight and Dark Web PWA**, **Dropbox-style local folder sync**, and drop-in support for `aws s3`, `restic`, and `rclone`.
+**S3-Hive** gives you a third path. Inspired by how a honeybee colony stores food, repairs broken cells, and defends itself with **no central boss**, S3-Hive pools the hardware you already own into a self-healing, S3-compatible swarm with a separate encrypted Private Vault. It comes with a **pure-Rust Apple Metal desktop app** (`GPUI`, zero Electron), a built-in **Apple HIG Daylight and Dark Web PWA**, **Dropbox-style local folder sync**, and drop-in support for `aws s3`, `restic`, and `rclone`.
 
 | Capability | How S3-Hive Does It | What You Get |
 |---|---|---|
-| **Striped Reed-Solomon `RS(k,m)`** | Splits files into **4 MiB** stripes over `GF(2⁸)` (`RS(6,4)` default = `1.67×` disk overhead, survives any **4** simultaneous losses) with BLAKE3 Merkle roots | Instant O(1) HTTP `206` seeking on 4K videos without buffering the whole file, while beating `3×` mirroring in both cost and safety |
+| **Striped Reed-Solomon `RS(k,m)`** | Splits files into **4 MiB** stripes over `GF(2⁸)` (`RS(6,4)` default = `1.67×` disk overhead, survives any **4** simultaneous losses) with BLAKE3 Merkle roots | HTTP `206` range reads reconstruct only the stripes that cover the requested bytes |
 | **Honest Durability Math** | Reports both theoretical IID Markov nines and realistic correlated-failure `effective_durability_nines` using exact **Poisson-Binomial DP** | Clear warnings (`quorum_warning`) whenever sleeping laptops or single-house power risks threaten your files |
-| **Zero-Knowledge 3-Lane Privacy** | Per-file `Common`, `PrivateVault` (**16-word 128-bit Argon2id** encrypted *before* sharding), and `LocalOnly` lanes, plus forward-secret `key_epoch` rotation | Peers and Cloud Witnesses hold scrambled shards without seeing filenames or keys. Guests never see Private or Local files |
+| **Three storage scopes** | Per-file `Common`, `PrivateVault` (**16-word 128-bit Argon2id** encrypted *before* sharding), and `LocalOnly` lanes, plus forward-secret `key_epoch` rotation | Private Vault peers store opaque shards and key aliases. Guests can access shared Common files |
 | **Encrypted S3 Cloud Witness** | `PeerBackend::S3Witness` talks genuine **AWS SigV4** (`AWS4-HMAC-SHA256`) to Backblaze B2, Cloudflare R2, AWS S3, or MinIO | Keeps quorum alive when laptops close their lids and adds an offsite failure zone for pennies a month |
 | **NAT-Traversing P2P (`iroh` QUIC v2)** | `iroh 1.6` mutual Ed25519 QUIC hole-punching, `SH\x02\x00` binary `postcard` frames (`ALPN: s3-hive/p2p/2`), LAN UDP multicast discovery, and `X-Hive-Auth` BLAKE3 MACs | Macs and NAS boxes sync smoothly across home routers and continents with less than `1.02×` framing overhead |
 | **Hardware Empathy & Youth Migration** | Live OS probes (`df -k`, `pmset`/sysfs, `boottime`, NVMe SMART wear), weighted HRW (`-w / ln u`), and `ClientOnly` mode for phones | Automatically moves shards off aging (`≥ 4 yr`), worn (`≥ 75%` SMART), or nearly full (`≥ 90%`) drives onto newer Macs and NAS servers |
 | **Adaptive Immune & AI Cortex** | BLAKE3 bit-rot quarantine, LEDBAT-paced Macrophage healing, Ransomware Mass-Delete Shield (`DeleteMarkers`), and an online **UCB1 Bandit** with automatic rollback | Blocks corrupt peers, turns mass-delete storms into recoverable versions, and tunes cache/hedging automatically |
-| **3-Way Bidirectional Folder Sync** | `FolderSyncManager` 5-second loop with a 3-way BLAKE3 ledger (`folder_sync.json`), atomic `.tmp → fsync → rename` writes, and `.sync-conflict` copies | True Dropbox-style Finder and Linux folder mirroring with **zero lost edits** when two machines work offline |
+| **3-Way Bidirectional Folder Sync** | `FolderSyncManager` 5-second loop with a 3-way BLAKE3 ledger (`folder_sync.json`), atomic `.tmp → fsync → rename` writes, and `.sync-conflict` copies | Conflict copies preserve both edits when two machines modify the same tracked file offline |
 | **Everyday, Standard & Pro UIs** | Unified **Apple HIG Daylight** plus toggleable Dark Studio across both the **Rust GPUI 60 FPS Metal Desktop** and the zero-CDN **Web PWA** | Clean and jargon-free for family members in *Everyday*, with a full 3D Hive, AI Cortex, Immune lab, and S3 console in *Pro* |
 
 ---
@@ -98,7 +115,7 @@ Saving personal or team files usually leaves you stuck between two frustrating c
     </td>
     <td valign="top">
       <h3><i>Designing Bio-Distributed Object Storage: Inside S3-Hive</i></h3>
-      <p>A readable, story-driven engineering book written so both curious beginners and seasoned Rust developers can enjoy it cover to cover. Every topic opens with a plain-English mental model and everyday analogy before walking straight into the real Rust structs, equations, wire diagrams, and quantitative charts from all 8 crates.</p>
+      <p>A readable, story-driven engineering book written so both curious beginners and seasoned Rust developers can enjoy it cover to cover. Every topic opens with a plain-English mental model and everyday analogy before walking straight into the real Rust structs, equations, wire diagrams, and quantitative charts from the Rust workspace.</p>
       <ul>
         <li><b>Part I: Foundations (Ch. 1 to 4).</b> Leaderless beehive design, Galois Field <code>GF(2⁸)</code> and 4 MiB striped Reed-Solomon with O(1) video seeking, honest correlated-failure Markov and Poisson-Binomial math, crash-safe <code>fsync</code> disks, ACID <code>redb</code>, HLC CRDTs, and safe Orphan GC.</li>
         <li><b>Part II: Cryptography &amp; Swarms (Ch. 5 to 8).</b> Three strict privacy lanes, 16-word Argon2id vaults, sealed <code>0600</code> keystores, BitTorrent-style <code>MetadataTorrent</code> and Pollinator guest passes, forward-secret key epoch rotation, <code>iroh</code> QUIC v2 binary framing, and zero-knowledge S3 Cloud Witnesses.</li>
@@ -151,17 +168,18 @@ All **8 system architecture diagrams** come both as crisp, infinitely scalable S
 ### 1. Native Pure-Rust GPU Desktop Apps (macOS, Linux & Windows)
 
 ```bash
-cargo run -p s3-fly-desktop
+cargo run --locked -p s3-fly-desktop
 ```
 
 This launches a native GPU-accelerated window (`Rust + GPUI 0.2.2`, zero Electron: Metal on macOS, Vulkan/Wayland/X11 on Linux, DirectX 11 on Windows) with an `iroh` QUIC P2P endpoint, S3 REST XML API on `http://127.0.0.1:9000`, and a matching Web PWA at `http://127.0.0.1:9000/ui`. You can switch anytime between **Everyday** (a calm personal drive with zero jargon), **Standard** (family cloud plus live 3D Hive), and **Pro** (AI Cortex, Immune chaos controls, and S3 API tools).
 
-Pre-packaged installers and native mobile apps are built automatically in GitHub Actions:
+GitHub Actions builds desktop packages and native mobile apps.
+
 - **Linux**: `.deb` package + portable `.tar.gz` via [`desktop/linux/build_linux_packages.sh`](desktop/linux/build_linux_packages.sh) & [`.github/workflows/desktop-build.yml`](.github/workflows/desktop-build.yml)
 - **Windows**: Inno Setup `.exe` installer + portable `.zip` via [`desktop/windows/build_windows_packages.ps1`](desktop/windows/build_windows_packages.ps1) & [`.github/workflows/desktop-build.yml`](.github/workflows/desktop-build.yml)
 - **macOS**: `S3-Hive.app` bundle via [`desktop/macos/build_macos_app.sh`](desktop/macos/build_macos_app.sh)
 - **Android**: Native Kotlin + Jetpack Compose `.apk` with embedded pure-Rust JNI (`crates/s3-fly-android`) via [`android/README.md`](android/README.md) & [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml)
-- **iOS / iPadOS**: Native SwiftUI `.ipa` with embedded pure-Rust XCFramework (`crates/s3-fly-ios`) via [`ios/README.md`](ios/README.md) & [`.github/workflows/ios-build.yml`](.github/workflows/ios-build.yml)
+- **iOS / iPadOS**: Unsigned SwiftUI `.ipa` with embedded Rust XCFramework by default (`crates/s3-fly-ios`) via [`ios/README.md`](ios/README.md) & [`.github/workflows/ios-build.yml`](.github/workflows/ios-build.yml)
 
 ### 2. Live 5-Node Multi-Zone Docker Cluster + 22-Check E2E Chaos Suite
 
@@ -185,12 +203,16 @@ S3 SigV4 authentication is **required by default** (`docker-compose.yml` binds d
 ```bash
 export AWS_ACCESS_KEY_ID=s3hive-demo-access-key
 export AWS_SECRET_ACCESS_KEY=s3hive-demo-secret-key
+export AWS_DEFAULT_REGION=us-east-1
+export AWS_REQUEST_CHECKSUM_CALCULATION=when_required
 
 # AWS CLI v2 (authentic AWS4-HMAC-SHA256 SigV4 signing)
-aws --endpoint-url http://127.0.0.1:9101 s3 ls
-aws --endpoint-url http://127.0.0.1:9101 s3 cp ./movie.mp4 s3://family-cloud/movie.mp4
+aws --endpoint-url http://127.0.0.1:9101 s3 mb s3://family-cloud
+printf 'Hello from S3-Hive\n' | aws --endpoint-url http://127.0.0.1:9101 s3 cp - s3://family-cloud/hello.txt
+aws --endpoint-url http://127.0.0.1:9101 s3 cp s3://family-cloud/hello.txt -
 
 # Restic encrypted snapshots directly into S3-Hive
+aws --endpoint-url http://127.0.0.1:9101 s3 mb s3://dna-backups
 restic -r s3:http://127.0.0.1:9101/dna-backups init
 restic -r s3:http://127.0.0.1:9101/dna-backups backup ~/Documents
 
@@ -200,15 +222,15 @@ rclone lsd :s3,provider=Other,endpoint=http://127.0.0.1:9101,access_key_id=s3hiv
 
 ### 4. Attach an Encrypted S3 Cloud Witness & Local Folder Sync
 
-`s3-fly-node` binds `127.0.0.1:9000` with S3 SigV4 auth enabled by default. Binding a network-facing address (such as `0.0.0.0:9000`) requires explicit non-default `--access-key`, `--secret-key`, and `--cluster-secret`:
+`s3-fly-node` binds `127.0.0.1:9000` with S3 SigV4 authentication enabled by default. Keep the HTTP listener behind a trusted network boundary. The Web UI and control routes are outside the S3 authentication boundary. See the [protocol security boundaries](PROTOCOL.md#25-security-boundaries).
 
 ```bash
-# Start a network-facing headless node with explicit credentials, an offsite witness, and live Finder sync
-cargo run -p s3-fly-server -- \
+# Start a local headless node with an offsite witness and local folder sync
+cargo run --locked -p s3-fly-server -- \
   --node-id mac-studio-01 \
-  --bind 0.0.0.0:9000 \
+  --bind 127.0.0.1:9000 \
   --zone home-studio \
-  --data-dir ./.s3hive-data \
+  --data-dir ./.s3-fly-data \
   --access-key "prod-access-key-change-me" \
   --secret-key "prod-secret-key-change-me" \
   --cluster-secret "prod-cluster-secret-change-me" \
@@ -232,7 +254,7 @@ Inspired by FoundationDB's deterministic simulation testing, `crates/s3-fly-sim`
 | **Static Reed-Solomon `RS(6,4)`** | `0.0000%` | `99.340%` | `5,804.8 GB` | `1.67x` | `12.8 ms` | `2,249 Wh` | `0` |
 | **S3-Hive v3 Adaptive (Hybrid + LRC + Lazy + Dedup)** | **`0.0000%`** | **`99.959%`** | **`391.4 GB`** | **`1.20x`** | **`9.9 ms`** | **`1,960 Wh`** | **`0`** |
 
-Reproduce these exact bit-for-bit numbers anytime: `cargo run -p s3-fly-sim -- --seed 42`, or explore the live **Interactive Erasure-Coding & Availability Simulator**, **Constrained Cortex Optimizer**, **Immutable WORM Snapshots**, **Shamir `(t, n)` Vault Recovery**, **Proof of Retrievability Auditor**, and **Dynamic Storage Roles (`Anchor` / `Mobile` / `Dormant` / `CloudWitness` / `EdgeCache` / `ClientOnly`)** inside the **Lab & SLA** tab in both the Web UI and native GPUI desktop app.
+Run the seeded simulation with `cargo run --locked -p s3-fly-sim -- --seed 42`. For interactive experiments, explore the live **Interactive Erasure-Coding & Availability Simulator**, **Constrained Cortex Optimizer**, **Immutable WORM Snapshots**, **Shamir `(t, n)` Vault Recovery**, **Proof of Retrievability Auditor**, and **Dynamic Storage Roles (`Anchor` / `Mobile` / `Dormant` / `CloudWitness` / `EdgeCache` / `ClientOnly`)** inside the **Lab & SLA** tab in both the Web UI and native GPUI desktop app.
 
 ---
 
@@ -276,7 +298,14 @@ ios/                  # Native SwiftUI iPhone & iPad Xcode project (PhotosPicker
 - **Native iOS App**: [`ios/README.md`](ios/README.md) (SwiftUI + embedded pure-Rust `S3HiveCore.xcframework` Xcode project with Face ID Keychain Vault and `BGProcessingTask` overnight Mobile Peer support).
 - **Test Suites**:
   ```bash
-  cargo test --workspace                 # 51 unit & HTTP integration tests across all 8 Rust crates
-  cargo run -p s3-fly-sim -- --seed 42   # Reproducible 224-node FoundationDB-style deterministic benchmark
+  cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune \
+    -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server
+  cargo run --locked -p s3-fly-sim -- --seed 42 # Seeded 224-node benchmark
   python3 scripts/docker_e2e_test.py     # Live 5-container multi-zone chaos & feature verification
   ```
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and pull request guidance and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards. Report security issues through the private channel in [SECURITY.md](SECURITY.md).
+
+S3-Hive is available under the [MIT License](LICENSE). Vendored code retains its own license notices.

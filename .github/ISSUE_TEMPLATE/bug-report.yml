@@ -1,0 +1,50 @@
+name: Bug report
+description: Report unexpected behavior in S3-Hive
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Use [private vulnerability reporting](https://github.com/samarthmahendraneu/s3-hive/security/advisories/new) for suspected security vulnerabilities.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - S3 server or storage
+        - Peer or folder sync
+        - Desktop app
+        - Android app
+        - iOS app
+        - Web UI
+        - GitHub Pages or docs
+        - Build or packaging
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include the version, commit, or Actions run and your operating system or device platform.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Observed and expected behavior
+      description: Describe what happened and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest configuration and steps that show the problem. Use sample data.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Remove credentials, recovery phrases, and private file or device information before sharing.

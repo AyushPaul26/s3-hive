@@ -8,6 +8,7 @@
 /.s3-fly-data
 /.s3-fly-desktop-data
 *.db
+*.redb
 *.wal
 
 # OS / Editor
@@ -17,15 +18,23 @@
 *.swp
 *.swo
 
-# Build outputs & release signing secrets (NEVER commit private keystores!)
-/dist
-/build
+# Local environment and release signing material
+.env
+.env.*
+!.env.example
 *.jks
 *.keystore
 *.p12
 *.p8
 *.mobileprovision
 android/keystore.properties
+
+# Build outputs and platform configuration
+/dist
+/build
+android/local.properties
 android/.gradle/
 android/app/build/
 android/app/src/main/jniLibs/
+/ios/Frameworks/S3HiveCore.xcframework/
+xcuserdata/

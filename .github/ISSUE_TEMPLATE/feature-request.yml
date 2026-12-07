@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement to S3-Hive
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case
+      description: Describe what you want to accomplish and where S3-Hive gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested behavior
+      description: Describe the outcome that would solve the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Mention relevant platforms, current workarounds, or related issues.

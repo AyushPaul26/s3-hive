@@ -17,7 +17,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/samarthmahendraneu/s3-fly"
+repository = "https://github.com/samarthmahendraneu/s3-hive"
 authors = ["Samarth Mahendra"]
 
 [workspace.dependencies]

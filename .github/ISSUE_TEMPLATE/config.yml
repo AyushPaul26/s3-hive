@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/samarthmahendraneu/s3-hive/security/advisories/new
+    about: Share vulnerability details with maintainers through a private GitHub report.

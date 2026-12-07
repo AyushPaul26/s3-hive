@@ -1,7 +1,6 @@
 # S3-Hive Protocol Specification (v2)
 
-> **Status**: Production Hardening Spec (Part 1 + Part 2)  
-> **Scope**: Wire framing, cryptography & threat model, striped Reed-Solomon layout, encrypted S3 Cloud Witness, bidirectional local folder sync, honest durability math, and S3-compatible client integration.
+This specification covers wire framing, cryptography and threat model, striped Reed-Solomon layout, encrypted S3 Cloud Witness, bidirectional folder sync, durability estimates, and S3-compatible client integration.
 
 ---
 
@@ -44,9 +43,12 @@ S3-Hive combines an **S3-compatible HTTP REST API** with a **BitTorrent-inspired
 ### 2.4 Mutual Peer Authentication & S3 SigV4
 - **HTTP Peer Mesh (`/_peer/*`)**: Every request carries `X-Hive-Auth: v1:<unix_ts>:<blake3_keyed_mac>` covering `method`, `path`, `timestamp`, and `blake3(body)` with a ±120s replay window.
 - **`iroh` QUIC P2P**: Authenticated via `iroh` mutual Ed25519 TLS plus `PeerAuthKey` MAC verification on every framed request.
-- **S3 Client Auth**: Supports both standard **AWS SigV4 `Authorization: AWS4-HMAC-SHA256 ...`** headers (with `x-amz-content-sha256` payload digest verification or `UNSIGNED-PAYLOAD`) and **SigV4 Presigned Query URLs** (`X-Amz-Signature`). Pass `--require-s3-auth` (or `S3_HIVE_REQUIRE_S3_AUTH=true`) to enforce mandatory SigV4 auth on all S3 endpoints.
+- **S3 Client Auth**: Supports both standard **AWS SigV4 `Authorization: AWS4-HMAC-SHA256 ...`** headers (with `x-amz-content-sha256` payload digest verification or `UNSIGNED-PAYLOAD`) and **SigV4 Presigned Query URLs** (`X-Amz-Signature`). SigV4 authentication is enabled by default on the S3 API. Network-facing binds require explicit, non-default S3 credentials and a unique cluster secret.
 
-### 2.5 Security Boundaries (What S3-Hive Protects vs. Does Not)
+### 2.5 Security Boundaries
+
+Keep the HTTP listener on localhost or a trusted private network. The peer API uses separate authentication. Restrict the web and control interfaces to operators.
+
 - **Protected**:
   - Confidentiality & integrity against malicious/compromised shard-holding peers or S3 Cloud Witness providers (AEAD + BLAKE3).
   - Silent disk bit-rot (verified on every read + continuous Macrophage scrubbing + RS reconstruction).
