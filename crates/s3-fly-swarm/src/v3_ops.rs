@@ -186,6 +186,9 @@ impl HiveOrganism {
         let restored = self
             .metadata
             .restore_from_snapshot(&snap, &self.local_node_id)?;
+        for bname in snap.objects.keys() {
+            self.cache.invalidate_prefix(&format!("{bname}/"));
+        }
         self.emit_event(
             OrganismEventKind::SnapshotRestored,
             &self.local_node_id,

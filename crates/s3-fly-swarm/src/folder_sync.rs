@@ -46,6 +46,8 @@ struct SyncedFileRecord {
     local_blake3: String,
     remote_blake3_root: String,
     remote_version_id: String,
+    #[serde(default)]
+    remote_revision_id: String,
     size: u64,
     synced_at: DateTime<Utc>,
 }
@@ -204,16 +206,28 @@ impl FolderSyncManager {
                 .await
                 .map_err(|e| S3FlyError::Internal(format!("local folder scan failed: {e}")))??;
 
-        // 2. Snapshot remote objects visible to local owner in this bucket + scope + prefix
+        // 2. Snapshot ALL remote objects visible to local owner in this bucket + scope + prefix.
+        // Paginate completely across all ListObjectsV2 pages and require a complete listing before
+        // applying any local deletions so buckets with > 1,000 entries can never lose local files.
         let viewer = hive.local_viewer();
         let prefix_slash = if rule.prefix.is_empty() {
             String::new()
         } else {
             format!("{}/", rule.prefix)
         };
-        let mut remote_files: BTreeMap<String, (String, String, String, u64)> = BTreeMap::new();
-        // rel_path -> (storage_key, blake3_root, version_id, size)
-        if let Ok(list) = hive.list_objects_v2(&rule.bucket, "", None, 1000, None) {
+        let mut remote_files: BTreeMap<String, (String, String, String, String, u64)> =
+            BTreeMap::new();
+        // rel_path -> (storage_key, blake3_root, version_id, revision_id, size)
+        let mut continuation_token: Option<String> = None;
+        let remote_listing_complete: bool;
+        loop {
+            let list = hive.list_objects_v2(
+                &rule.bucket,
+                "",
+                None,
+                1000,
+                continuation_token.as_deref(),
+            )?;
             for obj in list.contents {
                 if obj.is_delete_marker || obj.key.ends_with(".s3fly_folder") {
                     continue;
@@ -239,10 +253,28 @@ impl FolderSyncManager {
                         obj.key.clone(),
                         obj.blake3_root.clone(),
                         obj.version_id.clone(),
+                        obj.effective_revision_id(),
                         obj.size,
                     ),
                 );
             }
+            if !list.is_truncated {
+                remote_listing_complete = true;
+                break;
+            }
+            let Some(next) = list.next_continuation_token else {
+                return Err(S3FlyError::Internal(format!(
+                    "remote bucket '{}' listing truncated without continuation token; aborting sync",
+                    rule.bucket
+                )));
+            };
+            if continuation_token.as_deref() == Some(next.as_str()) {
+                return Err(S3FlyError::Internal(format!(
+                    "remote bucket '{}' listing continuation token did not advance; aborting sync",
+                    rule.bucket
+                )));
+            }
+            continuation_token = Some(next);
         }
 
         // 3. Union of all relative paths across local, remote, and previous ledger
@@ -294,12 +326,14 @@ impl FolderSyncManager {
                             )
                             .await
                         {
+                            let saved_rev = saved.effective_revision_id();
                             next_ledger.insert(
                                 rel,
                                 SyncedFileRecord {
                                     local_blake3: l_hash.clone(),
                                     remote_blake3_root: saved.blake3_root,
                                     remote_version_id: saved.version_id,
+                                    remote_revision_id: saved_rev,
                                     size: *l_size,
                                     synced_at: Utc::now(),
                                 },
@@ -310,7 +344,7 @@ impl FolderSyncManager {
                 }
 
                 // Case B: Remote exists, local missing, not previously synced -> NEW REMOTE FILE -> Download!
-                (None, Some((r_key, r_root, r_ver, _)), None) => {
+                (None, Some((r_key, r_root, r_ver, r_rev, _)), None) => {
                     if let Ok((_, data)) = hive
                         .get_object_for_viewer(&rule.bucket, r_key, None, &viewer)
                         .await
@@ -322,6 +356,7 @@ impl FolderSyncManager {
                                     local_blake3: blake3_hex(&data),
                                     remote_blake3_root: r_root.clone(),
                                     remote_version_id: r_ver.clone(),
+                                    remote_revision_id: r_rev.clone(),
                                     size: data.len() as u64,
                                     synced_at: Utc::now(),
                                 },
@@ -332,9 +367,10 @@ impl FolderSyncManager {
                 }
 
                 // Case C: Local deleted (was in ledger), remote still exists
-                (None, Some((r_key, r_root, r_ver, _)), Some(prev)) => {
+                (None, Some((r_key, r_root, r_ver, r_rev, _)), Some(prev)) => {
                     let remote_changed = r_root != &prev.remote_blake3_root
-                        || r_ver != &prev.remote_version_id;
+                        || r_ver != &prev.remote_version_id
+                        || (!prev.remote_revision_id.is_empty() && r_rev != &prev.remote_revision_id);
                     if remote_changed {
                         // Remote was modified after our last sync — pull remote instead of deleting new data!
                         if let Ok((_, data)) = hive
@@ -348,6 +384,7 @@ impl FolderSyncManager {
                                         local_blake3: blake3_hex(&data),
                                         remote_blake3_root: r_root.clone(),
                                         remote_version_id: r_ver.clone(),
+                                        remote_revision_id: r_rev.clone(),
                                         size: data.len() as u64,
                                         synced_at: Utc::now(),
                                     },
@@ -365,6 +402,10 @@ impl FolderSyncManager {
 
                 // Case D: Remote deleted (was in ledger), local still exists
                 (Some((l_hash, l_size)), None, Some(prev)) => {
+                    if !remote_listing_complete {
+                        // Never treat an incomplete remote listing as deletions.
+                        continue;
+                    }
                     if l_hash != &prev.local_blake3 {
                         // Local was edited after remote delete -> preserve local by re-uploading!
                         if let Ok(bytes) = fs::read(&abs_local) {
@@ -382,12 +423,14 @@ impl FolderSyncManager {
                                 )
                                 .await
                             {
+                                let saved_rev = saved.effective_revision_id();
                                 next_ledger.insert(
                                     rel,
                                     SyncedFileRecord {
                                         local_blake3: l_hash.clone(),
                                         remote_blake3_root: saved.blake3_root,
                                         remote_version_id: saved.version_id,
+                                        remote_revision_id: saved_rev,
                                         size: *l_size,
                                         synced_at: Utc::now(),
                                     },
@@ -395,21 +438,22 @@ impl FolderSyncManager {
                                 report.uploaded += 1;
                             }
                         }
-                    } else {
+                    } else if fs::remove_file(&abs_local).is_ok() {
                         // Clean remote delete -> delete local copy
-                        let _ = fs::remove_file(&abs_local);
                         next_ledger.remove(&rel);
                         report.deleted_local += 1;
                     }
                 }
 
                 // Case E: Both exist on disk and in Hive
-                (Some((l_hash, l_size)), Some((r_key, r_root, r_ver, _)), prev_opt) => {
+                (Some((l_hash, l_size)), Some((r_key, r_root, r_ver, r_rev, _)), prev_opt) => {
                     match prev_opt {
                         Some(prev) => {
                             let local_changed = l_hash != &prev.local_blake3;
                             let remote_changed = r_root != &prev.remote_blake3_root
-                                || r_ver != &prev.remote_version_id;
+                                || r_ver != &prev.remote_version_id
+                                || (!prev.remote_revision_id.is_empty()
+                                    && r_rev != &prev.remote_revision_id);
                             match (local_changed, remote_changed) {
                                 (false, false) => {
                                     report.unchanged += 1;
@@ -431,12 +475,14 @@ impl FolderSyncManager {
                                             )
                                             .await
                                         {
+                                            let saved_rev = saved.effective_revision_id();
                                             next_ledger.insert(
                                                 rel,
                                                 SyncedFileRecord {
                                                     local_blake3: l_hash.clone(),
                                                     remote_blake3_root: saved.blake3_root,
                                                     remote_version_id: saved.version_id,
+                                                    remote_revision_id: saved_rev,
                                                     size: *l_size,
                                                     synced_at: Utc::now(),
                                                 },
@@ -458,6 +504,7 @@ impl FolderSyncManager {
                                                     local_blake3: blake3_hex(&data),
                                                     remote_blake3_root: r_root.clone(),
                                                     remote_version_id: r_ver.clone(),
+                                                    remote_revision_id: r_rev.clone(),
                                                     size: data.len() as u64,
                                                     synced_at: Utc::now(),
                                                 },
@@ -481,6 +528,7 @@ impl FolderSyncManager {
                                                     local_blake3: l_hash.clone(),
                                                     remote_blake3_root: r_root.clone(),
                                                     remote_version_id: r_ver.clone(),
+                                                    remote_revision_id: r_rev.clone(),
                                                     size: *l_size,
                                                     synced_at: Utc::now(),
                                                 },
@@ -488,13 +536,16 @@ impl FolderSyncManager {
                                             report.unchanged += 1;
                                         } else {
                                             // Preserve local edit in `<stem>.sync-conflict-<node>.<ext>`
-                                            // and write remote version cleanly to `abs_local` — ZERO DATA LOSS!
+                                            // FIRST; if saving the conflict copy fails, preserve the original
+                                            // local file untouched instead of overwriting it!
                                             let conflict_path = make_conflict_path(
                                                 &abs_local,
                                                 &hive.local_node_id,
                                             );
-                                            let _ = fs::copy(&abs_local, &conflict_path);
-                                            if write_file_atomic(&abs_local, &remote_bytes).is_ok()
+                                            if preserve_conflict_copy(&abs_local, &conflict_path)
+                                                .is_ok()
+                                                && write_file_atomic(&abs_local, &remote_bytes)
+                                                    .is_ok()
                                             {
                                                 next_ledger.insert(
                                                     rel,
@@ -502,6 +553,7 @@ impl FolderSyncManager {
                                                         local_blake3: remote_plain_hash,
                                                         remote_blake3_root: r_root.clone(),
                                                         remote_version_id: r_ver.clone(),
+                                                        remote_revision_id: r_rev.clone(),
                                                         size: remote_bytes.len() as u64,
                                                         synced_at: Utc::now(),
                                                     },
@@ -527,6 +579,7 @@ impl FolderSyncManager {
                                             local_blake3: l_hash.clone(),
                                             remote_blake3_root: r_root.clone(),
                                             remote_version_id: r_ver.clone(),
+                                            remote_revision_id: r_rev.clone(),
                                             size: *l_size,
                                             synced_at: Utc::now(),
                                         },
@@ -535,14 +588,16 @@ impl FolderSyncManager {
                                 } else {
                                     let conflict_path =
                                         make_conflict_path(&abs_local, &hive.local_node_id);
-                                    let _ = fs::copy(&abs_local, &conflict_path);
-                                    if write_file_atomic(&abs_local, &remote_bytes).is_ok() {
+                                    if preserve_conflict_copy(&abs_local, &conflict_path).is_ok()
+                                        && write_file_atomic(&abs_local, &remote_bytes).is_ok()
+                                    {
                                         next_ledger.insert(
                                             rel,
                                             SyncedFileRecord {
                                                 local_blake3: remote_plain_hash,
                                                 remote_blake3_root: r_root.clone(),
                                                 remote_version_id: r_ver.clone(),
+                                                remote_revision_id: r_rev.clone(),
                                                 size: remote_bytes.len() as u64,
                                                 synced_at: Utc::now(),
                                             },
@@ -608,7 +663,7 @@ fn should_ignore_rel_path(rel: &str) -> bool {
             || seg.starts_with("._")
             || seg.ends_with(".tmp")
             || seg.ends_with(".part")
-            || seg.ends_with(".s3hive-tmp")
+            || seg.contains(".s3hive-tmp")
         {
             return true;
         }
@@ -662,16 +717,43 @@ fn write_file_atomic(target: &Path, data: &[u8]) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     let tmp = target.with_extension(format!("s3hive-tmp-{}", &Uuid::new_v4().to_string()[..6]));
-    {
+    let write_res = (|| -> std::io::Result<()> {
         let mut f = File::create(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
     }
-    fs::rename(&tmp, target)?;
+    if let Err(e) = fs::rename(&tmp, target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
-fn make_conflict_path(orig: &Path, node_id: &str) -> PathBuf {
+/// Atomically save the local file's bytes to `conflict_path` before overwriting `orig`.
+/// Refuses to clobber a directory or read-only conflict destination and propagates any error
+/// so the caller preserves `orig` untouched whenever saving the conflict copy fails.
+fn preserve_conflict_copy(orig: &Path, conflict_path: &Path) -> Result<()> {
+    if let Ok(meta) = fs::metadata(conflict_path) {
+        if meta.is_dir() || meta.permissions().readonly() {
+            return Err(S3FlyError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "cannot preserve conflict copy at '{}': target is a directory or read-only",
+                    conflict_path.display()
+                ),
+            )));
+        }
+    }
+    let orig_bytes = fs::read(orig)?;
+    write_file_atomic(conflict_path, &orig_bytes)
+}
+
+pub(crate) fn make_conflict_path(orig: &Path, node_id: &str) -> PathBuf {
     let tag = s3_fly_core::slugify_bucket(node_id);
     let stem = orig
         .file_stem()

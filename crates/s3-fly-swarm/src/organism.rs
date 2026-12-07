@@ -626,11 +626,16 @@ impl HiveOrganism {
 
         // 4. Re-stamp this device's existing Common uploads to the unified User Identity
         for mut meta in common_to_restamp {
+            if meta.encryption_version_id.is_none() {
+                meta.encryption_version_id = Some(meta.version_id.clone());
+            }
             meta.uploaded_by_id = new_viewer.bee_id.clone();
             meta.uploaded_by_name = new_viewer.display_name.clone();
             if meta.uploaded_from_device.is_empty() {
                 meta.uploaded_from_device = self.local_device_label();
             }
+            meta.revision_id = Uuid::new_v4().to_string();
+            meta.hlc = self.metadata.tick_hlc(&self.local_node_id);
             if self.metadata.put_object_meta(meta).is_ok() {
                 migrated_common += 1;
             }
@@ -1741,6 +1746,8 @@ impl HiveOrganism {
             bucket: bucket.to_string(),
             key: key.to_string(),
             version_id: version_id.clone(),
+            revision_id: Uuid::new_v4().to_string(),
+            encryption_version_id: Some(version_id.clone()),
             is_delete_marker: false,
             is_latest: true,
             size: original_size,
@@ -1781,7 +1788,7 @@ impl HiveOrganism {
         let saved = self.metadata.put_object_meta(meta)?;
         // Warm L1 cache for objects <= 16 MiB so large uploads never thrash memory
         if data.len() <= 16 * 1024 * 1024 {
-            let ckey = HotCache::make_key(bucket, key, &saved.version_id);
+            let ckey = HotCache::make_key(bucket, key, &saved.effective_revision_id());
             self.cache.insert(ckey, data);
         }
         // Automatically update BitTorrent MetadataTorrent & push RS shards to connected group peers
@@ -1964,7 +1971,7 @@ impl HiveOrganism {
         let clamped_end = end_inclusive.min(meta.size - 1);
 
         // Fast path: L1 Hot Cache hit
-        let cache_key = HotCache::make_key(bucket, key, &meta.version_id);
+        let cache_key = HotCache::make_key(bucket, key, &meta.effective_revision_id());
         if let Some(cached) = self.cache.get(&cache_key) {
             self.latency
                 .record_read(started.elapsed().as_secs_f64() * 1000.0);
@@ -2146,7 +2153,13 @@ impl HiveOrganism {
         let encoded_len = stripe.encoded_len;
         let is_encrypted = meta.encrypted;
         let sse_nonce = stripe.sse_nonce.clone();
-        let aad = format!("{}/{}/{}#s={}", meta.bucket, resolved_key, meta.version_id, stripe.index);
+        let aad = format!(
+            "{}/{}/{}#s={}",
+            meta.bucket,
+            resolved_key,
+            meta.aad_version_id(),
+            stripe.index
+        );
         let key_c = sse_key.clone();
 
         let plaintext = tokio::task::spawn_blocking(move || {
@@ -2182,7 +2195,7 @@ impl HiveOrganism {
         let meta = self.metadata.get_object_meta(bucket, key, version_id)?;
         self.enforce_viewer_read_boundary(&meta, viewer)?;
 
-        let cache_key = HotCache::make_key(bucket, key, &meta.version_id);
+        let cache_key = HotCache::make_key(bucket, key, &meta.effective_revision_id());
         let hits = self
             .metadata
             .record_object_access(bucket, key, &meta.version_id);
@@ -2317,7 +2330,7 @@ impl HiveOrganism {
         let is_encrypted = meta.encrypted;
         let sse_nonce = meta.sse_nonce.clone();
         let resolved_key = self.resolve_readable_key(&meta.bucket, &meta);
-        let aad = format!("{}/{}/{}", meta.bucket, resolved_key, meta.version_id);
+        let aad = format!("{}/{}/{}", meta.bucket, resolved_key, meta.aad_version_id());
         let sse_key = self.sse_key_for_object(&meta);
 
         let plaintext = tokio::task::spawn_blocking(move || {
@@ -2594,7 +2607,9 @@ impl HiveOrganism {
         let meta = ObjectMetadata {
             bucket: upload.bucket.clone(),
             key: upload.key.clone(),
+            encryption_version_id: Some(version_id.clone()),
             version_id,
+            revision_id: Uuid::new_v4().to_string(),
             is_delete_marker: false,
             is_latest: true,
             size: total_size,
@@ -5887,5 +5902,251 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir_mac);
         let _ = std::fs::remove_dir_all(&dir_phone);
+    }
+
+    #[tokio::test]
+    async fn folder_sync_paginates_past_1000_entries_and_preserves_original_on_conflict_copy_failure() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-sync-page-{}", Uuid::new_v4()));
+        let sync_dir = dir.join("local-sync");
+        std::fs::create_dir_all(&sync_dir).unwrap();
+
+        let hive = HiveOrganism::boot(
+            &dir,
+            "bee-sync-page",
+            "127.0.0.1:0",
+            "az-alpha",
+            0,
+            "sync-page-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+        hive.create_bucket("big-bucket").unwrap();
+
+        // Populate 1,020 remote metadata entries alphabetically BEFORE `"zzz-local-file.txt"`
+        // so `"zzz-local-file.txt"` sits on ListObjectsV2 page 2 (past the 1,000-entry page limit!).
+        let viewer = hive.local_viewer();
+        for i in 0..1020usize {
+            let key = format!("other/item-{i:04}.txt");
+            let meta = ObjectMetadata {
+                bucket: "big-bucket".into(),
+                key,
+                version_id: "null".into(),
+                revision_id: Uuid::new_v4().to_string(),
+                encryption_version_id: Some("null".into()),
+                is_delete_marker: false,
+                is_latest: true,
+                size: 4,
+                etag: "\"abcd\"".into(),
+                content_type: "text/plain".into(),
+                blake3_root: format!("root-{i:04}"),
+                user_metadata: BTreeMap::new(),
+                tags: BTreeMap::new(),
+                storage_class: "STANDARD".into(),
+                encrypted: false,
+                sse_nonce: None,
+                created_at: Utc::now(),
+                erasure_profile: ErasureProfile::compact(),
+                encoded_payload_len: 4,
+                shards: Vec::new(),
+                stripes: Vec::new(),
+                hlc: hive.metadata.tick_hlc("bee-sync-page"),
+                key_epoch: 0,
+                access_count: 0,
+                last_accessed: Utc::now(),
+                storage_scope: StorageVisibility::Common,
+                uploaded_by_id: viewer.bee_id.clone(),
+                uploaded_by_name: viewer.display_name.clone(),
+                uploaded_from_device: "Mac".into(),
+                vault_owner_id: None,
+                encrypted_key_b64: None,
+                encrypted_key_nonce: None,
+                redundancy_strategy: None,
+                object_class: None,
+                compression: CompressionCodec::None,
+                original_uncompressed_size: 4,
+                dedup_chunks: Vec::new(),
+                manifest_signature_hex: None,
+                manifest_signer_pubkey_hex: None,
+                write_count: 1,
+            };
+            hive.metadata.put_object_meta(meta).unwrap();
+        }
+
+        // Sync only prefix `"synced"` while bucket itself has > 1,020 entries before `"synced/..."`
+        let rule = hive
+            .folder_sync
+            .add_rule(
+                sync_dir.clone(),
+                "big-bucket".into(),
+                "synced".into(),
+                StorageVisibility::Common,
+            )
+            .unwrap();
+
+        let local_file = sync_dir.join("zzz-keep-me.txt");
+        std::fs::write(&local_file, b"precious-local-bytes").unwrap();
+
+        // Pass 1: Uploads `synced/zzz-keep-me.txt` (entry #1,021 in bucket -> on page 2!)
+        let rep1 = hive.folder_sync.sync_rule_once(&hive, &rule.id).await.unwrap();
+        assert_eq!(rep1.uploaded, 1);
+        assert_eq!(rep1.deleted_local, 0);
+        assert!(local_file.exists());
+
+        // Pass 2: Must paginate across page 1 (1,000 entries) AND page 2 to see `synced/zzz-keep-me.txt`
+        // and MUST NOT delete the local file!
+        let rep2 = hive.folder_sync.sync_rule_once(&hive, &rule.id).await.unwrap();
+        assert_eq!(rep2.deleted_local, 0, "must never delete local file that exists on page 2!");
+        assert_eq!(rep2.unchanged, 1);
+        assert_eq!(
+            std::fs::read(&local_file).unwrap(),
+            b"precious-local-bytes"
+        );
+
+        // Now force a conflict on `zzz-keep-me.txt` AND block conflict-copy creation by placing
+        // a directory at the conflict path: original local file MUST be preserved untouched!
+        std::fs::write(&local_file, b"unsaved-local-edit-must-survive").unwrap();
+        hive.put_object_scoped(
+            "big-bucket",
+            "synced/zzz-keep-me.txt",
+            Bytes::from_static(b"remote-concurrent-edit"),
+            "text/plain".into(),
+            BTreeMap::new(),
+            None,
+            Some(StorageVisibility::Common),
+            Some(&viewer),
+        )
+        .await
+        .unwrap();
+
+        let blocked_conflict =
+            crate::folder_sync::make_conflict_path(&local_file, &hive.local_node_id);
+        std::fs::create_dir_all(&blocked_conflict).unwrap();
+
+        let rep3 = hive.folder_sync.sync_rule_once(&hive, &rule.id).await.unwrap();
+        assert_eq!(
+            rep3.conflicts_preserved, 0,
+            "conflict must not report preserved when saving conflict copy failed"
+        );
+        assert_eq!(
+            std::fs::read(&local_file).unwrap(),
+            b"unsaved-local-edit-must-survive",
+            "original local file must remain untouched when saving conflict copy fails!"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn encrypted_snapshot_restore_preserves_aad_context_and_decrypts_in_versioned_bucket() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-snap-aad-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "bee-snap-aad",
+            "127.0.0.1:0",
+            "az-alpha",
+            2,
+            "snapshot-aad-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+
+        // Versioned + encrypted bucket (AES-256-GCM enabled by default)
+        hive.create_bucket("vault-docs").unwrap();
+        hive.set_bucket_versioning("vault-docs", VersioningState::Enabled)
+            .unwrap();
+
+        let common_payload = Bytes::from_static(
+            b"Quarterly audited financials encrypted with AES-256-GCM in a versioned bucket!",
+        );
+        let private_payload = Bytes::from_static(
+            b"Zero-knowledge personal vault key material encrypted before sharding!",
+        );
+
+        let viewer = hive.local_viewer();
+        let orig_common = hive
+            .put_object_scoped(
+                "vault-docs",
+                "reports/q4.txt",
+                common_payload.clone(),
+                "text/plain".into(),
+                BTreeMap::new(),
+                None,
+                Some(StorageVisibility::Common),
+                Some(&viewer),
+            )
+            .await
+            .unwrap();
+        assert!(orig_common.encrypted);
+        assert_ne!(orig_common.version_id, "null");
+
+        let orig_private = hive
+            .put_object_scoped(
+                "vault-docs",
+                "private/keys.txt",
+                private_payload.clone(),
+                "text/plain".into(),
+                BTreeMap::new(),
+                None,
+                Some(StorageVisibility::PrivateVault),
+                Some(&viewer),
+            )
+            .await
+            .unwrap();
+        assert!(orig_private.encrypted);
+        assert_ne!(orig_private.version_id, "null");
+
+        // Take WORM-locked immutable recovery snapshot
+        let snap = hive
+            .create_immutable_snapshot("Before Ransomware", Some("vault-docs".into()), 30)
+            .unwrap();
+        assert_eq!(snap.object_count, 2);
+
+        // Simulate ransomware wipe / overwrite
+        hive.delete_object("vault-docs", "reports/q4.txt", None, "attacker")
+            .unwrap();
+        hive.delete_object("vault-docs", "private/keys.txt", None, "attacker")
+            .unwrap();
+        assert!(hive.get_object("vault-docs", "reports/q4.txt", None).await.is_err());
+
+        // Restore snapshot (assigns brand-new `restore-...` version_id!)
+        let restored_count = hive.restore_immutable_snapshot(&snap.snapshot_id).unwrap();
+        assert_eq!(restored_count, 2);
+
+        // Clear L1 cache completely so GET MUST reconstruct RS shards & run AES-256-GCM AAD auth!
+        hive.cache.invalidate_prefix("");
+
+        let (restored_common_meta, restored_common_bytes) = hive
+            .get_object_for_viewer("vault-docs", "reports/q4.txt", None, &viewer)
+            .await
+            .expect("restored encrypted Common object must authenticate and decrypt!");
+        assert!(restored_common_meta.version_id.starts_with("restore-"));
+        assert_ne!(restored_common_meta.version_id, orig_common.version_id);
+        assert_eq!(
+            restored_common_meta.aad_version_id(),
+            orig_common.version_id.as_str()
+        );
+        assert_eq!(restored_common_bytes, common_payload);
+
+        // Byte-range read on cold cache must ALSO authenticate & decrypt cleanly!
+        hive.cache.invalidate_prefix("");
+        let (_, range_bytes, stripes_decoded) = hive
+            .get_object_range_for_viewer("vault-docs", "reports/q4.txt", None, 0, 16, &viewer)
+            .await
+            .expect("range read on restored encrypted object must authenticate!");
+        assert!(stripes_decoded >= 1);
+        assert_eq!(&range_bytes[..], &common_payload[..=16]);
+
+        let (restored_priv_meta, restored_priv_bytes) = hive
+            .get_object_for_viewer("vault-docs", "private/keys.txt", None, &viewer)
+            .await
+            .expect("restored encrypted PrivateVault object must authenticate and decrypt!");
+        assert!(restored_priv_meta.version_id.starts_with("restore-"));
+        assert_eq!(
+            restored_priv_meta.aad_version_id(),
+            orig_private.version_id.as_str()
+        );
+        assert_eq!(restored_priv_bytes, private_payload);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

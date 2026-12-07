@@ -161,9 +161,11 @@ python3 scripts/docker_e2e_test.py
 
 ### 3. Drop-In AWS CLI v2, Restic & Rclone Integration
 
+S3 SigV4 authentication is **required by default** (`docker-compose.yml` binds demo ports strictly to `127.0.0.1` and uses explicit demo credentials):
+
 ```bash
-export AWS_ACCESS_KEY_ID=s3flyadmin
-export AWS_SECRET_ACCESS_KEY=s3flysecretkey
+export AWS_ACCESS_KEY_ID=s3hive-demo-access-key
+export AWS_SECRET_ACCESS_KEY=s3hive-demo-secret-key
 
 # AWS CLI v2 (authentic AWS4-HMAC-SHA256 SigV4 signing)
 aws --endpoint-url http://127.0.0.1:9101 s3 ls
@@ -174,19 +176,23 @@ restic -r s3:http://127.0.0.1:9101/dna-backups init
 restic -r s3:http://127.0.0.1:9101/dna-backups backup ~/Documents
 
 # Rclone mount or sync
-rclone lsd :s3,provider=Other,endpoint=http://127.0.0.1:9101,access_key_id=s3flyadmin,secret_access_key=s3flysecretkey:
+rclone lsd :s3,provider=Other,endpoint=http://127.0.0.1:9101,access_key_id=s3hive-demo-access-key,secret_access_key=s3hive-demo-secret-key:
 ```
 
 ### 4. Attach an Encrypted S3 Cloud Witness & Local Folder Sync
 
+`s3-fly-node` binds `127.0.0.1:9000` with S3 SigV4 auth enabled by default. Binding a network-facing address (such as `0.0.0.0:9000`) requires explicit non-default `--access-key`, `--secret-key`, and `--cluster-secret`:
+
 ```bash
-# Start a headless node with an offsite Backblaze B2 or Cloudflare R2 witness and live Finder sync
+# Start a network-facing headless node with explicit credentials, an offsite witness, and live Finder sync
 cargo run -p s3-fly-server -- \
   --node-id mac-studio-01 \
   --bind 0.0.0.0:9000 \
   --zone home-studio \
   --data-dir ./.s3hive-data \
-  --require-s3-auth \
+  --access-key "prod-access-key-change-me" \
+  --secret-key "prod-secret-key-change-me" \
+  --cluster-secret "prod-cluster-secret-change-me" \
   --s3-witness "b2-offsite|https://s3.us-west-004.backblazeb2.com|my-opaque-shards|KEY|SECRET|us-west-004|offsite-b2" \
   --sync-folder "$HOME/Documents/FamilySync:family-cloud:common"
 ```

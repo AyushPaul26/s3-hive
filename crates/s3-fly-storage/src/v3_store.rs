@@ -461,6 +461,8 @@ mod tests {
             bucket: "family".into(),
             key: "photos/wedding.jpg".into(),
             version_id: "v1".into(),
+            revision_id: Uuid::new_v4().to_string(),
+            encryption_version_id: Some("v1".into()),
             is_delete_marker: false,
             is_latest: true,
             size: 1024,

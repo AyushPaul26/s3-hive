@@ -1,7 +1,10 @@
 use chrono::Utc;
 use reqwest::Client;
 use s3_fly_core::crypto::{sign_sigv4_headers, SigV4Credentials};
-use s3_fly_server::{build_router, build_router_with_options, WebUiAuth};
+use s3_fly_server::{
+    build_router, build_router_with_options, is_loopback_bind, resolve_server_security_config,
+    WebUiAuth, DEFAULT_DEV_ACCESS_KEY, DEFAULT_DEV_CLUSTER_SECRET, DEFAULT_DEV_SECRET_KEY,
+};
 use s3_fly_swarm::{HealReport, HiveOrganism, OrganismStatus};
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -24,7 +27,9 @@ async fn spawn_test_server(virtual_peers: usize, node_id: &str) -> (String, std:
     )
     .unwrap();
 
-    let app = build_router(hive, endpoint.clone());
+    // Explicit opt-out for loopback integration tests covering S3 XML / API semantics
+    let web_auth = Arc::new(WebUiAuth::open(&dir));
+    let app = build_router_with_options(hive, endpoint.clone(), web_auth, false);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
@@ -1244,6 +1249,249 @@ async fn v3_adaptive_optimizer_simulator_snapshots_shamir_por_and_lab_api_e2e() 
         .unwrap();
     assert_eq!(v3_st["protocol_version"], "s3-hive/3.0");
     assert!(v3_st["dedup_stats"]["effective_savings_percent"].as_f64().unwrap() > 10.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn default_unversioned_bucket_overwrite_converges_across_live_http_peers() {
+    let dir_a = std::env::temp_dir().join(format!("s3-fly-conv-a-{}", Uuid::new_v4()));
+    let dir_b = std::env::temp_dir().join(format!("s3-fly-conv-b-{}", Uuid::new_v4()));
+
+    let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_a = listener_a.local_addr().unwrap();
+    let url_a = format!("http://{addr_a}");
+
+    let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_b = listener_b.local_addr().unwrap();
+    let url_b = format!("http://{addr_b}");
+
+    let creds = SigV4Credentials {
+        access_key: "conv-key".into(),
+        secret_key: "conv-secret".into(),
+        region: "us-east-1".into(),
+    };
+    let hive_a = HiveOrganism::boot(
+        &dir_a,
+        "peer-a",
+        url_a.clone(),
+        "az-1",
+        0,
+        "conv-cluster-secret",
+        creds.clone(),
+    )
+    .unwrap();
+    hive_a.set_advertise_addr(&url_a);
+    let hive_b = HiveOrganism::boot(
+        &dir_b,
+        "peer-b",
+        url_b.clone(),
+        "az-2",
+        0,
+        "conv-cluster-secret",
+        creds.clone(),
+    )
+    .unwrap();
+    hive_b.set_advertise_addr(&url_b);
+
+    // Pair peers symmetrically
+    hive_a.join_remote_peer("peer-b", &url_b, "az-2");
+    hive_b.join_remote_peer("peer-a", &url_a, "az-1");
+
+    let app_a = build_router(Arc::clone(&hive_a), url_a.clone());
+    let app_b = build_router(Arc::clone(&hive_b), url_b.clone());
+    tokio::spawn(async move {
+        axum::serve(listener_a, app_a).await.unwrap();
+    });
+    tokio::spawn(async move {
+        axum::serve(listener_b, app_b).await.unwrap();
+    });
+
+    // Default bucket has VersioningState::Disabled (reuses S3 version_id = "null")
+    hive_a.create_bucket("shared-docs").unwrap();
+
+    // 1. First write on Peer A -> gossip -> Peer B reads & warms its L1 cache with v1
+    let v1_meta = hive_a
+        .put_object(
+            "shared-docs",
+            "status.txt",
+            bytes::Bytes::from_static(b"revision-one-content"),
+            "text/plain".into(),
+            std::collections::BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(v1_meta.version_id, "null");
+
+    hive_a.gossip_tick().await;
+    hive_b.gossip_tick().await;
+
+    let (b_meta_1, b_bytes_1) = hive_b
+        .get_object("shared-docs", "status.txt", None)
+        .await
+        .unwrap();
+    assert_eq!(b_bytes_1, bytes::Bytes::from_static(b"revision-one-content"));
+    assert_eq!(b_meta_1.revision_id, v1_meta.revision_id);
+
+    // 2. Second write (OVERWRITE same key!) on Peer A -> still version_id == "null", new revision_id!
+    let v2_meta = hive_a
+        .put_object(
+            "shared-docs",
+            "status.txt",
+            bytes::Bytes::from_static(b"revision-two-updated-payload"),
+            "text/plain".into(),
+            std::collections::BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(v2_meta.version_id, "null");
+    assert_ne!(v2_meta.revision_id, v1_meta.revision_id);
+
+    // 3. Gossip once -> Peer B MUST converge to v2 metadata AND serve v2 bytes immediately
+    // even WITHOUT manually clearing Peer B's L1 cache!
+    hive_a.gossip_tick().await;
+    hive_b.gossip_tick().await;
+
+    let (b_meta_2, b_bytes_2) = hive_b
+        .get_object("shared-docs", "status.txt", None)
+        .await
+        .unwrap();
+    assert_eq!(b_meta_2.version_id, "null");
+    assert_eq!(b_meta_2.revision_id, v2_meta.revision_id);
+    assert_eq!(
+        b_bytes_2,
+        bytes::Bytes::from_static(b"revision-two-updated-payload")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[tokio::test]
+async fn server_defaults_require_s3_auth_and_explicit_credentials_for_network_binds() {
+    // 1. Verify bind classification & startup security policy
+    assert!(is_loopback_bind("127.0.0.1:9000"));
+    assert!(is_loopback_bind("[::1]:9000"));
+    assert!(is_loopback_bind("localhost:9000"));
+    assert!(!is_loopback_bind("0.0.0.0:9000"));
+    assert!(!is_loopback_bind("[::]:9000"));
+    assert!(!is_loopback_bind("192.168.1.25:9000"));
+
+    // Localhost defaults to require_s3_auth = true
+    let local_cfg = resolve_server_security_config("127.0.0.1:9000", None, None, None, None)
+        .expect("loopback default should succeed");
+    assert!(local_cfg.is_loopback);
+    assert!(local_cfg.require_s3_auth);
+
+    // Network-facing binds MUST reject missing credentials, built-in dev credentials, or disabled auth
+    assert!(resolve_server_security_config("0.0.0.0:9000", None, None, None, None).is_err());
+    assert!(resolve_server_security_config(
+        "0.0.0.0:9000",
+        Some(DEFAULT_DEV_ACCESS_KEY.into()),
+        Some(DEFAULT_DEV_SECRET_KEY.into()),
+        Some("custom-cluster-secret".into()),
+        None,
+    )
+    .is_err());
+    assert!(resolve_server_security_config(
+        "0.0.0.0:9000",
+        Some("prod-access-key".into()),
+        Some("prod-secret-key".into()),
+        Some(DEFAULT_DEV_CLUSTER_SECRET.into()),
+        None,
+    )
+    .is_err());
+    assert!(resolve_server_security_config(
+        "0.0.0.0:9000",
+        Some("prod-access-key".into()),
+        Some("prod-secret-key".into()),
+        Some("prod-cluster-secret".into()),
+        Some(false),
+    )
+    .is_err());
+
+    // Network-facing bind WITH explicit non-default credentials + S3 auth enabled succeeds
+    let net_cfg = resolve_server_security_config(
+        "0.0.0.0:9000",
+        Some("prod-access-key".into()),
+        Some("prod-secret-key".into()),
+        Some("prod-cluster-secret".into()),
+        None,
+    )
+    .expect("explicit non-default credentials should allow network bind");
+    assert!(!net_cfg.is_loopback);
+    assert!(net_cfg.require_s3_auth);
+
+    // 2. Verify `build_router` enforces AWS SigV4 by default and blocks bogus pass / spoofed Host!
+    let dir = std::env::temp_dir().join(format!("s3-fly-sec-def-{}", Uuid::new_v4()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}");
+    let creds = SigV4Credentials {
+        access_key: "explicit-key-01".into(),
+        secret_key: "explicit-secret-01".into(),
+        region: "us-east-1".into(),
+    };
+    let hive = HiveOrganism::boot(
+        &dir,
+        "bee-sec-01",
+        addr.to_string(),
+        "az-alpha",
+        0,
+        "explicit-cluster-secret",
+        creds.clone(),
+    )
+    .unwrap();
+    let web_auth = Arc::new(WebUiAuth::open(&dir));
+    web_auth.set_passcode(Some("lan-pass-1234"));
+    let app = s3_fly_server::build_router_with_auth(hive, endpoint.clone(), web_auth);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let client = Client::new();
+    // Unsigned S3 PUT -> 403 AccessDenied
+    assert_eq!(
+        client
+            .put(format!("{endpoint}/secure-bkt"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    // Fake ?pass=invalid MUST NOT bypass S3 auth -> 403 AccessDenied
+    assert_eq!(
+        client
+            .put(format!("{endpoint}/secure-bkt?pass=pol-forged"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    // Spoofed Host: 127.0.0.1 without session token MUST NOT bypass S3 auth -> 403 AccessDenied
+    assert_eq!(
+        client
+            .put(format!("{endpoint}/secure-bkt"))
+            .header("host", "127.0.0.1:9000")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // Genuine AWS SigV4 signed request -> 200 OK
+    let host_hdr = addr.to_string();
+    let sig_hdrs = sign_sigv4_headers("PUT", "/secure-bkt", "", &host_hdr, b"", &creds, Utc::now());
+    let mut req = client.put(format!("{endpoint}/secure-bkt"));
+    for (k, v) in &sig_hdrs {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    assert_eq!(req.send().await.unwrap().status(), 200);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

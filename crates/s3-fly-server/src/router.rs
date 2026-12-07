@@ -38,7 +38,7 @@ pub struct AppState {
 
 pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
     let web_auth = Arc::new(WebUiAuth::open(&hive.data_dir));
-    build_router_with_options(hive, endpoint_url, web_auth, false)
+    build_router_with_options(hive, endpoint_url, web_auth, true)
 }
 
 pub fn build_router_with_auth(
@@ -46,7 +46,7 @@ pub fn build_router_with_auth(
     endpoint_url: String,
     web_auth: Arc<WebUiAuth>,
 ) -> Router {
-    build_router_with_options(hive, endpoint_url, web_auth, false)
+    build_router_with_options(hive, endpoint_url, web_auth, true)
 }
 
 pub fn build_router_with_options(
@@ -101,6 +101,12 @@ pub fn build_router_with_options(
         .route("/_fly/browse/{bucket}", get(fly_browse_bucket))
         .route("/_fly/folders/{bucket}", post(fly_create_folder))
         .route("/_fly/preview/{bucket}/{*key}", get(fly_preview_object))
+        .route(
+            "/_fly/objects/{bucket}/{*key}",
+            get(fly_get_object)
+                .put(fly_put_object)
+                .delete(fly_delete_object),
+        )
         .route("/_fly/p2p", get(fly_p2p_status))
         .route("/_fly/vault", get(fly_vault_info))
         .route("/_fly/vault/recover", post(fly_vault_recover))
@@ -340,9 +346,11 @@ fn check_immune_and_presign(
     }
 
     if state.require_s3_auth && !authenticated {
-        let is_ui_session = state.web_auth.is_enabled() && state.web_auth.is_authorized(headers);
-        let has_pass = headers.get("x-s3fly-pass").is_some() || query.contains_key("pass");
-        if !is_ui_session && !has_pass {
+        let is_ui_session = state.web_auth.has_valid_session_token(headers);
+        let has_valid_pass = extract_pass_token(headers, query.get("pass").map(String::as_str))
+            .and_then(|p| state.hive.resolve_viewer_by_pass(p))
+            .is_some();
+        if !is_ui_session && !has_valid_pass {
             return Err(s3_err_response(
                 S3FlyError::AccessDenied(
                     "S3 request requires AWS SigV4 Authorization header or presigned URL".into(),
@@ -2410,6 +2418,102 @@ async fn fly_preview_object(
     {
         Ok(prev) => (StatusCode::OK, Json(prev)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/preview"),
+    }
+}
+
+async fn fly_get_object(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((bucket, key)): Path<(String, String)>,
+    Query(q): Query<PassQuery>,
+) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let clean_key = key.trim_start_matches('/');
+    match state
+        .hive
+        .get_object_for_viewer(&bucket, clean_key, None, &viewer)
+        .await
+    {
+        Ok((meta, data)) => {
+            let mut resp_headers = HeaderMap::new();
+            insert_header(&mut resp_headers, "content-type", &meta.content_type);
+            insert_header(&mut resp_headers, "etag", &meta.etag);
+            insert_header(&mut resp_headers, "x-amz-version-id", &meta.version_id);
+            (StatusCode::OK, resp_headers, data).into_response()
+        }
+        Err(e) => s3_err_response(e, "/_fly/objects"),
+    }
+}
+
+async fn fly_put_object(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((bucket, key)): Path<(String, String)>,
+    Query(q): Query<PassQuery>,
+    body: Bytes,
+) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let clean_key = key.trim_start_matches('/');
+    let content_type = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let requested_scope = headers
+        .get("x-s3fly-scope")
+        .and_then(|v| v.to_str().ok())
+        .and_then(StorageVisibility::from_str_loose);
+    match state
+        .hive
+        .put_object_scoped(
+            &bucket,
+            clean_key,
+            body,
+            content_type,
+            BTreeMap::new(),
+            None,
+            requested_scope,
+            Some(&viewer),
+        )
+        .await
+    {
+        Ok(meta) => {
+            let mut resp_headers = HeaderMap::new();
+            insert_header(&mut resp_headers, "etag", &meta.etag);
+            insert_header(&mut resp_headers, "x-amz-version-id", &meta.version_id);
+            (StatusCode::OK, resp_headers, Json(meta)).into_response()
+        }
+        Err(e) => s3_err_response(e, "/_fly/objects"),
+    }
+}
+
+async fn fly_delete_object(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((bucket, key)): Path<(String, String)>,
+    Query(q): Query<PassQuery>,
+) -> Response {
+    let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if viewer.role.is_pollinator() {
+        return s3_err_response(
+            S3FlyError::AccessDenied("Pollinator visitors cannot delete hive files".into()),
+            "/_fly/objects",
+        );
+    }
+    let clean_key = key.trim_start_matches('/');
+    let client = client_key_from_headers(&headers);
+    match state.hive.delete_object(&bucket, clean_key, None, &client) {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => s3_err_response(e, "/_fly/objects"),
     }
 }
 

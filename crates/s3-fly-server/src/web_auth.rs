@@ -2,8 +2,124 @@ use axum::http::HeaderMap;
 use parking_lot::RwLock;
 use s3_fly_core::crypto::{enforce_private_file_perms, hash_passcode_argon2, verify_passcode_hash};
 use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+pub const DEFAULT_DEV_ACCESS_KEY: &str = "s3flyadmin";
+pub const DEFAULT_DEV_SECRET_KEY: &str = "s3flysecretkey";
+pub const DEFAULT_DEV_CLUSTER_SECRET: &str = "s3-hive-personal-swarm";
+
+/// Resolved startup security configuration for `s3-fly-node`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedServerSecurity {
+    pub bind: String,
+    pub is_loopback: bool,
+    pub access_key: String,
+    pub secret_key: String,
+    pub cluster_secret: String,
+    pub require_s3_auth: bool,
+}
+
+/// Returns `true` ONLY when `bind` targets a loopback interface (`127.0.0.0/8`, `::1`, or `localhost`).
+pub fn is_loopback_bind(bind: &str) -> bool {
+    let trimmed = bind.trim();
+    if let Ok(sock) = trimmed.parse::<SocketAddr>() {
+        return sock.ip().is_loopback();
+    }
+    let host = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        trimmed.rsplit_once(':').map(|(h, _)| h).unwrap_or(trimmed)
+    };
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return ip.is_loopback();
+    }
+    host.eq_ignore_ascii_case("localhost")
+}
+
+/// Validate and resolve startup credentials and S3 authentication requirements.
+///
+/// Security invariants:
+/// - S3 SigV4 authentication is **enabled (`true`) by default** everywhere.
+/// - Disabling S3 auth (`require_s3_auth_override == Some(false)`) is allowed **only** on loopback binds.
+/// - Network-facing (non-loopback) binds **must** supply explicit, non-default `access_key`,
+///   `secret_key`, and `cluster_secret` values so a public/LAN deployment can never boot with
+///   hardcoded demo credentials or unauthenticated S3 endpoints.
+pub fn resolve_server_security_config(
+    bind: &str,
+    explicit_access_key: Option<String>,
+    explicit_secret_key: Option<String>,
+    explicit_cluster_secret: Option<String>,
+    require_s3_auth_override: Option<bool>,
+) -> std::result::Result<ResolvedServerSecurity, String> {
+    let is_loopback = is_loopback_bind(bind);
+    let require_s3_auth = require_s3_auth_override.unwrap_or(true);
+
+    let clean = |opt: Option<String>| -> Option<String> {
+        opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let explicit_access_key = clean(explicit_access_key);
+    let explicit_secret_key = clean(explicit_secret_key);
+    let explicit_cluster_secret = clean(explicit_cluster_secret);
+
+    if !is_loopback {
+        if !require_s3_auth {
+            return Err(format!(
+                "refusing to bind network-facing address '{bind}' with S3 authentication disabled; \
+                 enable S3 SigV4 auth or bind to 127.0.0.1"
+            ));
+        }
+        let access_key = explicit_access_key.ok_or_else(|| {
+            format!(
+                "refusing to bind network-facing address '{bind}' without explicit S3 credentials; \
+                 set --access-key / S3_HIVE_ACCESS_KEY and --secret-key / S3_HIVE_SECRET_KEY"
+            )
+        })?;
+        let secret_key = explicit_secret_key.ok_or_else(|| {
+            format!(
+                "refusing to bind network-facing address '{bind}' without explicit S3 secret key; \
+                 set --secret-key / S3_HIVE_SECRET_KEY"
+            )
+        })?;
+        if access_key == DEFAULT_DEV_ACCESS_KEY || secret_key == DEFAULT_DEV_SECRET_KEY {
+            return Err(format!(
+                "refusing to bind network-facing address '{bind}' with built-in default dev S3 credentials; \
+                 set unique --access-key / S3_HIVE_ACCESS_KEY and --secret-key / S3_HIVE_SECRET_KEY"
+            ));
+        }
+        let cluster_secret = explicit_cluster_secret.ok_or_else(|| {
+            format!(
+                "refusing to bind network-facing address '{bind}' without an explicit cluster secret; \
+                 set --cluster-secret / S3_HIVE_CLUSTER_SECRET"
+            )
+        })?;
+        if cluster_secret == DEFAULT_DEV_CLUSTER_SECRET {
+            return Err(format!(
+                "refusing to bind network-facing address '{bind}' with built-in default cluster secret; \
+                 set a unique --cluster-secret / S3_HIVE_CLUSTER_SECRET"
+            ));
+        }
+        return Ok(ResolvedServerSecurity {
+            bind: bind.to_string(),
+            is_loopback,
+            access_key,
+            secret_key,
+            cluster_secret,
+            require_s3_auth: true,
+        });
+    }
+
+    Ok(ResolvedServerSecurity {
+        bind: bind.to_string(),
+        is_loopback,
+        access_key: explicit_access_key.unwrap_or_else(|| DEFAULT_DEV_ACCESS_KEY.to_string()),
+        secret_key: explicit_secret_key.unwrap_or_else(|| DEFAULT_DEV_SECRET_KEY.to_string()),
+        cluster_secret: explicit_cluster_secret
+            .unwrap_or_else(|| DEFAULT_DEV_CLUSTER_SECRET.to_string()),
+        require_s3_auth,
+    })
+}
 
 /// Optional passcode protection for LAN / iPhone browsers opening the Aero Hive 3D Web UI (`/ui`).
 /// Localhost (`127.0.0.1` / `localhost` / `[::1]`) always stays frictionless unless locked, while
@@ -80,6 +196,15 @@ impl WebUiAuth {
         }
         if Self::is_localhost_request(headers) {
             return true;
+        }
+        self.has_valid_session_token(headers)
+    }
+
+    /// Strict session-token check (does NOT trust spoofable `Host` headers).
+    /// Used when deciding whether a Web UI login session may authorize S3 API calls.
+    pub fn has_valid_session_token(&self, headers: &HeaderMap) -> bool {
+        if !self.is_enabled() {
+            return false;
         }
         if let Some(tok) = extract_token(headers) {
             return self.sessions.read().contains(&tok);

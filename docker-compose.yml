@@ -1,7 +1,7 @@
 # 5-Container Real Distributed S3-Hive Cluster — RS(3,2) across 5 independent containers
 # Survives up to 2 simultaneous container crashes/stops with zero data loss & zero read downtime!
 #
-# Ports exposed on localhost:
+# Ports bound strictly to localhost (127.0.0.1) for safe local demo use:
 #   hive-node-1 -> http://127.0.0.1:9101  (Mac Studio M4 · 0.3yr · Prime)
 #   hive-node-2 -> http://127.0.0.1:9102  (MacBook Pro M4 · 0.5yr · Prime)
 #   hive-node-3 -> http://127.0.0.1:9103  (Home NAS NVMe · 1.0yr · Prime)
@@ -16,7 +16,10 @@ x-common-env: &common-env
   S3_HIVE_ERASURE_DATA: "3"
   S3_HIVE_ERASURE_PARITY: "2"
   S3_HIVE_DISABLE_IROH: "true"
-  S3_HIVE_CLUSTER_SECRET: "s3-hive-docker-5node-secret"
+  S3_HIVE_REQUIRE_S3_AUTH: "${S3_HIVE_REQUIRE_S3_AUTH:-true}"
+  S3_HIVE_ACCESS_KEY: "${S3_HIVE_ACCESS_KEY:-s3hive-demo-access-key}"
+  S3_HIVE_SECRET_KEY: "${S3_HIVE_SECRET_KEY:-s3hive-demo-secret-key}"
+  S3_HIVE_CLUSTER_SECRET: "${S3_HIVE_CLUSTER_SECRET:-s3-hive-docker-5node-secret}"
   S3_HIVE_PEERS: "hive-node-1=http://hive-node-1:9000=az-1,hive-node-2=http://hive-node-2:9000=az-2,hive-node-3=http://hive-node-3:9000=az-3,hive-node-4=http://hive-node-4:9000=az-4,hive-node-5=http://hive-node-5:9000=az-5"
 
 services:
@@ -26,7 +29,7 @@ services:
     container_name: s3hive-node-1
     hostname: hive-node-1
     ports:
-      - "9101:9000"
+      - "127.0.0.1:9101:9000"
     volumes:
       - hive-data-1:/data
     environment:
@@ -45,7 +48,7 @@ services:
     container_name: s3hive-node-2
     hostname: hive-node-2
     ports:
-      - "9102:9000"
+      - "127.0.0.1:9102:9000"
     volumes:
       - hive-data-2:/data
     environment:
@@ -64,7 +67,7 @@ services:
     container_name: s3hive-node-3
     hostname: hive-node-3
     ports:
-      - "9103:9000"
+      - "127.0.0.1:9103:9000"
     volumes:
       - hive-data-3:/data
     environment:
@@ -83,7 +86,7 @@ services:
     container_name: s3hive-node-4
     hostname: hive-node-4
     ports:
-      - "9104:9000"
+      - "127.0.0.1:9104:9000"
     volumes:
       - hive-data-4:/data
     environment:
@@ -102,7 +105,7 @@ services:
     container_name: s3hive-node-5
     hostname: hive-node-5
     ports:
-      - "9105:9000"
+      - "127.0.0.1:9105:9000"
     volumes:
       - hive-data-5:/data
     environment:

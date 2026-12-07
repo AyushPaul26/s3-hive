@@ -1340,7 +1340,7 @@ async function uploadFileList(files) {
     try {
       await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open('PUT', `/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
+        xhr.open('PUT', `/_fly/objects/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
         if (S.token) xhr.setRequestHeader('X-S3Fly-Token', S.token);
         if (S.passId) xhr.setRequestHeader('X-S3Fly-Pass', S.passId);
         // CRITICAL: Stamp exact active privacy lane so file ONLY lives in Common OR Private OR Local!
@@ -1414,7 +1414,7 @@ function formatPeerTransport(d) {
 async function deleteObject(bucket, key) {
   if (isPollinator()) return toast('Pollinator visitors cannot delete hive files', true);
   if (!confirm(`Delete '${key}' from '${bucket}'?`)) return;
-  await fetch(`/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
+  await fetch(`/_fly/objects/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
     method: 'DELETE', headers: apiHeaders()
   });
   if (S.selectedFile === key) { S.selectedFile = null; S.preview = null; }

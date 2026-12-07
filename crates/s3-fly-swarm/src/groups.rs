@@ -604,6 +604,8 @@ mod tests {
                 bucket: "my-hive".into(),
                 key: key.into(),
                 version_id: "v1".into(),
+                revision_id: format!("rev-{shard_hash}"),
+                encryption_version_id: Some("v1".into()),
                 is_delete_marker: false,
                 is_latest: true,
                 size: 1000,

@@ -419,6 +419,16 @@ pub struct ObjectMetadata {
     pub bucket: String,
     pub key: String,
     pub version_id: String,
+    /// Distinct internal write revision identifier assigned on every write (even when S3
+    /// `version_id` is `"null"` in unversioned buckets) so peer CRDT merges and L1 caches
+    /// distinguish overwrites cleanly and converge deterministically.
+    #[serde(default)]
+    pub revision_id: String,
+    /// Original version_id authenticated in AES-256-GCM AAD when the ciphertext was produced.
+    /// Preserved across snapshot restores or version re-stamping so restored encrypted objects
+    /// remain readable without re-encrypting immutable shards.
+    #[serde(default)]
+    pub encryption_version_id: Option<String>,
     pub is_delete_marker: bool,
     pub is_latest: bool,
     pub size: u64,
@@ -502,6 +512,33 @@ pub struct ObjectMetadata {
 impl ObjectMetadata {
     pub fn is_striped(&self) -> bool {
         !self.stripes.is_empty()
+    }
+
+    /// Return the version ID bound into AES-256-GCM AAD when this object's ciphertext was encrypted.
+    /// Preserves original encryption context across snapshot restores while staying backward
+    /// compatible with legacy metadata where `encryption_version_id` is `None`.
+    pub fn aad_version_id(&self) -> &str {
+        self.encryption_version_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(self.version_id.as_str())
+    }
+
+    /// Distinct internal write revision ID, unique per write even in unversioned (`"null"`) buckets.
+    /// Falls back deterministically for legacy metadata created before `revision_id` existed.
+    pub fn effective_revision_id(&self) -> String {
+        if !self.revision_id.is_empty() {
+            self.revision_id.clone()
+        } else {
+            format!(
+                "{}:{}:{}:{}:{}",
+                self.version_id,
+                self.blake3_root,
+                self.hlc.physical_ms,
+                self.hlc.logical,
+                self.hlc.node_id
+            )
+        }
     }
 
     /// Return every unique content-addressed BLAKE3 shard hash referenced by this object version.

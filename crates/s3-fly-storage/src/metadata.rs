@@ -433,6 +433,9 @@ impl MetadataStore {
         if meta.hlc.physical_ms == 0 {
             meta.hlc = self.tick_hlc("local");
         }
+        if meta.revision_id.is_empty() {
+            meta.revision_id = Uuid::new_v4().to_string();
+        }
         let mut guard = self.state.write();
         let versioning = guard
             .buckets
@@ -693,6 +696,8 @@ impl MetadataStore {
                     bucket: bucket.to_string(),
                     key: key.to_string(),
                     version_id: dm_id.clone(),
+                    revision_id: Uuid::new_v4().to_string(),
+                    encryption_version_id: None,
                     is_delete_marker: true,
                     is_latest: true,
                     size: 0,
@@ -1122,9 +1127,15 @@ impl MetadataStore {
                         bh.update(b"\0v:");
                         bh.update(v.version_id.as_bytes());
                         bh.update(b":");
+                        bh.update(v.effective_revision_id().as_bytes());
+                        bh.update(b":");
+                        bh.update(v.aad_version_id().as_bytes());
+                        bh.update(b":");
                         bh.update(v.blake3_root.as_bytes());
+                        bh.update(if v.is_delete_marker { b":dm1" } else { b":dm0" });
                         bh.update(&v.hlc.physical_ms.to_be_bytes());
                         bh.update(&v.hlc.logical.to_be_bytes());
+                        bh.update(v.hlc.node_id.as_bytes());
                         for s in &v.shards {
                             for n in &s.assigned_nodes {
                                 bh.update(n.as_bytes());
@@ -1198,6 +1209,16 @@ impl MetadataStore {
             }
         }
 
+        let causal_order_key = |m: &ObjectMetadata| {
+            (
+                m.hlc.physical_ms,
+                m.hlc.logical,
+                m.created_at.timestamp_millis(),
+                m.hlc.node_id.clone(),
+                m.effective_revision_id(),
+            )
+        };
+
         for (bname, robjs) in remote.objects {
             let local_bucket = guard.objects.entry(bname.clone()).or_default();
             for (key, rversions) in robjs {
@@ -1207,10 +1228,12 @@ impl MetadataStore {
                     if rv.hlc.physical_ms > 0 {
                         self.observe_hlc(&rv.hlc, "local");
                     }
-                    if let Some(existing) =
-                        lversions.iter_mut().find(|lv| lv.version_id == rv.version_id)
+                    let rv_rev = rv.effective_revision_id();
+                    if let Some(existing) = lversions
+                        .iter_mut()
+                        .find(|lv| lv.effective_revision_id() == rv_rev)
                     {
-                        // Merge any newly healed/migrated shard or stripe host assignments!
+                        // Exact same internal write revision: merge newly healed/migrated shard or stripe host assignments!
                         if existing.shards.len() == rv.shards.len() {
                             for (ls, rs) in existing.shards.iter_mut().zip(rv.shards.iter()) {
                                 if ls.blake3_hash == rs.blake3_hash
@@ -1243,6 +1266,17 @@ impl MetadataStore {
                                 }
                             }
                         }
+                    } else if let Some(existing) =
+                        lversions.iter_mut().find(|lv| lv.version_id == rv.version_id)
+                    {
+                        // Different internal write revision sharing the same S3 version_id (e.g.
+                        // overwrites in default unversioned / suspended buckets reusing `"null"`):
+                        // replace with the causally newer revision so peers always converge!
+                        if causal_order_key(&rv) > causal_order_key(existing) {
+                            *existing = rv;
+                            key_dirty = true;
+                            merged += 1;
+                        }
                     } else {
                         lversions.push(rv);
                         key_dirty = true;
@@ -1250,22 +1284,8 @@ impl MetadataStore {
                     }
                 }
                 if key_dirty {
-                    // Causal HLC ordering (falls back cleanly to created_at for legacy entries)
-                    lversions.sort_by(|a, b| {
-                        let a_key = (
-                            a.hlc.physical_ms,
-                            a.hlc.logical,
-                            a.created_at.timestamp_millis(),
-                            &a.hlc.node_id,
-                        );
-                        let b_key = (
-                            b.hlc.physical_ms,
-                            b.hlc.logical,
-                            b.created_at.timestamp_millis(),
-                            &b.hlc.node_id,
-                        );
-                        a_key.cmp(&b_key)
-                    });
+                    // Causal HLC ordering (falls back cleanly to created_at & revision_id)
+                    lversions.sort_by(|a, b| causal_order_key(a).cmp(&causal_order_key(b)));
                     for v in lversions.iter_mut() {
                         v.is_latest = false;
                     }
@@ -1345,7 +1365,14 @@ impl MetadataStore {
             }
             for (_key, orig) in objs {
                 let mut cloned = orig.clone();
+                // Preserve the exact version ID bound into the original AES-256-GCM AAD so
+                // restored encrypted objects remain authentic and decryptable even after we
+                // assign a fresh restore version_id / revision_id!
+                if cloned.encryption_version_id.is_none() {
+                    cloned.encryption_version_id = Some(orig.version_id.clone());
+                }
                 cloned.version_id = format!("restore-{}", &Uuid::new_v4().simple().to_string()[..12]);
+                cloned.revision_id = Uuid::new_v4().to_string();
                 cloned.is_delete_marker = false;
                 cloned.is_latest = true;
                 cloned.created_at = Utc::now();
@@ -1383,6 +1410,8 @@ mod tests {
             bucket: "alpha-hive".into(),
             key: "logs/app.log".into(),
             version_id: vid.into(),
+            revision_id: Uuid::new_v4().to_string(),
+            encryption_version_id: Some(vid.into()),
             is_delete_marker: false,
             is_latest: true,
             size: 42,
@@ -1474,5 +1503,113 @@ mod tests {
         assert!(partial_delta.buckets.contains_key("beta-hive"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unversioned_overwrite_assigns_distinct_revision_and_converges_across_peers() {
+        let dir_a = temp_dir("peer-a");
+        let dir_b = temp_dir("peer-b");
+        let store_a = MetadataStore::open(&dir_a).unwrap();
+        let store_b = MetadataStore::open(&dir_b).unwrap();
+
+        // Default buckets have VersioningState::Disabled and reuse version_id = "null"
+        store_a
+            .create_bucket("docs", ErasureProfile::compact())
+            .unwrap();
+
+        let make_unversioned = |root: &str, size: u64, hlc: HlcTimestamp| ObjectMetadata {
+            bucket: "docs".into(),
+            key: "report.txt".into(),
+            version_id: "null".into(),
+            revision_id: String::new(), // put_object_meta assigns distinct internal revision_id
+            encryption_version_id: Some("null".into()),
+            is_delete_marker: false,
+            is_latest: true,
+            size,
+            etag: format!("\"{root}\""),
+            content_type: "text/plain".into(),
+            blake3_root: root.into(),
+            user_metadata: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            storage_class: "STANDARD".into(),
+            encrypted: true,
+            sse_nonce: Some("bm9uY2U=".into()),
+            created_at: Utc::now(),
+            erasure_profile: ErasureProfile::compact(),
+            encoded_payload_len: size as usize,
+            shards: Vec::new(),
+            stripes: Vec::new(),
+            hlc,
+            key_epoch: 0,
+            access_count: 0,
+            last_accessed: Utc::now(),
+            storage_scope: StorageVisibility::Common,
+            uploaded_by_id: "bee-a".into(),
+            uploaded_by_name: "Peer A".into(),
+            uploaded_from_device: "Mac".into(),
+            vault_owner_id: None,
+            encrypted_key_b64: None,
+            encrypted_key_nonce: None,
+            redundancy_strategy: None,
+            object_class: None,
+            compression: s3_fly_core::CompressionCodec::None,
+            original_uncompressed_size: size,
+            dedup_chunks: Vec::new(),
+            manifest_signature_hex: None,
+            manifest_signer_pubkey_hex: None,
+            write_count: 1,
+        };
+
+        // Revision 1 on Peer A -> merge to Peer B
+        let hlc1 = store_a.tick_hlc("peer-a");
+        let rev1 = store_a
+            .put_object_meta(make_unversioned("root-v1", 100, hlc1))
+            .unwrap();
+        assert_eq!(rev1.version_id, "null");
+        assert!(!rev1.revision_id.is_empty());
+
+        let merged1 = store_b.merge_snapshot(store_a.export_snapshot()).unwrap();
+        assert!(merged1 >= 1);
+        let b_v1 = store_b.get_object_meta("docs", "report.txt", None).unwrap();
+        assert_eq!(b_v1.blake3_root, "root-v1");
+        assert_eq!(b_v1.revision_id, rev1.revision_id);
+        let digest_after_v1 = store_b.catalog_digest();
+
+        // Revision 2 (OVERWRITE on same key in unversioned bucket) on Peer A
+        let hlc2 = store_a.tick_hlc("peer-a");
+        let rev2 = store_a
+            .put_object_meta(make_unversioned("root-v2", 222, hlc2))
+            .unwrap();
+        assert_eq!(rev2.version_id, "null");
+        assert_ne!(rev2.revision_id, rev1.revision_id);
+
+        // Merkle delta MUST detect the overwrite on `"null"` and deliver it to Peer B!
+        let delta = store_a.export_delta_for_digests(&digest_after_v1.bucket_digests);
+        assert!(delta.objects.contains_key("docs"));
+        let merged2 = store_b.merge_snapshot(delta).unwrap();
+        assert!(merged2 >= 1);
+
+        // Peer B MUST converge to Revision 2 (not keep serving stale Revision 1!)
+        let b_v2 = store_b.get_object_meta("docs", "report.txt", None).unwrap();
+        assert_eq!(b_v2.version_id, "null");
+        assert_eq!(b_v2.revision_id, rev2.revision_id);
+        assert_eq!(b_v2.blake3_root, "root-v2");
+        assert_eq!(b_v2.size, 222);
+
+        // Merging a stale snapshot containing only Revision 1 must NEVER regress Peer B!
+        let mut stale = CatalogSnapshot::default();
+        stale
+            .objects
+            .entry("docs".into())
+            .or_default()
+            .insert("report.txt".into(), vec![rev1]);
+        let regressed = store_b.merge_snapshot(stale).unwrap();
+        assert_eq!(regressed, 0);
+        let still_v2 = store_b.get_object_meta("docs", "report.txt", None).unwrap();
+        assert_eq!(still_v2.revision_id, rev2.revision_id);
+        assert_eq!(still_v2.blake3_root, "root-v2");
+
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_dir_all(&dir_b);
     }
 }

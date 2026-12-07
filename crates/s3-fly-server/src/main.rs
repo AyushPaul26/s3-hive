@@ -2,7 +2,9 @@ use anyhow::Result;
 use clap::Parser;
 use s3_fly_core::crypto::SigV4Credentials;
 use s3_fly_core::{DeviceClass, DeviceProfile, ErasureProfile, StorageVisibility};
-use s3_fly_server::{build_router_with_options, WebUiAuth};
+use s3_fly_server::{
+    build_router_with_options, resolve_server_security_config, WebUiAuth,
+};
 use s3_fly_swarm::{HiveOrganism, S3WitnessConfig};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -98,9 +100,13 @@ struct Args {
     #[arg(long)]
     secret_key: Option<String>,
 
-    /// Require valid AWS SigV4 Authorization header (or presigned query) on S3 API calls (env: S3_HIVE_REQUIRE_S3_AUTH=true)
+    /// Require valid AWS SigV4 Authorization header (or presigned query) on S3 API calls (default: true; env: S3_HIVE_REQUIRE_S3_AUTH)
     #[arg(long, default_value_t = false)]
     require_s3_auth: bool,
+
+    /// Explicitly allow unsigned S3 requests on loopback binds ONLY (env: S3_HIVE_ALLOW_UNAUTHENTICATED_S3=true)
+    #[arg(long, default_value_t = false)]
+    allow_unauthenticated_s3: bool,
 
     /// Attach a bidirectional local sync folder on boot (`local_path:bucket[:scope[:prefix]]`; env: S3_HIVE_SYNC_FOLDER)
     #[arg(long)]
@@ -132,7 +138,7 @@ async fn main() -> Result<()> {
     let bind = args
         .bind
         .or_else(|| env_str("S3_HIVE_BIND"))
-        .unwrap_or_else(|| "0.0.0.0:9000".to_string());
+        .unwrap_or_else(|| "127.0.0.1:9000".to_string());
     let advertise_addr = args.advertise_addr.or_else(|| env_str("S3_HIVE_ADVERTISE_ADDR"));
     let zone = args
         .zone
@@ -173,22 +179,44 @@ async fn main() -> Result<()> {
     let repair_budget_mbps = args
         .repair_budget_mbps
         .or_else(|| env_str("S3_HIVE_REPAIR_BUDGET_MBPS").and_then(|s| s.parse().ok()));
-    let cluster_secret = args
+    let explicit_cluster_secret = args
         .cluster_secret
-        .or_else(|| env_str("S3_HIVE_CLUSTER_SECRET"))
-        .unwrap_or_else(|| "s3-hive-personal-swarm".to_string());
-    let access_key = args
+        .or_else(|| env_str("S3_HIVE_CLUSTER_SECRET"));
+    let explicit_access_key = args
         .access_key
-        .or_else(|| env_str("S3_HIVE_ACCESS_KEY"))
-        .unwrap_or_else(|| "s3flyadmin".to_string());
-    let secret_key = args
+        .or_else(|| env_str("S3_HIVE_ACCESS_KEY"));
+    let explicit_secret_key = args
         .secret_key
-        .or_else(|| env_str("S3_HIVE_SECRET_KEY"))
-        .unwrap_or_else(|| "s3flysecretkey".to_string());
-    let require_s3_auth = args.require_s3_auth
-        || env_str("S3_HIVE_REQUIRE_S3_AUTH")
-            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
+        .or_else(|| env_str("S3_HIVE_SECRET_KEY"));
+    let allow_unauth_env = env_str("S3_HIVE_ALLOW_UNAUTHENTICATED_S3")
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let require_s3_auth_override = if args.require_s3_auth {
+        Some(true)
+    } else if args.allow_unauthenticated_s3 || allow_unauth_env {
+        Some(false)
+    } else if let Some(v) = env_str("S3_HIVE_REQUIRE_S3_AUTH") {
+        match v.to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" => Some(true),
+            "0" | "false" | "no" => Some(false),
+            _ => Some(true),
+        }
+    } else {
+        None // Defaults to `true` (S3 SigV4 auth required by default!)
+    };
+
+    let security = resolve_server_security_config(
+        &bind,
+        explicit_access_key,
+        explicit_secret_key,
+        explicit_cluster_secret,
+        require_s3_auth_override,
+    )
+    .map_err(|msg| anyhow::anyhow!(msg))?;
+    let cluster_secret = security.cluster_secret;
+    let access_key = security.access_key;
+    let secret_key = security.secret_key;
+    let require_s3_auth = security.require_s3_auth;
     let mut sync_folders = args.sync_folder;
     if let Some(env_sf) = env_str("S3_HIVE_SYNC_FOLDER") {
         for item in env_sf.split(',').map(str::trim).filter(|s| !s.is_empty()) {

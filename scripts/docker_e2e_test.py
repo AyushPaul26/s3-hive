@@ -53,13 +53,39 @@ PASSED = []
 FAILED = []
 
 
-def http_req(method, url, body=None, headers=None, timeout=10):
+DEMO_ACCESS_KEY = os.environ.get("S3_HIVE_ACCESS_KEY", "s3hive-demo-access-key")
+DEMO_SECRET_KEY = os.environ.get("S3_HIVE_SECRET_KEY", "s3hive-demo-secret-key")
+
+
+def http_req(method, url, body=None, headers=None, timeout=10, sign_s3=True):
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
         body = json.dumps(body).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json")
     elif isinstance(body, str):
         body = body.encode("utf-8")
+    parsed = urllib.parse.urlparse(url)
+    lower_hdrs = {k.lower() for k in hdrs}
+    is_s3_route = (
+        not parsed.path.startswith("/_fly/")
+        and not parsed.path.startswith("/_peer/")
+        and not parsed.path.startswith("/ui")
+    )
+    has_existing_auth = (
+        "authorization" in lower_hdrs
+        or "x-s3fly-pass" in lower_hdrs
+        or "X-Amz-Algorithm" in parsed.query
+        or "pass=" in parsed.query
+    )
+    if sign_s3 and is_s3_route and not has_existing_auth:
+        sig_hdrs = sign_aws_sigv4(
+            method,
+            parsed.path or "/",
+            parsed.netloc,
+            body=body or b"",
+            query=parsed.query,
+        )
+        hdrs.update(sig_hdrs)
     req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -689,14 +715,37 @@ def test_18_realistic_durability_redb_and_client_only_phone():
     return f"redb ACID catalog active, 5/5 failure domains ({dur['effective_durability_nines']:.1f} effective nines), iPhone defaults to ClientOnly (0 shards)"
 
 
-def sign_aws_sigv4(method, canonical_uri, host, body=b"", access_key="s3flyadmin", secret_key="s3flysecretkey", region="us-east-1"):
+def sign_aws_sigv4(
+    method,
+    canonical_uri,
+    host,
+    body=b"",
+    access_key=DEMO_ACCESS_KEY,
+    secret_key=DEMO_SECRET_KEY,
+    region="us-east-1",
+    query="",
+):
     now = datetime.datetime.now(datetime.timezone.utc)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now.strftime("%Y%m%d")
     payload_hash = hashlib.sha256(body).hexdigest()
     canonical_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
     signed_headers = "host;x-amz-content-sha256;x-amz-date"
-    canonical_request = f"{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    if query:
+        pairs = []
+        for part in query.split("&"):
+            if not part:
+                continue
+            if "=" in part:
+                k, v = part.split("=", 1)
+                pairs.append((k, v))
+            else:
+                pairs.append((part, ""))
+        pairs.sort()
+        canonical_query = "&".join(f"{k}={v}" for k, v in pairs)
+    else:
+        canonical_query = ""
+    canonical_request = f"{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
     scope = f"{date_stamp}/{region}/s3/aws4_request"
     string_to_sign = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hashlib.sha256(canonical_request.encode()).hexdigest()}"
 
@@ -724,8 +773,8 @@ def test_19_encrypted_s3_cloud_witness_sigv4():
         "bucket": "witness-vault",
         "region": "us-east-1",
         "zone": "az-offsite-cloud",
-        "access_key": "s3flyadmin",
-        "secret_key": "s3flysecretkey",
+        "access_key": DEMO_ACCESS_KEY,
+        "secret_key": DEMO_SECRET_KEY,
         "prefix": "parity",
     }
     attached = post_json(f"{NODES[1]}/_fly/witnesses", witness_cfg)
@@ -735,7 +784,7 @@ def test_19_encrypted_s3_cloud_witness_sigv4():
     # Verify witnesses.json on disk inside s3hive-node-1 is AES-256-GCM sealed (no plaintext secret!)
     sealed_raw = docker_cmd("exec", CONTAINERS[1], "cat", "/data/witnesses.json")
     assert sealed_raw.startswith("S3HIVE-SEALED-V2:"), f"witnesses.json not sealed: {sealed_raw[:60]}"
-    assert "s3flysecretkey" not in sealed_raw, "plaintext secret_key leaked into witnesses.json!"
+    assert DEMO_SECRET_KEY not in sealed_raw, "plaintext secret_key leaked into witnesses.json!"
 
     # Verify GET /_fly/witnesses redacts secret_key
     wlist = get_json(f"{NODES[1]}/_fly/witnesses")
@@ -839,6 +888,10 @@ def test_22_authentic_aws_sigv4_header_auth_and_tamper_rejection():
     payload = b"Verified via authentic AWS4-HMAC-SHA256 Authorization header!"
     uri = "/family-cloud/sigv4-auth-check.txt"
     host = "127.0.0.1:9101"
+
+    # 0. Unsigned S3 request MUST be rejected with HTTP 403 AccessDenied by default!
+    st_unauth, _, _ = http_req("GET", f"{NODES[1]}{uri}", sign_s3=False)
+    assert st_unauth == 403, f"unsigned S3 request expected 403, got {st_unauth}"
 
     # 1. Authentic AWS SigV4 PUT
     hdrs_put = sign_aws_sigv4("PUT", uri, host, payload)

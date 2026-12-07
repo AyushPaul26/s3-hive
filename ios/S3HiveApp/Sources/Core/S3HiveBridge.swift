@@ -328,7 +328,7 @@ final class HiveEngine: ObservableObject {
         #endif
 
         // Companion LAN PUT fallback
-        guard let url = URL(string: "\(remoteMacEndpoint)/\(bucket)/\(key)") else { return }
+        guard let url = URL(string: "\(remoteMacEndpoint)/_fly/objects/\(bucket)/\(key)") else { return }
         withAnimation {
             if let idx = activeUploads.firstIndex(where: { $0.id == uploadID }) {
                 activeUploads[idx].progress = 0.55
@@ -464,7 +464,7 @@ final class HiveEngine: ObservableObject {
             }.value
         }
         #endif
-        guard let url = URL(string: "\(remoteMacEndpoint)/\(selectedBucket)/\(key)") else { return nil }
+        guard let url = URL(string: "\(remoteMacEndpoint)/_fly/objects/\(selectedBucket)/\(key)") else { return nil }
         return try? await URLSession.shared.data(from: url).0
     }
 
@@ -483,7 +483,7 @@ final class HiveEngine: ObservableObject {
             return
         }
         #endif
-        guard let url = URL(string: "\(remoteMacEndpoint)/\(selectedBucket)/\(key)") else { return }
+        guard let url = URL(string: "\(remoteMacEndpoint)/_fly/objects/\(selectedBucket)/\(key)") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "DELETE"
         _ = try? await URLSession.shared.data(for: req)
