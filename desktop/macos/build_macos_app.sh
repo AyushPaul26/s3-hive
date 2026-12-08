@@ -8,9 +8,10 @@ DIST_DIR="${ROOT_DIR}/dist/macos"
 APP_DIR="${DIST_DIR}/S3-Hive.app"
 DESKTOP_BIN="${ROOT_DIR}/target/release/s3-fly-desktop"
 NODE_BIN="${ROOT_DIR}/target/release/s3-fly-node"
+HIVE_BIN="${ROOT_DIR}/target/release/s3-hive"
 
 if [[ ! -f "${DESKTOP_BIN}" ]]; then
-  echo "Missing ${DESKTOP_BIN}; run cargo build --release -p s3-fly-desktop -p s3-fly-server first." >&2
+  echo "Missing ${DESKTOP_BIN}; run cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive first." >&2
   exit 1
 fi
 
@@ -20,6 +21,9 @@ mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 install -m 0755 "${DESKTOP_BIN}" "${APP_DIR}/Contents/MacOS/s3-fly-desktop"
 if [[ -f "${NODE_BIN}" ]]; then
   install -m 0755 "${NODE_BIN}" "${APP_DIR}/Contents/MacOS/s3-fly-node"
+fi
+if [[ -f "${HIVE_BIN}" ]]; then
+  install -m 0755 "${HIVE_BIN}" "${APP_DIR}/Contents/MacOS/s3-hive"
 fi
 install -m 0644 "${ROOT_DIR}/desktop/assets/s3-hive.svg" "${APP_DIR}/Contents/Resources/s3-hive.svg"
 
