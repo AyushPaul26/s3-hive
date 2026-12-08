@@ -92,7 +92,7 @@ struct MobilePeerView: View {
                             }
                         }
 
-                    Button {
+                    HiveButton {
                         Task { await engine.applyStorageRole(selectedRole, quotaGB: quotaGB) }
                     } label: {
                         Text("Save Mobile Peer Policy")
@@ -103,7 +103,6 @@ struct MobilePeerView: View {
                             .background(palette.accentPrimary)
                             .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                 }
 
                 HiveCard {
@@ -120,7 +119,7 @@ struct MobilePeerView: View {
                             .background(palette.surfaceWell)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                        Button {
+                        HiveButton {
                             UIPasteboard.general.string = ep
                         } label: {
                             Label("Copy EndpointId", systemImage: "doc.on.doc")
@@ -131,7 +130,6 @@ struct MobilePeerView: View {
                                 .background(palette.surfaceWell)
                                 .clipShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     } else {
                         Text("Starting iroh QUIC endpoint...")
                             .font(.caption)

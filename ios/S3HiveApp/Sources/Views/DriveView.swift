@@ -117,7 +117,7 @@ struct DriveView: View {
             }
 
             // Floating + Add Pill
-            Button {
+            HiveButton {
                 showAddSheet = true
             } label: {
                 HStack(spacing: 7) {
@@ -133,7 +133,6 @@ struct DriveView: View {
                 .clipShape(Capsule())
                 .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
             }
-            .buttonStyle(.plain)
             .padding(.trailing, gutter)
             .padding(.bottom, 16)
 
@@ -279,14 +278,13 @@ struct DriveView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(palette.inkSecondary)
                     Spacer()
-                    Button {
+                    HiveButton {
                         Task { await engine.syncAllGroupsNow() }
                     } label: {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(palette.accentPrimary)
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -302,7 +300,7 @@ struct DriveView: View {
             HStack(spacing: 8) {
                 ForEach(scopedBuckets) { bucket in
                     let selected = bucket.name == engine.selectedBucket
-                    Button {
+                    HiveButton {
                         engine.selectedBucket = bucket.name
                         engine.currentPrefix = ""
                         Task { await engine.refreshBrowse() }
@@ -316,11 +314,10 @@ struct DriveView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: selected ? 0 : 1))
                     }
-                    .buttonStyle(.plain)
                 }
 
                 if tech {
-                    Button {
+                    HiveButton {
                         newSpaceName = ""
                         newSpaceHiveID = activeHive?.id ?? engine.groups.first?.id ?? ""
                         newSpaceLane = engine.groups.isEmpty ? .localOnly : .common
@@ -335,7 +332,6 @@ struct DriveView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -347,7 +343,7 @@ struct DriveView: View {
             HStack(spacing: 8) {
                 ForEach(StorageLane.allCases) { lane in
                     let selected = engine.activeLane == lane
-                    Button {
+                    HiveButton {
                         engine.activeLane = lane
                         engine.currentPrefix = ""
                         Task { await engine.refreshBrowse() }
@@ -361,7 +357,6 @@ struct DriveView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: selected ? 0 : 1))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         } else {
@@ -370,7 +365,7 @@ struct DriveView: View {
                     ForEach([StorageLane.common, StorageLane.privateVault]) { lane in
                         let selected = engine.activeLane == lane
                         let label = lane == .common ? "Shared" : "Private (Just Me)"
-                        Button {
+                        HiveButton {
                             engine.activeLane = lane
                             engine.currentPrefix = ""
                             Task { await engine.refreshBrowse() }
@@ -383,7 +378,6 @@ struct DriveView: View {
                                 .background(selected ? palette.accentPrimary : Color.clear)
                                 .clipShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(4)
@@ -392,7 +386,7 @@ struct DriveView: View {
                 .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
 
                 if engine.activeLane == .localOnly {
-                    Button {
+                    HiveButton {
                         engine.activeLane = .common
                         Task { await engine.refreshBrowse() }
                     } label: {
@@ -404,7 +398,6 @@ struct DriveView: View {
                             .background(palette.laneLocalTint)
                             .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -415,7 +408,7 @@ struct DriveView: View {
         HStack {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    Button {
+                    HiveButton {
                         engine.currentPrefix = ""
                         Task { await engine.refreshBrowse() }
                     } label: {
@@ -428,10 +421,9 @@ struct DriveView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
 
                     if !engine.currentPrefix.isEmpty {
-                        Button {
+                        HiveButton {
                             let parts = engine.currentPrefix.split(separator: "/").dropLast()
                             engine.currentPrefix = parts.isEmpty ? "" : parts.joined(separator: "/") + "/"
                             Task { await engine.refreshBrowse() }
@@ -445,13 +437,12 @@ struct DriveView: View {
                                 .clipShape(Capsule())
                                 .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
 
             if !tech {
-                Button {
+                HiveButton {
                     engine.activeLane = (engine.activeLane == .localOnly) ? .common : .localOnly
                     engine.currentPrefix = ""
                     Task { await engine.refreshBrowse() }
@@ -460,10 +451,9 @@ struct DriveView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(palette.inkSecondary)
                 }
-                .buttonStyle(.plain)
             }
 
-            Button {
+            HiveButton {
                 engine.isGridView.toggle()
             } label: {
                 Image(systemName: engine.isGridView ? "list.bullet" : "square.grid.3x3")
@@ -471,7 +461,6 @@ struct DriveView: View {
                     .foregroundStyle(palette.inkPrimary)
                     .frame(width: 36, height: 36)
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -503,7 +492,7 @@ struct DriveView: View {
 
     @ViewBuilder
     private func folderRowCard(_ folder: HiveFolderItem, palette: HivePalette, tech: Bool) -> some View {
-        Button {
+        HiveButton {
             engine.currentPrefix = folder.prefix
             Task { await engine.refreshBrowse() }
         } label: {
@@ -533,13 +522,12 @@ struct DriveView: View {
             .clipShape(RoundedRectangle(cornerRadius: tech ? 12 : 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: tech ? 12 : 16, style: .continuous).stroke(palette.rimSubtle, lineWidth: 1))
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private func fileRowCard(_ file: HiveFileItem, palette: HivePalette, tech: Bool) -> some View {
         HStack(spacing: 12) {
-            Button {
+            HiveButton {
                 openPreview(file)
             } label: {
                 HStack(spacing: 12) {
@@ -562,7 +550,6 @@ struct DriveView: View {
                     Spacer()
                 }
             }
-            .buttonStyle(.plain)
 
             Menu {
                 Button {
@@ -599,7 +586,7 @@ struct DriveView: View {
     @ViewBuilder
     private func fileGridCell(_ file: HiveFileItem, palette: HivePalette, tech: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
-            Button {
+            HiveButton {
                 openPreview(file)
             } label: {
                 VStack(spacing: 8) {
@@ -622,7 +609,6 @@ struct DriveView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(palette.rimSubtle, lineWidth: 1))
             }
-            .buttonStyle(.plain)
 
             Menu {
                 Button { openPreview(file) } label: { Label("Open Preview", systemImage: "eye") }

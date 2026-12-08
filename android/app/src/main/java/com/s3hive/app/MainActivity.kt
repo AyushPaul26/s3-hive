@@ -50,6 +50,7 @@ import com.s3hive.app.ui.SharingScreen
 import com.s3hive.app.ui.components.HiveSwitcherSheet
 import com.s3hive.app.ui.components.HiveTopBar
 import com.s3hive.app.ui.components.QuickStatusAndModeSheet
+import com.s3hive.app.ui.components.withTapFeedback
 import com.s3hive.app.ui.theme.HiveTheme
 import com.s3hive.app.ui.theme.S3HiveTheme
 import com.s3hive.app.ui.theme.UiMode
@@ -148,21 +149,21 @@ private fun S3HiveRootApp(vm: S3HiveViewModel) {
                 NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
+                        onClick = withTapFeedback { selectedTab = 0 },
                         icon = { Icon(Icons.Default.Folder, contentDescription = "Files") },
                         label = { Text("Files") },
                         colors = navItemColors,
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
+                        onClick = withTapFeedback { selectedTab = 1 },
                         icon = { Icon(Icons.Default.Cloud, contentDescription = if (tech) "Hives" else "Circles") },
                         label = { Text(if (tech) "Hives" else "Circles") },
                         colors = navItemColors,
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
+                        onClick = withTapFeedback { selectedTab = 2 },
                         icon = {
                             Icon(
                                 if (tech) Icons.Default.VerifiedUser else Icons.Default.Settings,
@@ -175,7 +176,7 @@ private fun S3HiveRootApp(vm: S3HiveViewModel) {
                     if (tech) {
                         NavigationBarItem(
                             selected = selectedTab == 3,
-                            onClick = { selectedTab = 3 },
+                            onClick = withTapFeedback { selectedTab = 3 },
                             icon = { Icon(Icons.Default.PhoneAndroid, contentDescription = "Node") },
                             label = { Text("Node") },
                             colors = navItemColors,
@@ -210,7 +211,7 @@ private fun S3HiveRootApp(vm: S3HiveViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { vm.clearBanner() }) {
+                    TextButton(onClick = withTapFeedback { vm.clearBanner() }) {
                         Text("Dismiss", color = bannerFg)
                     }
                 }

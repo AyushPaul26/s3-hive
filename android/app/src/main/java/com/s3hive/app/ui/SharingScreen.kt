@@ -7,7 +7,6 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +68,8 @@ import com.s3hive.app.core.formatLastSeenAgo
 import com.s3hive.app.ui.components.HiveCard
 import com.s3hive.app.ui.components.HiveEmptyState
 import com.s3hive.app.ui.components.LivenessPill
+import com.s3hive.app.ui.components.feedbackClickable
+import com.s3hive.app.ui.components.withTapFeedback
 import com.s3hive.app.ui.theme.HiveMonoStyle
 import com.s3hive.app.ui.theme.HiveTheme
 
@@ -129,7 +130,7 @@ fun SharingScreen(
                     )
                 }
                 OutlinedButton(
-                    onClick = { vm.syncAllHives() },
+                    onClick = withTapFeedback { vm.syncAllHives() },
                     shape = CircleShape,
                     border = BorderStroke(1.dp, colors.rimSubtle),
                 ) {
@@ -189,7 +190,7 @@ fun SharingScreen(
                     color = colors.inkSecondary,
                 )
                 Button(
-                    onClick = { showHiveQrScanner = true },
+                    onClick = withTapFeedback { showHiveQrScanner = true },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accentPrimary,
@@ -207,7 +208,7 @@ fun SharingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showAdvancedJoin = !showAdvancedJoin }
+                        .feedbackClickable { showAdvancedJoin = !showAdvancedJoin }
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -241,7 +242,7 @@ fun SharingScreen(
                         )
                         if (inviteLink.isNotBlank()) {
                             OutlinedButton(
-                                onClick = {
+                                onClick = withTapFeedback {
                                     focus.clearFocus()
                                     vm.handleScannedOrDeepLink(inviteLink)
                                     inviteLink = ""
@@ -280,7 +281,7 @@ fun SharingScreen(
                                 keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                             )
                             Button(
-                                onClick = {
+                                onClick = withTapFeedback {
                                     focus.clearFocus()
                                     vm.joinHiveByPassphrase(joinName, joinPass, joinHint)
                                 },
@@ -302,7 +303,7 @@ fun SharingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showCreateCircle = !showCreateCircle },
+                        .feedbackClickable { showCreateCircle = !showCreateCircle },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -340,7 +341,7 @@ fun SharingScreen(
                             )
                         }
                         OutlinedButton(
-                            onClick = {
+                            onClick = withTapFeedback {
                                 focus.clearFocus()
                                 vm.createHive(newHiveName, newHivePass)
                                 newHiveName = ""
@@ -455,7 +456,7 @@ private fun HiveGroupCard(
                 caps.forEach { (mb, label) ->
                     FilterChip(
                         selected = currentMb == mb,
-                        onClick = { onSetQuotaMb(mb) },
+                        onClick = withTapFeedback { onSetQuotaMb(mb) },
                         label = { Text(label) },
                     )
                 }
@@ -531,7 +532,7 @@ private fun HiveGroupCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
-                onClick = onShareInvite,
+                onClick = withTapFeedback(onShareInvite),
                 shape = CircleShape,
                 border = BorderStroke(1.dp, colors.rimSubtle),
                 modifier = Modifier
@@ -543,7 +544,7 @@ private fun HiveGroupCard(
                 Text("Share Invite")
             }
             OutlinedButton(
-                onClick = onCopyInvite,
+                onClick = withTapFeedback(onCopyInvite),
                 shape = CircleShape,
                 border = BorderStroke(1.dp, colors.rimSubtle),
                 modifier = Modifier.defaultMinSize(minHeight = 44.dp),
@@ -556,7 +557,7 @@ private fun HiveGroupCard(
 
         if (hasUnlinkedOtherDevice) {
             TextButton(
-                onClick = onScanIdentityQr,
+                onClick = withTapFeedback(onScanIdentityQr),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))

@@ -81,7 +81,7 @@ struct LabSafetyView: View {
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
 
-                    Button {
+                    HiveButton {
                         showQRScanner = true
                     } label: {
                         Label("Scan Pairing QR", systemImage: "qrcode.viewfinder")
@@ -92,9 +92,8 @@ struct LabSafetyView: View {
                             .background(palette.accentPrimary)
                             .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
 
-                    Button {
+                    HiveButton {
                         Task { await engine.revealVaultPhraseWithFaceID() }
                     } label: {
                         Label("Show My Pairing QR & 16 Words (Face ID)", systemImage: "faceid")
@@ -105,7 +104,6 @@ struct LabSafetyView: View {
                             .background(palette.surfaceWell)
                             .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
 
                     if let uri = engine.revealedIdentityURI, !uri.isEmpty {
                         VStack(spacing: 10) {
@@ -173,7 +171,7 @@ struct LabSafetyView: View {
                         }
                     }
 
-                    Button {
+                    HiveButton {
                         Task { await engine.createWormSnapshot() }
                     } label: {
                         Text(tech ? "Lock 30-Day WORM Snapshot" : "Save Restore Point")
@@ -184,7 +182,6 @@ struct LabSafetyView: View {
                             .background(palette.accentPrimary)
                             .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
 
                     ForEach(engine.snapshots) { snap in
                         HStack {
@@ -224,7 +221,7 @@ struct LabSafetyView: View {
                         HStack(spacing: 8) {
                             ForEach([4.0, 16.0, 64.0], id: \.self) { gb in
                                 let selected = Int(engine.storageQuotaGB) == Int(gb)
-                                Button {
+                                HiveButton {
                                     Task { await engine.applyStorageRole(engine.mobileRole, quotaGB: gb) }
                                 } label: {
                                     Text("\(Int(gb)) GB")
@@ -235,7 +232,6 @@ struct LabSafetyView: View {
                                         .background(selected ? palette.accentPrimary : palette.surfaceWell)
                                         .clipShape(Capsule())
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
 

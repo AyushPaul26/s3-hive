@@ -43,6 +43,7 @@ import com.s3hive.app.core.S3HiveViewModel
 import com.s3hive.app.core.formatBytes
 import com.s3hive.app.ui.components.HiveCard
 import com.s3hive.app.ui.components.LivenessPill
+import com.s3hive.app.ui.components.withTapFeedback
 import com.s3hive.app.ui.theme.HiveMonoStyle
 import com.s3hive.app.ui.theme.HiveTheme
 
@@ -123,7 +124,7 @@ fun MobilePeerScreen(
                     ).forEach { (wire, label) ->
                         FilterChip(
                             selected = state.storageRole.equals(wire, ignoreCase = true),
-                            onClick = { vm.setStorageRoleAndQuota(wire, state.quotaMb) },
+                            onClick = withTapFeedback { vm.setStorageRoleAndQuota(wire, state.quotaMb) },
                             label = { Text(label) },
                         )
                     }
@@ -175,7 +176,7 @@ fun MobilePeerScreen(
                     ).forEach { (mb, label) ->
                         FilterChip(
                             selected = state.quotaMb == mb,
-                            onClick = { vm.setStorageRoleAndQuota(state.storageRole, mb) },
+                            onClick = withTapFeedback { vm.setStorageRoleAndQuota(state.storageRole, mb) },
                             label = { Text(label) },
                         )
                     }
@@ -213,7 +214,7 @@ fun MobilePeerScreen(
                 }
                 if (state.irohNodeId != null) {
                     OutlinedButton(
-                        onClick = {
+                        onClick = withTapFeedback {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("S3-Hive iroh EndpointId", state.irohNodeId))
                         },

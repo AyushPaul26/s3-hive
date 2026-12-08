@@ -6,7 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,6 +88,8 @@ import com.s3hive.app.ui.components.HiveCard
 import com.s3hive.app.ui.components.HiveEmptyState
 import com.s3hive.app.ui.components.LivenessPill
 import com.s3hive.app.ui.components.PrivacyLaneBadge
+import com.s3hive.app.ui.components.feedbackClickable
+import com.s3hive.app.ui.components.withTapFeedback
 import com.s3hive.app.ui.theme.HiveMonoStyle
 import com.s3hive.app.ui.theme.HiveTheme
 import java.util.Locale
@@ -206,7 +207,7 @@ fun DriveScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(
-                                    onClick = { vm.syncAllHives() },
+                                    onClick = withTapFeedback { vm.syncAllHives() },
                                     modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
@@ -236,13 +237,13 @@ fun DriveScreen(
                             val selected = state.selectedBucket == b
                             FilterChip(
                                 selected = selected,
-                                onClick = { vm.selectBucket(b) },
+                                onClick = withTapFeedback { vm.selectBucket(b) },
                                 label = { Text(if (tech) b else humanizeSpaceName(b)) },
                             )
                         }
                         if (tech) {
                             OutlinedButton(
-                                onClick = { showNewSpace = true },
+                                onClick = withTapFeedback { showNewSpace = true },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, colors.rimSubtle),
@@ -269,7 +270,7 @@ fun DriveScreen(
                             val selected = state.activeLane == lane
                             FilterChip(
                                 selected = selected,
-                                onClick = { vm.selectLane(lane) },
+                                onClick = withTapFeedback { vm.selectLane(lane) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = when (lane) {
@@ -305,7 +306,8 @@ fun DriveScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 40.dp)
-                                        .clickable { vm.selectLane(lane) },
+                                        .clip(CircleShape)
+                                        .feedbackClickable { vm.selectLane(lane) },
                                     shape = CircleShape,
                                     color = if (selected) colors.accentPrimary else colors.surfaceWell,
                                 ) {
@@ -337,7 +339,9 @@ fun DriveScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = colors.laneLocalTint,
-                                modifier = Modifier.clickable { vm.selectLane(PrivacyLane.COMMON) },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .feedbackClickable { vm.selectLane(PrivacyLane.COMMON) },
                             ) {
                                 Text(
                                     text = "Viewing: This Phone Only (tap to return to Shared)",
@@ -376,7 +380,9 @@ fun DriveScreen(
                             shape = CircleShape,
                             color = if (state.currentPrefix.isEmpty()) colors.surfaceWell else colors.surface,
                             border = BorderStroke(1.dp, colors.rimSubtle),
-                            modifier = Modifier.clickable { vm.navigateToPrefix("") },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .feedbackClickable { vm.navigateToPrefix("") },
                         ) {
                             Text(
                                 text = if (tech) state.selectedBucket else humanizeSpaceName(state.selectedBucket),
@@ -396,7 +402,9 @@ fun DriveScreen(
                                 Surface(
                                     shape = CircleShape,
                                     color = colors.surfaceWell,
-                                    modifier = Modifier.clickable { vm.navigateToPrefix(target) },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .feedbackClickable { vm.navigateToPrefix(target) },
                                 ) {
                                     Text(
                                         text = part,
@@ -413,7 +421,7 @@ fun DriveScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!tech) {
                             TextButton(
-                                onClick = {
+                                onClick = withTapFeedback {
                                     vm.selectLane(
                                         if (state.activeLane == PrivacyLane.LOCAL_ONLY) PrivacyLane.COMMON
                                         else PrivacyLane.LOCAL_ONLY,
@@ -428,7 +436,7 @@ fun DriveScreen(
                             }
                         }
                         IconButton(
-                            onClick = { vm.setGridView(!state.isGridView) },
+                            onClick = withTapFeedback { vm.setGridView(!state.isGridView) },
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
                             Icon(
@@ -538,7 +546,7 @@ fun DriveScreen(
 
         // Thumb-friendly primary "+" CTA
         ExtendedFloatingActionButton(
-            onClick = { showAddSheet = true },
+            onClick = withTapFeedback { showAddSheet = true },
             containerColor = colors.accentPrimary,
             contentColor = colors.onAccentPrimary,
             shape = CircleShape,
@@ -573,7 +581,7 @@ fun DriveScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Button(
-                    onClick = {
+                    onClick = withTapFeedback {
                         showAddSheet = false
                         docPicker.launch(arrayOf("*/*"))
                     },
@@ -591,7 +599,7 @@ fun DriveScreen(
                     Text("Upload Photos or Files", fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
-                    onClick = {
+                    onClick = withTapFeedback {
                         showAddSheet = false
                         showNewFolder = true
                     },
@@ -607,7 +615,7 @@ fun DriveScreen(
                 }
                 if (tech) {
                     OutlinedButton(
-                        onClick = {
+                        onClick = withTapFeedback {
                             showAddSheet = false
                             showNewSpace = true
                         },
@@ -664,7 +672,7 @@ fun DriveScreen(
                 }
 
                 Button(
-                    onClick = {
+                    onClick = withTapFeedback {
                         actionTargetFile = null
                         openOrShareFile(file)
                     },
@@ -683,7 +691,7 @@ fun DriveScreen(
                 }
 
                 OutlinedButton(
-                    onClick = {
+                    onClick = withTapFeedback {
                         actionTargetFile = null
                         vm.shareFile(file) { shareIntent ->
                             context.startActivity(Intent.createChooser(shareIntent, "Share ${file.name}"))
@@ -701,7 +709,7 @@ fun DriveScreen(
                 }
 
                 OutlinedButton(
-                    onClick = {
+                    onClick = withTapFeedback {
                         actionTargetFile = null
                         deleteConfirmFile = file
                     },
@@ -748,7 +756,7 @@ fun DriveScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = {
+                    onClick = withTapFeedback {
                         vm.createFolder(folderName)
                         folderName = ""
                         showNewFolder = false
@@ -756,7 +764,7 @@ fun DriveScreen(
                 ) { Text("Create") }
             },
             dismissButton = {
-                TextButton(onClick = { showNewFolder = false }) { Text("Cancel") }
+                TextButton(onClick = withTapFeedback { showNewFolder = false }) { Text("Cancel") }
             },
         )
     }
@@ -777,7 +785,7 @@ fun DriveScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = {
+                    onClick = withTapFeedback {
                         vm.createSpace(spaceName, state.selectedGroupId)
                         spaceName = ""
                         showNewSpace = false
@@ -785,7 +793,7 @@ fun DriveScreen(
                 ) { Text("Create") }
             },
             dismissButton = {
-                TextButton(onClick = { showNewSpace = false }) { Text("Cancel") }
+                TextButton(onClick = withTapFeedback { showNewSpace = false }) { Text("Cancel") }
             },
         )
     }
@@ -836,12 +844,14 @@ private fun FileRowCard(
 ) {
     val colors = HiveTheme.colors
     val density = HiveTheme.density
+    val shape = RoundedCornerShape(density.cardRadius)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = density.rowMinHeight)
-            .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(density.cardRadius),
+            .clip(shape)
+            .feedbackClickable(onOpen),
+        shape = shape,
         color = colors.surface,
         border = BorderStroke(1.dp, colors.rimSubtle),
     ) {
@@ -879,7 +889,7 @@ private fun FileRowCard(
                 }
             }
             IconButton(
-                onClick = onMore,
+                onClick = withTapFeedback(onMore),
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) {
                 Icon(
@@ -901,11 +911,13 @@ private fun FileGridTile(
     onMore: () -> Unit,
 ) {
     val colors = HiveTheme.colors
+    val shape = RoundedCornerShape(14.dp)
     Surface(
         modifier = modifier
             .aspectRatio(0.92f)
-            .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(14.dp),
+            .clip(shape)
+            .feedbackClickable(onOpen),
+        shape = shape,
         color = colors.surface,
         border = BorderStroke(1.dp, colors.rimSubtle),
     ) {
@@ -938,7 +950,7 @@ private fun FileGridTile(
                     .align(Alignment.TopEnd)
                     .size(28.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onMore),
+                    .feedbackClickable(onMore),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,7 +94,8 @@ fun HiveTopBar(
                 modifier = Modifier
                     .defaultMinSize(minHeight = 42.dp)
                     .weight(1f, fill = false)
-                    .clickable(onClick = onOpenHiveSwitcher),
+                    .clip(CircleShape)
+                    .feedbackClickable(onOpenHiveSwitcher),
             ) {
                 Row(
                     modifier = Modifier.padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
@@ -133,7 +133,8 @@ fun HiveTopBar(
                 border = BorderStroke(1.dp, colors.rimSubtle),
                 modifier = Modifier
                     .defaultMinSize(minHeight = 42.dp)
-                    .clickable(onClick = onOpenStatusSheet),
+                    .clip(CircleShape)
+                    .feedbackClickable(onOpenStatusSheet),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -186,10 +187,11 @@ fun HiveCard(
 ) {
     val colors = HiveTheme.colors
     val density = HiveTheme.density
-    val clickableMod = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
+    val shape = RoundedCornerShape(density.cardRadius)
     Surface(
-        modifier = clickableMod.fillMaxWidth(),
-        shape = RoundedCornerShape(density.cardRadius),
+        modifier = (if (onClick != null) modifier.clip(shape).feedbackClickable(onClick) else modifier)
+            .fillMaxWidth(),
+        shape = shape,
         color = colors.surface,
         border = BorderStroke(1.dp, colors.rimSubtle),
     ) {
@@ -226,7 +228,8 @@ fun ModeSegmentedToggle(
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 40.dp)
-                    .clickable { onSelect(itemMode) },
+                    .clip(CircleShape)
+                    .feedbackClickable { onSelect(itemMode) },
                 shape = CircleShape,
                 color = if (selected) colors.accentPrimary else colors.surfaceWell,
             ) {
@@ -434,7 +437,7 @@ fun HiveEmptyState(
             if (ctaLabel != null && onCta != null) {
                 Spacer(Modifier.height(4.dp))
                 Button(
-                    onClick = onCta,
+                    onClick = withTapFeedback(onCta),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accentPrimary,
@@ -490,15 +493,17 @@ fun HiveSwitcherSheet(
             } else {
                 state.groups.forEach { group ->
                     val selected = group.id == state.selectedGroupId
+                    val shape = RoundedCornerShape(12.dp)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 52.dp)
-                            .clickable {
+                            .clip(shape)
+                            .feedbackClickable {
                                 onSelectGroup(group.id)
                                 onDismiss()
                             },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = shape,
                         color = if (selected) colors.surfaceWell else colors.surface,
                         border = BorderStroke(
                             1.dp,
@@ -535,7 +540,7 @@ fun HiveSwitcherSheet(
             }
 
             OutlinedButton(
-                onClick = {
+                onClick = withTapFeedback {
                     onDismiss()
                     onOpenCirclesTab()
                 },
@@ -606,7 +611,7 @@ fun QuickStatusAndModeSheet(
             }
 
             Button(
-                onClick = {
+                onClick = withTapFeedback {
                     onSyncNow()
                     onDismiss()
                 },
@@ -690,7 +695,7 @@ fun ConfirmDeleteSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
-                    onClick = onDismiss,
+                    onClick = withTapFeedback(onDismiss),
                     shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
@@ -699,7 +704,7 @@ fun ConfirmDeleteSheet(
                     Text("Cancel")
                 }
                 Button(
-                    onClick = {
+                    onClick = withTapFeedback {
                         onConfirm()
                         onDismiss()
                     },

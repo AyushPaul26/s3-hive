@@ -63,6 +63,7 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
+import com.s3hive.app.ui.components.withTapFeedback
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -181,7 +182,7 @@ fun QrScannerDialog(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = withTapFeedback(onDismiss)) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                     }
                 }
@@ -214,7 +215,9 @@ fun QrScannerDialog(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                        Button(
+                            onClick = withTapFeedback { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                        ) {
                             Text("Grant Camera Permission")
                         }
                     }

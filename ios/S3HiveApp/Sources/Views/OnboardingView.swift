@@ -46,7 +46,7 @@ struct OnboardingView: View {
             Spacer(minLength: 24)
 
             VStack(spacing: 10) {
-                Button {
+                HiveButton {
                     showQRScanner = true
                 } label: {
                     Label("Scan a QR Code", systemImage: "qrcode.viewfinder")
@@ -57,9 +57,8 @@ struct OnboardingView: View {
                         .background(palette.accentPrimary)
                         .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
-                Button {
+                HiveButton {
                     engine.completeOnboarding(startInPrivate: true)
                 } label: {
                     Label("Start My Own Private Backup", systemImage: "lock.fill")
@@ -71,7 +70,6 @@ struct OnboardingView: View {
                         .clipShape(Capsule())
                         .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 24)

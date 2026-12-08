@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum UiMode: String, CaseIterable, Identifiable {
     case everyday
@@ -92,6 +93,41 @@ extension Color {
     }
 }
 
+struct HivePressButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let opacity = if !isEnabled {
+            0.5
+        } else if configuration.isPressed {
+            0.7
+        } else {
+            1.0
+        }
+        return configuration.label.opacity(opacity)
+    }
+}
+
+struct HiveButton<Label: View>: View {
+    private let action: () -> Void
+    private let label: Label
+
+    init(action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.action = action
+        self.label = label()
+    }
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            label
+        }
+        .buttonStyle(HivePressButtonStyle())
+    }
+}
+
 struct HiveHexEmblem: View {
     let size: CGFloat
     @Environment(\.colorScheme) private var colorScheme
@@ -177,7 +213,7 @@ struct ModeSegmentedToggle: View {
         HStack(spacing: 4) {
             ForEach(UiMode.allCases) { item in
                 let selected = mode == item
-                Button {
+                HiveButton {
                     withAnimation(.easeInOut(duration: 0.24)) {
                         mode = item
                     }
@@ -190,7 +226,6 @@ struct ModeSegmentedToggle: View {
                         .background(selected ? palette.accentPrimary : Color.clear)
                         .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(4)
@@ -314,7 +349,7 @@ struct HiveEmptyState: View {
                     .foregroundStyle(palette.inkSecondary)
                     .multilineTextAlignment(.center)
                 if let ctaLabel, let onCta {
-                    Button(action: onCta) {
+                    HiveButton(action: onCta) {
                         Text(ctaLabel)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.onAccentPrimary)
@@ -323,7 +358,6 @@ struct HiveEmptyState: View {
                             .background(palette.accentPrimary)
                             .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                     .padding(.top, 4)
                 }
             }
@@ -348,7 +382,7 @@ struct HiveTopBar: View {
         let totalCount = activeGroup?.total_devices ?? max(1, engine.nodes.count)
 
         HStack(spacing: 10) {
-            Button(action: onOpenHiveSwitcher) {
+            HiveButton(action: onOpenHiveSwitcher) {
                 HStack(spacing: 7) {
                     Circle()
                         .fill(onlineCount > 0 ? palette.statusOnline : palette.statusOffline)
@@ -367,11 +401,10 @@ struct HiveTopBar: View {
                 .clipShape(Capsule())
                 .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
             }
-            .buttonStyle(.plain)
 
             Spacer()
 
-            Button(action: onOpenStatusSheet) {
+            HiveButton(action: onOpenStatusSheet) {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(tech ? palette.accentVolt : (onlineCount > 0 ? palette.statusOnline : palette.statusOffline))
@@ -392,7 +425,6 @@ struct HiveTopBar: View {
                 .clipShape(Capsule())
                 .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, tech ? 16 : 20)
         .padding(.vertical, 8)
@@ -421,7 +453,7 @@ struct HiveSwitcherSheet: View {
                     } else {
                         ForEach(engine.groups) { grp in
                             let selected = grp.id == (engine.selectedGroupID ?? engine.groups.first?.id)
-                            Button {
+                            HiveButton {
                                 engine.selectGroup(grp.id)
                                 dismiss()
                             } label: {
@@ -448,11 +480,10 @@ struct HiveSwitcherSheet: View {
                                         .stroke(selected ? palette.accentPrimary : palette.rimSubtle, lineWidth: 1)
                                 )
                             }
-                            .buttonStyle(.plain)
                         }
                     }
 
-                    Button {
+                    HiveButton {
                         dismiss()
                         onOpenCirclesTab()
                     } label: {
@@ -465,7 +496,6 @@ struct HiveSwitcherSheet: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(20)
             }
@@ -511,7 +541,7 @@ struct QuickStatusAndModeSheet: View {
                     LivenessPill(online: onlineCount > 0 || engine.isP2POnline)
                 }
 
-                Button {
+                HiveButton {
                     Task { await engine.syncAllGroupsNow() }
                     dismiss()
                 } label: {
@@ -523,7 +553,6 @@ struct QuickStatusAndModeSheet: View {
                         .background(palette.accentPrimary)
                         .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("App Mode")

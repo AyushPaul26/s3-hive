@@ -48,7 +48,7 @@ struct SharingView: View {
                             .foregroundStyle(palette.inkSecondary)
                     }
                     Spacer()
-                    Button {
+                    HiveButton {
                         Task { await engine.syncAllGroupsNow() }
                     } label: {
                         Label(engine.isSyncing ? "Syncing" : "Sync", systemImage: "arrow.triangle.2.circlepath")
@@ -60,7 +60,6 @@ struct SharingView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                     .disabled(engine.isSyncing)
                 }
 
@@ -220,14 +219,13 @@ struct SharingView: View {
                     }
 
                     if hasUnlinkedPeer {
-                        Button {
+                        HiveButton {
                             showLinkQRScanner = true
                         } label: {
                             Label(tech ? "Own one of those devices? Scan Pairing QR to Link" : "Own one of those devices? Link it", systemImage: "qrcode.viewfinder")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.laneShared)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -262,9 +260,9 @@ struct SharingView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HivePressButtonStyle())
 
-                    Button {
+                    HiveButton {
                         UIPasteboard.general.string = uri
                     } label: {
                         Label("Copy", systemImage: "doc.on.doc")
@@ -276,7 +274,6 @@ struct SharingView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -292,7 +289,7 @@ struct SharingView: View {
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)
 
-            Button {
+            HiveButton {
                 showQrScanner = true
             } label: {
                 Label("Scan QR Code", systemImage: "qrcode.viewfinder")
@@ -303,7 +300,6 @@ struct SharingView: View {
                     .background(palette.accentPrimary)
                     .clipShape(Capsule())
             }
-            .buttonStyle(.plain)
 
             DisclosureGroup(tech ? "Paste invite link or join by passphrase" : "Have an invite link?", isExpanded: $showAdvancedJoin) {
                 VStack(alignment: .leading, spacing: 10) {

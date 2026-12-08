@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.s3hive.app.core.S3HiveViewModel
 import com.s3hive.app.ui.components.HiveCard
 import com.s3hive.app.ui.components.HiveHexEmblem
+import com.s3hive.app.ui.components.withTapFeedback
 import com.s3hive.app.ui.theme.HiveTheme
 
 @Composable
@@ -114,7 +115,7 @@ fun OnboardingScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
-                onClick = { showQrScanner = true },
+                onClick = withTapFeedback { showQrScanner = true },
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.accentPrimary,
@@ -130,7 +131,7 @@ fun OnboardingScreen(
             }
 
             OutlinedButton(
-                onClick = { vm.completeOnboarding(startInPrivate = true) },
+                onClick = withTapFeedback { vm.completeOnboarding(startInPrivate = true) },
                 shape = CircleShape,
                 border = BorderStroke(1.dp, colors.rimSubtle),
                 modifier = Modifier

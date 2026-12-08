@@ -65,6 +65,7 @@ import com.s3hive.app.core.S3HiveViewModel
 import com.s3hive.app.core.formatBytes
 import com.s3hive.app.ui.components.HiveCard
 import com.s3hive.app.ui.components.ModeSegmentedToggle
+import com.s3hive.app.ui.components.withTapFeedback
 import com.s3hive.app.ui.theme.HiveMonoStyle
 import com.s3hive.app.ui.theme.HiveTheme
 import java.util.Locale
@@ -185,7 +186,7 @@ fun IdentitySafetyScreen(
                 )
 
                 Button(
-                    onClick = { showQrScanner = true },
+                    onClick = withTapFeedback { showQrScanner = true },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accentPrimary,
@@ -205,7 +206,7 @@ fun IdentitySafetyScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { showMyQr = !showMyQr },
+                        onClick = withTapFeedback { showMyQr = !showMyQr },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, colors.rimSubtle),
                         modifier = Modifier
@@ -217,7 +218,7 @@ fun IdentitySafetyScreen(
                         Text(if (showMyQr) "Hide My QR" else "Show My QR")
                     }
                     OutlinedButton(
-                        onClick = {
+                        onClick = withTapFeedback {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("S3-Hive Pairing Link", state.vault.identityUri))
                         },
@@ -253,7 +254,7 @@ fun IdentitySafetyScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { showPhrase = !showPhrase },
+                    onClick = withTapFeedback { showPhrase = !showPhrase },
                     shape = CircleShape,
                     border = BorderStroke(1.dp, colors.rimSubtle),
                     modifier = Modifier
@@ -303,7 +304,7 @@ fun IdentitySafetyScreen(
                     )
                     if (pasteInput.isNotBlank()) {
                         Button(
-                            onClick = {
+                            onClick = withTapFeedback {
                                 focus.clearFocus()
                                 vm.linkUserIdentity(pasteInput)
                                 pasteInput = ""
@@ -356,7 +357,7 @@ fun IdentitySafetyScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = {
+                        onClick = withTapFeedback {
                             focus.clearFocus()
                             vm.createSnapshot(if (tech) snapLabel else "Safety Restore Point", 30)
                         },
@@ -373,7 +374,7 @@ fun IdentitySafetyScreen(
                     }
                     if (tech) {
                         OutlinedButton(
-                            onClick = { vm.runMaintenanceNow() },
+                            onClick = withTapFeedback { vm.runMaintenanceNow() },
                             shape = CircleShape,
                             border = BorderStroke(1.dp, colors.rimSubtle),
                             modifier = Modifier
@@ -414,7 +415,7 @@ fun IdentitySafetyScreen(
                                 )
                             }
                             OutlinedButton(
-                                onClick = { vm.restoreSnapshot(snap.snapshotId) },
+                                onClick = withTapFeedback { vm.restoreSnapshot(snap.snapshotId) },
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, colors.rimSubtle),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -455,7 +456,7 @@ fun IdentitySafetyScreen(
                         ).forEach { (mb, label) ->
                             FilterChip(
                                 selected = state.quotaMb == mb,
-                                onClick = { vm.setStorageRoleAndQuota(state.storageRole, mb) },
+                                onClick = withTapFeedback { vm.setStorageRoleAndQuota(state.storageRole, mb) },
                                 label = { Text(label) },
                             )
                         }
@@ -517,7 +518,7 @@ fun IdentitySafetyScreen(
                             }
                         }
                         OutlinedButton(
-                            onClick = { showDurabilitySheet = true },
+                            onClick = withTapFeedback { showDurabilitySheet = true },
                             shape = CircleShape,
                             border = BorderStroke(1.dp, colors.rimSubtle),
                         ) {
