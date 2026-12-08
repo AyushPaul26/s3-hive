@@ -42,3 +42,16 @@ fn rejects_a_nonnumeric_seed() {
 fn rejects_another_option_in_place_of_a_seed() {
     assert_invalid_seed(&["--seed", "--json-out"]);
 }
+
+#[test]
+fn uses_an_explicit_valid_seed_with_equals() {
+    let output = simulate(&["--seed=7"]);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("(seed=7)"));
+}
+
+#[test]
+fn rejects_an_invalid_or_empty_seed_with_equals() {
+    assert_invalid_seed(&["--seed=oops"]);
+    assert_invalid_seed(&["--seed="]);
+}
