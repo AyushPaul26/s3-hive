@@ -28,7 +28,17 @@ private final class SendableHiveHandle: @unchecked Sendable {
 final class HiveEngine: ObservableObject {
     static weak var shared: HiveEngine?
 
-    // Engine Mode
+    // Engine Mode & UI Preferences
+    @Published var uiMode: UiMode {
+        didSet { UserDefaults.standard.set(uiMode.rawValue, forKey: "s3hive_ui_mode") }
+    }
+    @Published var onboardingComplete: Bool {
+        didSet { UserDefaults.standard.set(onboardingComplete, forKey: "s3hive_onboarding_complete") }
+    }
+    @Published var isGridView: Bool {
+        didSet { UserDefaults.standard.set(isGridView, forKey: "s3hive_files_grid_view") }
+    }
+    @Published var selectedGroupID: String?
     @Published var isEmbeddedRustActive: Bool = false
     @Published var isBooted: Bool = false
     @Published var isP2POnline: Bool = false
@@ -84,6 +94,10 @@ final class HiveEngine: ObservableObject {
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     init() {
+        let savedModeRaw = UserDefaults.standard.string(forKey: "s3hive_ui_mode") ?? UiMode.everyday.rawValue
+        self.uiMode = UiMode(rawValue: savedModeRaw) ?? .everyday
+        self.onboardingComplete = UserDefaults.standard.bool(forKey: "s3hive_onboarding_complete")
+        self.isGridView = UserDefaults.standard.bool(forKey: "s3hive_files_grid_view")
         self.remoteMacEndpoint = UserDefaults.standard.string(forKey: "s3hive_mac_endpoint") ?? "http://192.168.1.10:9000"
         Self.shared = self
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -237,6 +251,9 @@ final class HiveEngine: ObservableObject {
                let payload = try? JSONDecoder().decode(HiveBrowsePayload.self, from: data) {
                 self.folders = payload.folders
                 self.files = payload.files
+                if !self.onboardingComplete && (!self.groups.isEmpty || !payload.files.isEmpty) {
+                    self.onboardingComplete = true
+                }
             }
             return
         }
@@ -607,6 +624,38 @@ final class HiveEngine: ObservableObject {
         groups.first(where: { ($0.buckets ?? []).contains(bucket) })?.name
     }
 
+    func selectGroup(_ groupID: String) {
+        selectedGroupID = groupID
+        if let grp = groups.first(where: { $0.id == groupID }),
+           let firstBucket = grp.buckets?.first(where: { b in buckets.contains(where: { $0.name == b }) }) {
+            selectedBucket = firstBucket
+        }
+        currentPrefix = ""
+        Task { await refreshBrowse() }
+    }
+
+    func completeOnboarding(startInPrivate: Bool = false) {
+        onboardingComplete = true
+        if startInPrivate {
+            activeLane = .privateVault
+        }
+        currentPrefix = ""
+        Task { await refreshBrowse() }
+    }
+
+    func handleScannedOrDeepLink(_ raw: String) async {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onboardingComplete = true
+        if trimmed.hasPrefix("s3fly://identity?") {
+            await linkUserIdentity(uriOrPhrase: trimmed)
+        } else if trimmed.hasPrefix("s3fly://join?") || trimmed.hasPrefix("magnet:?") {
+            await joinByInviteLink(trimmed)
+        } else {
+            await linkUserIdentity(uriOrPhrase: trimmed)
+        }
+    }
+
     func createSpace(name: String, lane: StorageLane, hiveID: String?) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
@@ -966,6 +1015,18 @@ final class HiveEngine: ObservableObject {
         if let gArr = obj["groups"], let gData = try? JSONSerialization.data(withJSONObject: gArr),
            let decoded = try? JSONDecoder().decode([HiveGroupItem].self, from: gData) {
             self.groups = decoded
+            let validSelected = self.selectedGroupID.flatMap { id in decoded.contains(where: { $0.id == id }) ? id : nil }
+            let nextGroupID = validSelected ?? decoded.first?.id
+            self.selectedGroupID = nextGroupID
+            if let grp = decoded.first(where: { $0.id == nextGroupID }),
+               let grpBuckets = grp.buckets, !grpBuckets.isEmpty,
+               !grpBuckets.contains(self.selectedBucket),
+               let firstValid = grpBuckets.first(where: { b in self.buckets.contains(where: { $0.name == b }) }) {
+                self.selectedBucket = firstValid
+            }
+            if !self.onboardingComplete && !decoded.isEmpty {
+                self.onboardingComplete = true
+            }
         }
         if let v3 = obj["v3"] as? [String: Any] {
             if let opt = v3["optimizer_decision"] as? [String: Any], let rat = opt["rationale"] as? String {

@@ -19,6 +19,11 @@ struct S3HiveApp: App {
                 .task {
                     await engine.bootIfNeeded()
                 }
+                .onOpenURL { url in
+                    Task {
+                        await engine.handleScannedOrDeepLink(url.absoluteString)
+                    }
+                }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
                     case .active:

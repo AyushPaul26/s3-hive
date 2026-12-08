@@ -3,14 +3,14 @@ import UIKit
 
 struct LabSafetyView: View {
     @EnvironmentObject var engine: HiveEngine
+    @Environment(\.colorScheme) private var colorScheme
 
-    // Link My Devices (Option A: Zero-Server Cryptographic User Identity)
     @State private var showQRScanner = false
     @State private var manualLinkInput = ""
     @State private var showCopiedPill = false
-    @FocusState private var linkInputFocused: Bool
+    @State private var showDurabilitySheet = false
+    @State private var overnightEnabled = true
 
-    // Interactive Erasure-Coding & Availability Simulator State
     @State private var simPeers: Double = 6
     @State private var simK: Double = 3
     @State private var simAvailPct: Double = 80
@@ -27,62 +27,93 @@ struct LabSafetyView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                // 1. Link My Devices (Option A: Zero-Server Cryptographic User = Shared 16-Word Vault Identity)
-                Section {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Color.blue.opacity(0.14))
-                                .frame(width: 40, height: 40)
-                            Image(systemName: "person.crop.circle.badge.checkmark")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.blue)
-                        }
+        let palette = HivePalette.forScheme(colorScheme)
+        let tech = engine.uiMode == .tech
+        let gutter: CGFloat = tech ? 16 : 20
+
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tech ? "Safety & Identity" : "Settings")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(tech
+                         ? "Cryptographic user identity, WORM snapshots, and Shamir key shares"
+                         : "Link your computer, back up recovery words, and manage storage")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
+                // App Mode Card
+                HiveCard {
+                    Text("App Mode")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(tech
+                         ? "Tech Mode active: showing RS parity metrics, storage breakdown bars, WORM snapshots, Shamir shares, and Node telemetry."
+                         : "Everyday Mode active: calm, jargon-free backup. Switch to Tech / Pro anytime for swarm controls.")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                    ModeSegmentedToggle(mode: $engine.uiMode)
+                }
+
+                // Link My Devices
+                HiveCard {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(palette.laneLockbox)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(engine.userDisplayName.isEmpty ? "Your Cryptographic User" : engine.userDisplayName)
-                                .font(.subheadline.weight(.bold))
-                            Text(engine.vaultOwnerID.isEmpty ? "16-Word Personal Vault" : engine.vaultOwnerID)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if engine.isSyncing {
-                            ProgressView()
+                            Text(tech ? "Link My Devices (Same User Identity)" : "Link Your Computer or Android")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(tech
+                                 ? (engine.vaultOwnerID.isEmpty ? "16-Word Personal Vault" : engine.vaultOwnerID)
+                                 : "Sync your Private files across all your own devices")
+                                .font(tech ? .caption.monospaced() : .caption)
+                                .foregroundStyle(palette.inkSecondary)
                         }
                     }
-                    .padding(.vertical, 2)
+
+                    Text(tech
+                         ? "Scan the Pairing QR from your Mac, PC, or Android so your Private Lockbox and 'My data' unify automatically."
+                         : "Open S3-Hive on your computer, show its Pairing QR, and scan it here so your Private files stay synced.")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
 
                     Button {
-                        linkInputFocused = false
                         showQRScanner = true
                     } label: {
-                        Label("Scan QR Code from Mac or iPad", systemImage: "qrcode.viewfinder")
-                            .font(.body.weight(.semibold))
+                        Label("Scan Pairing QR", systemImage: "qrcode.viewfinder")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.onAccentPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(palette.accentPrimary)
+                            .clipShape(Capsule())
                     }
+                    .buttonStyle(.plain)
 
                     Button {
-                        linkInputFocused = false
                         Task { await engine.revealVaultPhraseWithFaceID() }
                     } label: {
                         Label("Show My Pairing QR & 16 Words (Face ID)", systemImage: "faceid")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(palette.surfaceWell)
+                            .clipShape(Capsule())
                     }
+                    .buttonStyle(.plain)
 
                     if let uri = engine.revealedIdentityURI, !uri.isEmpty {
                         VStack(spacing: 10) {
-                            QRCodeImageView(payload: uri, size: 196)
-                            HStack(spacing: 10) {
-                                Button {
+                            QRCodeImageView(payload: uri, size: 190)
+                            HStack(spacing: 8) {
+                                Button(showCopiedPill ? "Copied!" : "Copy Pairing Link") {
                                     UIPasteboard.general.string = uri
-                                    withAnimation { showCopiedPill = true }
-                                    Task {
-                                        try? await Task.sleep(nanoseconds: 2_000_000_000)
-                                        withAnimation { showCopiedPill = false }
-                                    }
-                                } label: {
-                                    Label(showCopiedPill ? "Copied!" : "Copy Pairing Link", systemImage: "doc.on.doc")
-                                        .font(.caption.weight(.semibold))
+                                    showCopiedPill = true
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
@@ -97,92 +128,75 @@ struct LabSafetyView: View {
                             if let phrase = engine.revealedVaultPhrase {
                                 Text(phrase)
                                     .font(.system(.caption2, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.inkSecondary)
                                     .multilineTextAlignment(.center)
                                     .textSelection(.enabled)
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                    } else if let phrase = engine.revealedVaultPhrase {
-                        Text(phrase)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(.vertical, 4)
+                        .padding(12)
+                        .background(palette.laneLockboxTint)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 
-                    HStack(spacing: 8) {
-                        TextField("Paste s3fly://identity?... or 16 words", text: $manualLinkInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.caption.monospaced())
-                            .submitLabel(.done)
-                            .focused($linkInputFocused)
-                            .onSubmit { linkInputFocused = false }
-
-                        Button("Paste") {
-                            linkInputFocused = false
-                            if let clip = UIPasteboard.general.string {
-                                manualLinkInput = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if tech {
+                        HStack(spacing: 8) {
+                            TextField("Paste s3fly://identity?... or 16 words", text: $manualLinkInput)
+                                .textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button("Link") {
+                                let input = manualLinkInput
+                                manualLinkInput = ""
+                                Task { await engine.linkUserIdentity(uriOrPhrase: input) }
                             }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(manualLinkInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 8)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
-
-                    Button {
-                        linkInputFocused = false
-                        let input = manualLinkInput
-                        manualLinkInput = ""
-                        Task { await engine.linkUserIdentity(uriOrPhrase: input) }
-                    } label: {
-                        Label("Link This iPhone to Identity", systemImage: "link.badge.plus")
-                    }
-                    .disabled(engine.isSyncing || manualLinkInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 8)
-                } header: {
-                    Text("Link My Devices (Same User Identity)")
-                } footer: {
-                    Text("All devices sharing the same 16-word Vault Identity can open your Private Lockbox and count together as My data (with 'from iPhone' / 'from Mac' badges). Existing Private Lockbox files migrate automatically with zero data loss.")
                 }
 
-                // 2. Shamir Threshold Key Recovery
-                Section {
-                    Button {
-                        Task { await engine.generateShamir2of3Shares() }
-                    } label: {
-                        Label("Split Into 2-of-3 Shamir Recovery Shares", systemImage: "key.2.on.ring.fill")
-                    }
-
-                    ForEach(engine.shamirShares) { share in
+                // Undo Backup / WORM Snapshots
+                HiveCard {
+                    HStack(spacing: 8) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(palette.statusOnline)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Share #\(share.index) · \(share.holder_label)")
-                                .font(.caption.weight(.semibold))
-                            Text(String(share.data_hex.prefix(36)) + "...")
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                            Text(tech ? "WORM Immutable Snapshots (\(engine.snapshots.count))" : "30-Day Undo Backup")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(tech
+                                 ? "Write-once checkpoints pinned against ransomware or accidental wipes"
+                                 : "Save a restore point so you can undo accidental deletes for 30 days")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
                         }
                     }
-                } header: {
-                    Text("Threshold Key Recovery")
-                } footer: {
-                    Text("Splitting your 16-word key with Shamir GF(2^8) threshold shares lets any 2 of 3 guardians recover your Private Lockbox if you lose all your devices.")
-                }
 
-                // 3. Immutable WORM Recovery Snapshots
-                Section("Immutable WORM Snapshots (\(engine.snapshots.count))") {
                     Button {
                         Task { await engine.createWormSnapshot() }
                     } label: {
-                        Label("Lock 30-Day WORM Snapshot", systemImage: "clock.arrow.circlepath")
+                        Text(tech ? "Lock 30-Day WORM Snapshot" : "Save Restore Point")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.onAccentPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(palette.accentPrimary)
+                            .clipShape(Capsule())
                     }
+                    .buttonStyle(.plain)
 
                     ForEach(engine.snapshots) { snap in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(snap.label).font(.subheadline.weight(.medium))
-                                Text("\(snap.object_count) files · \(snap.pinned_shard_count) pinned shards")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Text(snap.label)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text(tech
+                                     ? "\(snap.object_count) files · \(snap.pinned_shard_count) pinned shards"
+                                     : "\(snap.object_count) files")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(palette.inkSecondary)
                             }
                             Spacer()
                             Button("Restore") {
@@ -191,74 +205,130 @@ struct LabSafetyView: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                         }
+                        .padding(10)
+                        .background(palette.surfaceWell)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                 }
 
-                // 4. Interactive Erasure-Coding & Availability Simulator
-                Section {
-                    Toggle("Heterogeneous Home Fleet (PC 95%, Mac 65%, iPhone 40%, NAS 99%, Cloud 99.9%)", isOn: $useHomeFleetMix)
+                // Everyday Mode includes Phone Storage & Overnight Charging right in Settings
+                if !tech {
+                    HiveCard {
+                        Text("iPhone Storage & Battery")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("Maximum space this iPhone keeps for synced backups")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
 
-                    if !useHomeFleetMix {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack { Text("Storage peers (n)"); Spacer(); Text("\(Int(simPeers))").bold() }
-                            Slider(value: $simPeers, in: 2...16, step: 1)
-                                .onChange(of: simPeers) { _, newVal in
-                                    if simK >= newVal { simK = max(1, newVal - 1) }
+                        HStack(spacing: 8) {
+                            ForEach([4.0, 16.0, 64.0], id: \.self) { gb in
+                                let selected = Int(engine.storageQuotaGB) == Int(gb)
+                                Button {
+                                    Task { await engine.applyStorageRole(engine.mobileRole, quotaGB: gb) }
+                                } label: {
+                                    Text("\(Int(gb)) GB")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(selected ? palette.onAccentPrimary : palette.inkPrimary)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(selected ? palette.accentPrimary : palette.surfaceWell)
+                                        .clipShape(Capsule())
                                 }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        Toggle("Sync Only While Charging Overnight", isOn: $overnightEnabled)
+                            .onChange(of: overnightEnabled) { _, on in
+                                if on {
+                                    S3HiveApp.scheduleOvernightChargingMaintenance()
+                                }
+                            }
+                    }
+                } else {
+                    // Tech: Shamir Shares + Secondary Lab Sheet
+                    HiveCard {
+                        Text("Threshold Key Recovery (Shamir 2-of-3)")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Button {
+                            Task { await engine.generateShamir2of3Shares() }
+                        } label: {
+                            Label("Split Into 2-of-3 Shamir Shares", systemImage: "key.2.on.ring.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        ForEach(engine.shamirShares) { share in
+                            Text("Share #\(share.index) · \(share.holder_label): \(String(share.data_hex.prefix(24)))...")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(palette.inkSecondary)
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        let maxK = Double(max(2, (useHomeFleetMix ? 6 : Int(simPeers)) - 1))
-                        HStack { Text("Data shards required (k)"); Spacer(); Text("\(Int(simK))").bold() }
-                        Slider(value: $simK, in: 1...maxK, step: 1)
-                            .onChange(of: useHomeFleetMix) { _, isMix in
-                                if isMix && simK > 5 { simK = 5 }
+                    HiveCard {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Availability & Durability Lab")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text(String(format: "%.3f%% read availability · %@", simResult.read_availability_percent, simResult.profile_label))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(palette.inkSecondary)
                             }
+                            Spacer()
+                            Button("Open Lab") {
+                                showDurabilitySheet = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
+                }
+            }
+            .padding(.horizontal, gutter)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
+        }
+        .background(palette.canvas.ignoresSafeArea())
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerSheet(
+                title: tech ? "Link to Mac / iPad / Android" : "Scan Device Pairing QR",
+                subtitle: "Links this iPhone with your other devices' Private files"
+            ) { scanned in
+                Task { await engine.handleScannedOrDeepLink(scanned) }
+            }
+        }
+        .sheet(isPresented: $showDurabilitySheet) {
+            durabilityLabSheet(palette: palette)
+        }
+    }
 
+    private func durabilityLabSheet(palette: HivePalette) -> some View {
+        NavigationStack {
+            Form {
+                Section("Interactive Availability Simulator") {
+                    Toggle("Heterogeneous Home Fleet", isOn: $useHomeFleetMix)
                     if !useHomeFleetMix {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack { Text("Peer availability"); Spacer(); Text("\(Int(simAvailPct))%").bold() }
+                        VStack(alignment: .leading) {
+                            HStack { Text("Peers (n)"); Spacer(); Text("\(Int(simPeers))").bold() }
+                            Slider(value: $simPeers, in: 2...16, step: 1)
+                        }
+                    }
+                    VStack(alignment: .leading) {
+                        let maxK = Double(max(2, (useHomeFleetMix ? 6 : Int(simPeers)) - 1))
+                        HStack { Text("Data shards (k)"); Spacer(); Text("\(Int(simK))").bold() }
+                        Slider(value: $simK, in: 1...maxK, step: 1)
+                    }
+                    if !useHomeFleetMix {
+                        VStack(alignment: .leading) {
+                            HStack { Text("Peer online %"); Spacer(); Text("\(Int(simAvailPct))%").bold() }
                             Slider(value: $simAvailPct, in: 35...99, step: 1)
                         }
                     }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(0..<simResult.data_shards_k, id: \.self) { _ in
-                                shardPill("D", color: .blue)
-                            }
-                            ForEach(0..<simResult.local_parity_shards, id: \.self) { _ in
-                                shardPill("L", color: .orange)
-                            }
-                            ForEach(0..<simResult.global_parity_shards, id: \.self) { _ in
-                                shardPill("P", color: .green)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-
-                    LabeledContent("Read Availability") {
-                        Text(String(format: "%.4f%%", simResult.read_availability_percent))
-                            .font(.headline)
-                            .foregroundStyle(simResult.read_availability_percent >= 99.0 ? .green : .orange)
-                    }
-                    LabeledContent("Storage per 100 GB", value: String(format: "%.1f GB (%.2fx)", simResult.physical_storage_per_100gb, simResult.storage_overhead_ratio))
-                    LabeledContent("Encoding Profile", value: simResult.lrc_profile_label ?? simResult.profile_label)
-                    LabeledContent("1 GB Repair Traffic", value: String(format: "%.1f GB LRC vs %.1f GB RS (%.0f%% saved)", simResult.lrc_repair_gb_per_1gb, simResult.rs_repair_gb_per_1gb, simResult.repair_bandwidth_savings_percent))
-                } header: {
-                    Text("Interactive Availability Simulator")
-                } footer: {
-                    Text("D = Data · L = Local XOR Parity · P = Global RS Parity. Models temporary read availability separately from permanent hardware failure.")
+                    LabeledContent("Read Availability", value: String(format: "%.4f%%", simResult.read_availability_percent))
+                    LabeledContent("Profile", value: simResult.lrc_profile_label ?? simResult.profile_label)
                 }
 
-                // 5. Constrained Cortex & 224-Node Benchmark
                 Section("Constrained Cortex & 224-Node Benchmark") {
-                    Text(engine.optimizerSummary)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
                     Button {
                         Task {
                             isRunningLab = true
@@ -267,66 +337,29 @@ struct LabSafetyView: View {
                         }
                     } label: {
                         HStack {
-                            Label("Run Seed #42 Comparison", systemImage: "chart.bar.xaxis")
-                            if isRunningLab {
-                                Spacer()
-                                ProgressView()
-                            }
+                            Text("Run Seed #42 Comparison")
+                            if isRunningLab { Spacer(); ProgressView() }
                         }
                     }
-
                     if let lab = engine.labReport {
-                        Text(lab.fleet_summary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                         ForEach(lab.results) { row in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(row.label).font(.caption.weight(.semibold))
-                                Text(String(
-                                    format: "Avail %.3f%% · Repair %.0f GB · Amp %.2fx · p99 %.1f ms",
-                                    row.read_availability_percent,
-                                    row.repair_bandwidth_gb,
-                                    row.storage_amplification,
-                                    row.p99_latency_ms
-                                ))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                Text(String(format: "Avail %.3f%% · Repair %.0f GB · Amp %.2fx", row.read_availability_percent, row.repair_bandwidth_gb, row.storage_amplification))
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Identity & Safety")
+            .navigationTitle("Durability Lab")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button {
-                        linkInputFocused = false
-                    } label: {
-                        Label("Done", systemImage: "keyboard.chevron.compact.down")
-                            .labelStyle(.titleAndIcon)
-                    }
-                }
-            }
-            .sheet(isPresented: $showQRScanner) {
-                QRScannerSheet(
-                    title: "Link to Mac / iPad",
-                    subtitle: "Point at your Mac's S3-Hive Pairing QR Code in Backup & Safety"
-                ) { scanned in
-                    Task { await engine.linkUserIdentity(uriOrPhrase: scanned) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showDurabilitySheet = false }
                 }
             }
         }
-    }
-
-    private func shardPill(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.caption.weight(.bold))
-            .frame(width: 30, height: 30)
-            .background(color.opacity(0.14))
-            .foregroundStyle(color)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.35), lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

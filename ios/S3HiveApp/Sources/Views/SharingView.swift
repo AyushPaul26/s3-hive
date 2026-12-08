@@ -3,23 +3,20 @@ import UIKit
 
 struct SharingView: View {
     @EnvironmentObject var engine: HiveEngine
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var showQrScanner = false
+    @State private var showLinkQRScanner = false
+    @State private var showAdvancedJoin = false
+    @State private var showCreateCircle = false
+
+    @State private var inviteLink: String = ""
     @State private var groupName: String = ""
     @State private var groupPassphrase: String = ""
-    @State private var inviteLink: String = ""
-    @State private var showJoinSheet: Bool = false
-    @State private var showLinkQRScanner: Bool = false
-    @State private var showAdvancedManual: Bool = false
     @State private var macPeerName: String = "mac-anchor"
     @State private var macEndpoint: String = ""
-
-    private enum Field: Hashable {
-        case hiveName
-        case passphrase
-        case inviteLink
-        case peerName
-        case endpoint
-    }
-    @FocusState private var focusedField: Field?
+    @State private var newCircleName: String = ""
+    @State private var newCirclePass: String = ""
 
     private var totalMyBytes: UInt64 {
         engine.groups.reduce(0) { $0 &+ ($1.storage?.my_data_bytes ?? 0) }
@@ -35,489 +32,352 @@ struct SharingView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                // Live 5G+ / Wi-Fi P2P Status & Total Storage Summary
-                Section {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill((engine.isP2POnline ? Color.green : Color.orange).opacity(0.14))
-                                .frame(width: 40, height: 40)
-                            Image(systemName: engine.isP2POnline ? "antenna.radiowaves.left.and.right" : "wifi")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(engine.isP2POnline ? .green : .orange)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(engine.isP2POnline ? "5G+ & Wi-Fi P2P Online" : "Local Wi-Fi Mode")
-                                .font(.subheadline.weight(.bold))
-                            Text(engine.statusBanner)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        if engine.isSyncing {
-                            ProgressView()
-                        }
-                    }
-                    .padding(.vertical, 2)
+        let palette = HivePalette.forScheme(colorScheme)
+        let tech = engine.uiMode == .tech
+        let gutter: CGFloat = tech ? 16 : 20
 
-                    if !engine.groups.isEmpty {
-                        totalStorageSummaryBar
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tech ? "Hives & Peers" : "Your Circles")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(tech ? "Wi-Fi LAN & 5G+ via iroh QUIC P2P" : "Shared groups synced directly between your devices")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
                     }
-
-                    if let err = engine.errorBanner, !err.isEmpty {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
-
-                // 1. Active Joined Hives FIRST with Apple Storage Bar, Per-Hive Quotas & Share Invite
-                Section {
-                    if engine.groups.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("No Hives Joined Yet")
-                                .font(.subheadline.weight(.semibold))
-                            Text("Tap + above to create a Hive or join your Mac's Hive with Hive Name + Passcode.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    } else {
-                        ForEach(engine.groups) { grp in
-                            hiveStorageCard(grp)
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text("Your Hives & Storage (\(engine.groups.count))")
-                        Spacer()
-                        Button {
-                            Task { await engine.syncAllGroupsNow() }
-                        } label: {
-                            Text(engine.isSyncing ? "Syncing..." : "Sync All")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .disabled(engine.isSyncing)
-                    }
-                } footer: {
-                    Text("Blue = your files · Purple = encrypted shards hosted for others · Orange = parity & recovery. Tap the storage cap pill to budget each Hive independently.")
-                }
-
-                // 2. Connected Real Devices (Clean Hardware Icons + Truthful Transport)
-                Section("Connected Devices (\(engine.nodes.count))") {
-                    if engine.nodes.isEmpty {
-                        Text("Only this iPhone is online right now.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(engine.nodes) { peer in
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(Color.blue.opacity(0.12))
-                                        .frame(width: 34, height: 34)
-                                    Image(systemName: deviceSymbol(for: peer))
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(.blue)
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(peer.id)
-                                        .font(.subheadline.weight(.semibold))
-                                    Text("\(peer.device_profile?.model_name ?? "Hive Device") · \(peer.shard_count) shards")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(cleanRoleLabel(peer.device_profile?.storage_role))
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.green.opacity(0.13))
-                                    .foregroundStyle(.green)
-                                    .clipShape(Capsule())
-                            }
-                        }
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Hives & Sharing")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                    Spacer()
                     Button {
-                        showJoinSheet = true
+                        Task { await engine.syncAllGroupsNow() }
                     } label: {
-                        Label("Join / Create", systemImage: "plus.circle.fill")
+                        Label(engine.isSyncing ? "Syncing" : "Sync", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(palette.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(engine.isSyncing)
+                }
+
+                if tech && !engine.groups.isEmpty {
+                    totalStorageBreakdownCard(palette: palette)
+                }
+
+                if engine.groups.isEmpty {
+                    HiveEmptyState(
+                        title: tech ? "No Hives joined yet" : "No shared circles yet",
+                        subtitle: "Scan a friend's invite QR to join their group, or create your own Circle to pool storage across your devices.",
+                        ctaLabel: "Scan QR Code",
+                        onCta: { showQrScanner = true }
+                    )
+                } else {
+                    ForEach(engine.groups) { grp in
+                        circleCard(grp, palette: palette, tech: tech)
                     }
                 }
+
+                joinCircleCard(palette: palette, tech: tech)
+                createCircleCard(palette: palette, tech: tech)
             }
-            .refreshable {
-                await engine.syncAllGroupsNow()
+            .padding(.horizontal, gutter)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
+        }
+        .background(palette.canvas.ignoresSafeArea())
+        .refreshable {
+            await engine.syncAllGroupsNow()
+        }
+        .sheet(isPresented: $showQrScanner) {
+            QRScannerSheet(
+                title: tech ? "Scan Hive or Identity QR" : "Scan Circle QR Code",
+                subtitle: "Point at a Mac, Linux, Windows, or Android S3-Hive QR code"
+            ) { scanned in
+                Task { await engine.handleScannedOrDeepLink(scanned) }
             }
-            .sheet(isPresented: $showJoinSheet) {
-                joinOrCreateSheet
+        }
+        .sheet(isPresented: $showLinkQRScanner) {
+            QRScannerSheet(
+                title: "Link to Mac / iPad",
+                subtitle: "Point at your Mac's Pairing QR to unify your Private Lockbox"
+            ) { scanned in
+                Task { await engine.linkUserIdentity(uriOrPhrase: scanned) }
             }
-            .sheet(isPresented: $showLinkQRScanner) {
-                QRScannerSheet(
-                    title: "Link to Mac / iPad",
-                    subtitle: "Point at your Mac's Pairing QR in Backup & Safety to unify your Private Lockbox & My data"
-                ) { scanned in
-                    Task { await engine.linkUserIdentity(uriOrPhrase: scanned) }
-                }
-            }
-            .onAppear {
-                if macEndpoint.isEmpty && !engine.remoteMacEndpoint.hasPrefix("s3fly://") {
-                    macEndpoint = engine.remoteMacEndpoint
-                }
+        }
+        .onAppear {
+            if macEndpoint.isEmpty && !engine.remoteMacEndpoint.hasPrefix("s3fly://") {
+                macEndpoint = engine.remoteMacEndpoint
             }
         }
     }
 
-    private var totalStorageSummaryBar: some View {
+    @ViewBuilder
+    private func totalStorageBreakdownCard(palette: HivePalette) -> some View {
         let denom = Double(max(totalLocalBytes, 1))
         let myFrac = min(1.0, Double(totalMyBytes) / denom)
         let othFrac = min(max(0.0, 1.0 - myFrac), Double(totalOthersBytes) / denom)
         let parFrac = min(max(0.0, 1.0 - myFrac - othFrac), Double(totalParityBytes) / denom)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        HiveCard {
             HStack {
-                Text("iPhone Storage Used")
+                Text("iPhone Storage Breakdown")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.inkSecondary)
                 Spacer()
                 Text(formatByteSize(totalLocalBytes))
-                    .font(.caption.weight(.bold).monospacedDigit())
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(palette.inkPrimary)
             }
             GeometryReader { geo in
                 HStack(spacing: 1) {
-                    if myFrac > 0 { Rectangle().fill(Color.blue).frame(width: max(3, geo.size.width * myFrac)) }
-                    if othFrac > 0 { Rectangle().fill(Color.purple).frame(width: max(3, geo.size.width * othFrac)) }
-                    if parFrac > 0 { Rectangle().fill(Color.orange).frame(width: max(3, geo.size.width * parFrac)) }
+                    if myFrac > 0 { Rectangle().fill(palette.laneShared).frame(width: max(3, geo.size.width * myFrac)) }
+                    if othFrac > 0 { Rectangle().fill(palette.laneLockbox).frame(width: max(3, geo.size.width * othFrac)) }
+                    if parFrac > 0 { Rectangle().fill(palette.statusCharging).frame(width: max(3, geo.size.width * parFrac)) }
                     Spacer(minLength: 0)
                 }
-                .background(Color.secondary.opacity(0.16))
+                .background(palette.surfaceWell)
                 .clipShape(Capsule())
             }
             .frame(height: 8)
+            Text("My data: \(formatByteSize(totalMyBytes)) · Others: \(formatByteSize(totalOthersBytes)) · Parity: \(formatByteSize(totalParityBytes))")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(palette.inkSecondary)
+        }
+    }
 
-            HStack(spacing: 12) {
-                legendDot(color: .blue, label: "Mine \(formatByteSize(totalMyBytes))")
-                legendDot(color: .purple, label: "Others \(formatByteSize(totalOthersBytes))")
-                legendDot(color: .orange, label: "Parity \(formatByteSize(totalParityBytes))")
+    @ViewBuilder
+    private func circleCard(_ grp: HiveGroupItem, palette: HivePalette, tech: Bool) -> some View {
+        let st = grp.storage
+        let myBytes = st?.my_data_bytes ?? 0
+        let othBytes = st?.others_data_bytes ?? 0
+        let parBytes = st?.parity_and_meta_bytes ?? 0
+        let totBytes = st?.total_local_bytes ?? 0
+        let capLabel = st?.quota_bytes.map { formatByteSize($0) } ?? "Unlimited"
+
+        HiveCard {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(grp.name)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("\(grp.online_devices ?? 1)/\(grp.total_devices ?? 1) online · \(formatByteSize(totBytes)) used")
+                        .font(tech ? .system(size: 12, design: .monospaced) : .caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                Spacer()
+                LivenessPill(
+                    online: (grp.online_devices ?? 0) > 0,
+                    labelOverride: "\(grp.online_devices ?? 0) Online"
+                )
             }
-        }
-        .padding(.vertical, 4)
-    }
 
-    private func legendDot(color: Color, label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
+            if tech {
+                Text("My data: \(formatByteSize(myBytes)) · Others: \(formatByteSize(othBytes)) · Parity: \(formatByteSize(parBytes))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(palette.inkSecondary)
+            }
 
-    private var joinOrCreateSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Hive Name (e.g. My Hive)", text: $groupName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .hiveName)
-                        .onSubmit { focusedField = .passphrase }
-
-                    SecureField("Shared Passcode", text: $groupPassphrase)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .passphrase)
-                        .onSubmit { focusedField = nil }
-
-                    Button {
-                        focusedField = nil
-                        let name = groupName
-                        let pass = groupPassphrase
-                        showJoinSheet = false
-                        Task {
-                            await engine.joinSwarmGroup(name: name, passphrase: pass)
-                        }
-                    } label: {
-                        Label("Join or Create Hive (Zero Config)", systemImage: "person.3.fill")
-                            .font(.body.weight(.semibold))
-                    }
-                    .disabled(engine.isSyncing || groupName.trimmingCharacters(in: .whitespaces).isEmpty || groupPassphrase.trimmingCharacters(in: .whitespaces).isEmpty)
-                } header: {
-                    Text("Join via Hive Name & Passcode")
-                } footer: {
-                    Text("Enter the same Hive Name and Passcode on your Mac and iPhone. S3-Hive connects automatically over home Wi-Fi and globally over 5G+.")
+            if let devs = grp.devices, !devs.isEmpty {
+                let hasUnlinkedPeer = devs.contains {
+                    !$0.is_local && ($0.owner_vault_id == nil || $0.owner_vault_id != engine.vaultOwnerID)
                 }
-
-                Section {
-                    HStack {
-                        TextField("s3fly://join?...", text: $inviteLink)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.caption.monospaced())
-                            .submitLabel(.done)
-                            .focused($focusedField, equals: .inviteLink)
-                            .onSubmit { focusedField = nil }
-
-                        Button("Paste") {
-                            focusedField = nil
-                            if let clip = UIPasteboard.general.string {
-                                inviteLink = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                VStack(spacing: 8) {
+                    ForEach(devs) { d in
+                        let isMine = d.is_local || (d.owner_vault_id != nil && d.owner_vault_id == engine.vaultOwnerID)
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(d.online ? palette.statusOnline : palette.statusOffline)
+                                .frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(d.device_name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                Text(d.online
+                                     ? (tech ? (d.transport ?? "p2p") : "Connected now")
+                                     : "Last seen \(formatLastSeenAgo(d.last_seen))")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
                             }
+                            Spacer()
+                            LivenessPill(online: d.online)
+                            Text(isMine ? "You" : (d.owner_name ?? "Member"))
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(isMine ? palette.laneSharedTint : palette.laneLockboxTint)
+                                .foregroundStyle(isMine ? palette.laneShared : palette.laneLockbox)
+                                .clipShape(Capsule())
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(palette.surfaceWell)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    Button {
-                        focusedField = nil
-                        let uri = inviteLink
-                        showJoinSheet = false
-                        Task { await engine.joinByInviteLink(uri) }
-                    } label: {
-                        Label("Join from Invite Link", systemImage: "link.badge.plus")
-                    }
-                    .disabled(engine.isSyncing || !inviteLink.trimmingCharacters(in: .whitespaces).hasPrefix("s3fly://"))
-                } header: {
-                    Text("Or Paste an s3fly:// Invite Link")
-                }
 
-                Section {
-                    DisclosureGroup("Advanced: Direct Mac IP or iroh ID", isExpanded: $showAdvancedManual) {
-                        TextField("Peer Name", text: $macPeerName)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.next)
-                            .focused($focusedField, equals: .peerName)
-                            .onSubmit { focusedField = .endpoint }
-
-                        TextField("http://10.0.0.130:9000 or iroh ID", text: $macEndpoint)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .submitLabel(.done)
-                            .focused($focusedField, equals: .endpoint)
-                            .onSubmit { focusedField = nil }
-
+                    if hasUnlinkedPeer {
                         Button {
-                            focusedField = nil
-                            let pname = macPeerName.isEmpty ? "mac-anchor" : macPeerName
-                            let ep = macEndpoint
-                            showJoinSheet = false
-                            Task {
-                                await engine.pairWithMacPeer(peerName: pname, endpointOrIroh: ep)
-                            }
+                            showLinkQRScanner = true
                         } label: {
-                            Label("Connect Directly", systemImage: "network")
+                            Label(tech ? "Own one of those devices? Scan Pairing QR to Link" : "Own one of those devices? Link it", systemImage: "qrcode.viewfinder")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.laneShared)
                         }
-                        .disabled(engine.isSyncing || macEndpoint.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .buttonStyle(.plain)
                     }
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Join or Create Hive")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showJoinSheet = false }
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button {
-                        focusedField = nil
+
+            HStack(spacing: 8) {
+                if tech {
+                    Menu {
+                        Button("2 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 2) } }
+                        Button("5 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 5) } }
+                        Button("16 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 16) } }
+                        Button("32 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 32) } }
+                        Button("Unlimited") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 0) } }
                     } label: {
-                        Label("Done", systemImage: "keyboard.chevron.compact.down")
-                            .labelStyle(.titleAndIcon)
-                            .font(.subheadline.weight(.semibold))
+                        Label("Cap: \(capLabel)", systemImage: "internaldrive")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(palette.surfaceWell)
+                            .clipShape(Capsule())
                     }
+                }
+
+                if let uri = grp.magnet_uri, !uri.isEmpty {
+                    ShareLink(item: uri) {
+                        Label("Share Invite", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(palette.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        UIPasteboard.general.string = uri
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(palette.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func hiveStorageCard(_ grp: HiveGroupItem) -> some View {
-        let st = grp.storage
-        let myBytes = st?.my_data_bytes ?? 0
-        let othBytes = st?.others_data_bytes ?? 0
-        let parBytes = st?.parity_and_meta_bytes ?? 0
-        let totBytes = st?.total_local_bytes ?? 0
-        let myFiles = st?.my_file_count ?? 0
-        let othFiles = st?.others_file_count ?? 0
-        let capBytes = st?.quota_bytes
-        let denom = Double(max(capBytes ?? totBytes, 1))
-        let myFrac = min(1.0, Double(myBytes) / denom)
-        let othFrac = min(max(0.0, 1.0 - myFrac), Double(othBytes) / denom)
-        let parFrac = min(max(0.0, 1.0 - myFrac - othFrac), Double(parBytes) / denom)
-        let capLabel = capBytes.map { formatByteSize($0) } ?? "Unlimited"
+    private func joinCircleCard(palette: HivePalette, tech: Bool) -> some View {
+        HiveCard {
+            Text(tech ? "Join a Hive" : "Join a Circle")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.inkPrimary)
+            Text("Scan an invite or pairing QR code from Mac, Linux, Windows, or Android.")
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(grp.name)
-                        .font(.body.weight(.bold))
-                    if let bks = grp.buckets, !bks.isEmpty {
-                        Text("Spaces: \(bks.joined(separator: ", "))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                Text("\(grp.online_devices ?? 1)/\(grp.total_devices ?? 1) online")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.green.opacity(0.14))
-                    .foregroundStyle(.green)
+            Button {
+                showQrScanner = true
+            } label: {
+                Label("Scan QR Code", systemImage: "qrcode.viewfinder")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.onAccentPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(palette.accentPrimary)
                     .clipShape(Capsule())
             }
+            .buttonStyle(.plain)
 
-            // Segmented breakdown bar
-            GeometryReader { geo in
-                HStack(spacing: 1) {
-                    if myFrac > 0 { Rectangle().fill(Color.blue).frame(width: max(3, geo.size.width * myFrac)) }
-                    if othFrac > 0 { Rectangle().fill(Color.purple).frame(width: max(3, geo.size.width * othFrac)) }
-                    if parFrac > 0 { Rectangle().fill(Color.orange).frame(width: max(3, geo.size.width * parFrac)) }
-                    Spacer(minLength: 0)
-                }
-                .background(Color.secondary.opacity(0.16))
-                .clipShape(Capsule())
-            }
-            .frame(height: 8)
-
-            HStack {
-                Text("Mine \(formatByteSize(myBytes)) (\(myFiles)) · Others \(formatByteSize(othBytes)) (\(othFiles))")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(formatByteSize(totBytes)) / \(capLabel)")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-            }
-
-            if let devs = grp.devices, !devs.isEmpty {
-                let hasUnlinkedPeer = devs.contains {
-                    !$0.is_local && $0.owner_vault_id != nil && $0.owner_vault_id != engine.vaultOwnerID
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(devs) { d in
-                        let isMine = d.is_local || (d.owner_vault_id != nil && d.owner_vault_id == engine.vaultOwnerID)
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(d.online ? Color.green : Color.red)
-                                .frame(width: 6, height: 6)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(d.device_name)
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(1)
-                                if !d.online {
-                                    Text("Last seen \(formatLastSeenAgo(d.last_seen))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Text(d.online ? "Online" : "Offline")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background((d.online ? Color.green : Color.red).opacity(0.13))
-                                .foregroundStyle(d.online ? .green : .red)
-                                .clipShape(Capsule())
-                            Text(isMine ? "Your device" : (d.owner_name ?? "Other member"))
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background((isMine ? Color.blue : Color.purple).opacity(0.13))
-                                .foregroundStyle(isMine ? .blue : .purple)
-                                .clipShape(Capsule())
+            DisclosureGroup(tech ? "Paste invite link or join by passphrase" : "Have an invite link?", isExpanded: $showAdvancedJoin) {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField(tech ? "s3fly://join?..." : "Paste invite link", text: $inviteLink)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !inviteLink.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button("Join From Link") {
+                            let uri = inviteLink
+                            inviteLink = ""
+                            Task { await engine.handleScannedOrDeepLink(uri) }
                         }
+                        .buttonStyle(.borderedProminent)
                     }
-                    if hasUnlinkedPeer {
-                        Button {
-                            showLinkQRScanner = true
-                        } label: {
-                            Label("Own that Mac? Scan Pairing QR to Link", systemImage: "qrcode.viewfinder")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.blue)
+
+                    if tech {
+                        TextField("Hive Name", text: $groupName)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                        SecureField("Shared Passphrase", text: $groupPassphrase)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Join or Create by Passphrase") {
+                            let n = groupName
+                            let p = groupPassphrase
+                            groupName = ""
+                            groupPassphrase = ""
+                            Task { await engine.joinSwarmGroup(name: n, passphrase: p) }
                         }
-                        .buttonStyle(.plain)
-                        .padding(.top, 2)
+                        .buttonStyle(.bordered)
+                        .disabled(groupName.isEmpty || groupPassphrase.isEmpty)
+
+                        TextField("Peer Name", text: $macPeerName)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                        TextField("http://10.0.0.x:9000 or iroh ID", text: $macEndpoint)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                        Button("Connect Direct LAN / iroh Peer") {
+                            let ep = macEndpoint
+                            Task { await engine.pairWithMacPeer(peerName: macPeerName, endpointOrIroh: ep) }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(macEndpoint.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
-                .padding(.vertical, 2)
-            }
-
-            HStack(spacing: 10) {
-                Menu {
-                    Button("2 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 2) } }
-                    Button("5 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 5) } }
-                    Button("16 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 16) } }
-                    Button("32 GB") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 32) } }
-                    Button("Unlimited") { Task { await engine.setGroupQuota(groupID: grp.id, quotaGB: 0) } }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "internaldrive")
-                            .font(.caption2)
-                        Text("Cap: \(capLabel)")
-                            .font(.caption.weight(.semibold))
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.secondary.opacity(0.12))
-                    .foregroundStyle(.primary)
-                    .clipShape(Capsule())
-                }
-
-                Spacer()
-
-                if let uri = grp.magnet_uri, !uri.isEmpty {
-                    ShareLink(item: uri) {
-                        Label("Share Invite", systemImage: "square.and.arrow.up")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Color.blue.opacity(0.13))
-                            .foregroundStyle(.blue)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+                .padding(.top, 8)
             }
         }
-        .padding(.vertical, 6)
     }
 
-    private func deviceSymbol(for peer: HivePeerSummary) -> String {
-        let model = (peer.device_profile?.model_name ?? peer.id).lowercased()
-        if model.contains("iphone") || model.contains("phone") { return "iphone" }
-        if model.contains("ipad") { return "ipad" }
-        if model.contains("nas") || model.contains("server") { return "externaldrive.fill" }
-        if model.contains("mac") || model.contains("bee-queen") { return "laptopcomputer" }
-        return "desktopcomputer"
-    }
-
-    private func cleanRoleLabel(_ raw: String?) -> String {
-        switch (raw ?? "anchor").lowercased() {
-        case "mobile": return "Mobile Peer"
-        case "dormant": return "Dormant"
-        case "edge_cache": return "Edge Cache"
-        case "client_only": return "Client"
-        default: return "Anchor"
+    @ViewBuilder
+    private func createCircleCard(palette: HivePalette, tech: Bool) -> some View {
+        HiveCard {
+            DisclosureGroup(tech ? "Create New Hive" : "Create a New Circle", isExpanded: $showCreateCircle) {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField(tech ? "Hive Name" : "Circle Name (e.g. Family Photos)", text: $newCircleName)
+                        .textFieldStyle(.roundedBorder)
+                    if tech {
+                        SecureField("Passcode", text: $newCirclePass)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    Button(tech ? "Create Hive" : "Create Circle") {
+                        let name = newCircleName
+                        let pass = newCirclePass.isEmpty ? UUID().uuidString : newCirclePass
+                        newCircleName = ""
+                        newCirclePass = ""
+                        Task { await engine.joinSwarmGroup(name: name, passphrase: pass) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(newCircleName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .padding(.top, 8)
+            }
         }
     }
 }

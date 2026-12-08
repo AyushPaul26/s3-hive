@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 struct MobilePeerView: View {
     @EnvironmentObject var engine: HiveEngine
+    @Environment(\.colorScheme) private var colorScheme
     @State private var overnightEnabled = true
     @State private var selectedRole: MobilePeerRole = .mobile
     @State private var quotaGB: Double = 16.0
@@ -12,85 +14,73 @@ struct MobilePeerView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                // Live Hardware & Charging Card
-                Section("Live iPhone Storage Peer") {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill((engine.isCharging ? Color.green : Color.blue).opacity(0.14))
-                                .frame(width: 48, height: 48)
-                            Image(systemName: engine.isCharging ? "battery.100.bolt" : "iphone")
-                                .font(.title2.weight(.semibold))
-                                .foregroundStyle(engine.isCharging ? .green : .blue)
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(engine.mobileRole.label)
-                                    .font(.subheadline.weight(.bold))
-                                Spacer()
-                                Text("\(engine.batteryPercent)%")
-                                    .font(.caption.weight(.bold).monospacedDigit())
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background((engine.isCharging ? Color.green : Color.secondary).opacity(0.14))
-                                    .foregroundStyle(engine.isCharging ? .green : .secondary)
-                                    .clipShape(Capsule())
-                            }
-                            Text(engine.isCharging
-                                 ? "Plugged in · Accepting encrypted swarm shards"
-                                 : "On battery · Conserving power & deferring repairs")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
+        let palette = HivePalette.forScheme(colorScheme)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Hosted Encrypted Shards")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text("\(formatByteSize(engine.localBytesHosted)) / \(Int(quotaGB)) GB")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                        }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.secondary.opacity(0.16))
-                                Capsule()
-                                    .fill(Color.blue)
-                                    .frame(width: max(4, geo.size.width * quotaFraction))
-                            }
-                        }
-                        .frame(height: 6)
-                    }
-                    .padding(.vertical, 2)
-
-                    LabeledContent("Node ID", value: engine.localNodeID)
-                    LabeledContent("Encrypted Shards", value: "\(engine.localShardsHosted)")
-                    LabeledContent("Lazy Repairs Deferred", value: "\(engine.lazyRepairsDeferred)")
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Local Node Telemetry")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("Battery-aware opportunistic storage & NAT-traversing iroh QUIC node")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
                 }
 
-                // Dynamic Role & Quota Controls
-                Section {
-                    Picker("Participation Role", selection: $selectedRole) {
+                HiveCard {
+                    HStack(spacing: 12) {
+                        Image(systemName: engine.isCharging ? "battery.100.bolt" : "iphone")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(engine.isCharging ? palette.statusOnline : palette.laneShared)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(engine.mobileRole.label)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("\(engine.isCharging ? "Charging" : "Battery") \(engine.batteryPercent)% · \(engine.localShardsHosted) shards · \(formatByteSize(engine.localBytesHosted))")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer()
+                        LivenessPill(online: engine.isP2POnline)
+                    }
+
+                    ProgressView(value: quotaFraction)
+                        .tint(palette.accentPrimary)
+
+                    HStack {
+                        Text("Node ID: \(engine.localNodeID)")
+                        Spacer()
+                        Text("Deferred repairs: \(engine.lazyRepairsDeferred)")
+                    }
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(palette.inkSecondary)
+                }
+
+                HiveCard {
+                    Text("Participation Policy")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+
+                    Picker("Role", selection: $selectedRole) {
                         ForEach(MobilePeerRole.allCases) { role in
                             Text(role.label).tag(role)
                         }
                     }
+                    .pickerStyle(.menu)
+
                     Text(selectedRole.subtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.inkSecondary)
 
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("Total iPhone Storage Cap")
+                            Text("iPhone Storage Cap")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
                             Spacer()
                             Text("\(Int(quotaGB)) GB")
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.blue)
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.inkPrimary)
                         }
                         Slider(value: $quotaGB, in: 2...64, step: 2)
                     }
@@ -103,36 +93,67 @@ struct MobilePeerView: View {
                         }
 
                     Button {
-                        Task {
-                            await engine.applyStorageRole(selectedRole, quotaGB: quotaGB)
-                        }
+                        Task { await engine.applyStorageRole(selectedRole, quotaGB: quotaGB) }
                     } label: {
-                        Label("Save Mobile Peer Policy", systemImage: "checkmark.circle.fill")
-                            .font(.body.weight(.semibold))
+                        Text("Save Mobile Peer Policy")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.onAccentPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(palette.accentPrimary)
+                            .clipShape(Capsule())
                     }
-                } header: {
-                    Text("Opportunistic Mobile Storage Policy")
-                } footer: {
-                    Text("Your iPhone contributes encrypted shards while plugged in overnight and switches smoothly to Dormant on battery so your Mac never wastes bandwidth rebuilding shards.")
+                    .buttonStyle(.plain)
                 }
 
-                // Integrity & Maintenance
-                Section("Integrity & Maintenance") {
+                HiveCard {
+                    Text("Global P2P Identity (iroh QUIC)")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+
+                    if let ep = engine.irohNodeID, !ep.isEmpty {
+                        Text(ep)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(palette.surfaceWell)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        Button {
+                            UIPasteboard.general.string = ep
+                        } label: {
+                            Label("Copy EndpointId", systemImage: "doc.on.doc")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(palette.surfaceWell)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text("Starting iroh QUIC endpoint...")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+
                     Button {
                         Task { await engine.runMaintenanceAndPoR() }
                     } label: {
-                        Label("Run Proof of Retrievability & GC Now", systemImage: "checkmark.shield.fill")
+                        Label("Run PoR Audit & Rebalance Now", systemImage: "checkmark.shield")
                     }
-                    LabeledContent("PoR Proofs Verified", value: "\(engine.porPassed)")
-                    LabeledContent("FastCDC + Compression Saved", value: String(format: "%.1f%%", engine.dedupSavingsPercent))
-                    LabeledContent("Quorum Epoch", value: "#\(engine.quorumEpoch)")
+                    .buttonStyle(.bordered)
                 }
             }
-            .navigationTitle("Mobile Peer")
-            .onAppear {
-                selectedRole = engine.mobileRole
-                quotaGB = engine.storageQuotaGB
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
+        }
+        .background(palette.canvas.ignoresSafeArea())
+        .onAppear {
+            selectedRole = engine.mobileRole
+            quotaGB = engine.storageQuotaGB
         }
     }
 }

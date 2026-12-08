@@ -240,6 +240,25 @@ func formatByteSize(_ bytes: UInt64) -> String {
     return fmt.string(fromByteCount: Int64(bytes))
 }
 
+func humanizeSpaceName(_ raw: String) -> String {
+    if raw == "my-hive" { return "Personal Drive" }
+    return raw
+        .split(whereSeparator: { $0 == "-" || $0 == "_" })
+        .filter { !$0.isEmpty }
+        .map { part in
+            let s = String(part)
+            return s.prefix(1).uppercased() + s.dropFirst()
+        }
+        .joined(separator: " ")
+        .ifEmpty(raw)
+}
+
+private extension String {
+    func ifEmpty(_ fallback: String) -> String {
+        isEmpty ? fallback : self
+    }
+}
+
 func formatLastSeenAgo(_ iso: String?) -> String {
     guard let iso, !iso.isEmpty else { return "unknown" }
     let withFrac = ISO8601DateFormatter()
