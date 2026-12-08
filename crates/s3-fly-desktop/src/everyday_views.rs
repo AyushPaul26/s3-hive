@@ -2292,11 +2292,11 @@ impl S3FlyDesktopApp {
                 let status_pill = if !up {
                     light_pill("Offline", APPLE_RED_TINT, APPLE_RED)
                 } else if client_only {
-                    light_pill("Viewing Only", 0x0000000a, LIGHT_INK_SECONDARY)
+                    light_pill("Online · Viewing Only", 0x0000000a, LIGHT_INK_SECONDARY)
                 } else if aging {
-                    light_pill("Older Device", APPLE_AMBER_TINT, APPLE_AMBER)
+                    light_pill("Online · Older Device", APPLE_AMBER_TINT, APPLE_AMBER)
                 } else {
-                    light_pill("Backed Up", APPLE_GREEN_TINT, APPLE_GREEN)
+                    light_pill("Online · Backed Up", APPLE_GREEN_TINT, APPLE_GREEN)
                 };
 
                 row = row.child(
@@ -2356,7 +2356,12 @@ impl S3FlyDesktopApp {
                                                 .w_full()
                                                 .text_xs()
                                                 .text_color(rgb(LIGHT_INK_MUTED))
-                                                .child(if client_only {
+                                                .child(if !up {
+                                                    format!(
+                                                        "Last seen {}",
+                                                        format_last_seen_ago(n.last_heartbeat)
+                                                    )
+                                                } else if client_only {
                                                     "Access only".to_string()
                                                 } else {
                                                     format!(

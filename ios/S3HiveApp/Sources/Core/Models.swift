@@ -158,6 +158,7 @@ struct HiveGroupDevice: Identifiable, Codable, Hashable {
     let device_name: String
     let is_local: Bool
     let online: Bool
+    let last_seen: String?
     let transport: String?
     let owner_vault_id: String?
     let owner_name: String?
@@ -237,4 +238,27 @@ func formatByteSize(_ bytes: UInt64) -> String {
     let fmt = ByteCountFormatter()
     fmt.countStyle = .file
     return fmt.string(fromByteCount: Int64(bytes))
+}
+
+func formatLastSeenAgo(_ iso: String?) -> String {
+    guard let iso, !iso.isEmpty else { return "unknown" }
+    let withFrac = ISO8601DateFormatter()
+    withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let plain = ISO8601DateFormatter()
+    plain.formatOptions = [.withInternetDateTime]
+    guard let date = withFrac.date(from: iso) ?? plain.date(from: iso) else {
+        return "unknown"
+    }
+    let secs = max(0, Int(Date().timeIntervalSince(date)))
+    if secs < 15 {
+        return "just now"
+    } else if secs < 60 {
+        return "\(secs)s ago"
+    } else if secs < 3600 {
+        return "\(secs / 60)m ago"
+    } else if secs < 86_400 {
+        return "\(secs / 3600)h ago"
+    } else {
+        return "\(secs / 86_400)d ago"
+    }
 }

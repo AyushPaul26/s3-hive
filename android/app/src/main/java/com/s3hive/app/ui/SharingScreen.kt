@@ -3,7 +3,11 @@ package com.s3hive.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,12 +31,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,19 +60,17 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.s3hive.app.core.HiveGroupItem
 import com.s3hive.app.core.HiveUiState
 import com.s3hive.app.core.S3HiveViewModel
 import com.s3hive.app.core.formatBytes
-import com.s3hive.app.ui.theme.HiveAmber
-import com.s3hive.app.ui.theme.HiveBlue
-import com.s3hive.app.ui.theme.HiveBlueSoft
-import com.s3hive.app.ui.theme.HiveGreen
-import com.s3hive.app.ui.theme.HiveGreenSoft
-import com.s3hive.app.ui.theme.HivePurple
-import com.s3hive.app.ui.theme.HivePurpleSoft
-import com.s3hive.app.ui.theme.HiveSurface
-import com.s3hive.app.ui.theme.HiveTextMuted
+import com.s3hive.app.core.formatLastSeenAgo
+import com.s3hive.app.ui.components.HiveCard
+import com.s3hive.app.ui.components.HiveEmptyState
+import com.s3hive.app.ui.components.LivenessPill
+import com.s3hive.app.ui.theme.HiveMonoStyle
+import com.s3hive.app.ui.theme.HiveTheme
 
 @Composable
 fun SharingScreen(
@@ -75,7 +81,13 @@ fun SharingScreen(
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
+    val colors = HiveTheme.colors
+    val density = HiveTheme.density
+    val tech = HiveTheme.isTech
+
     var showHiveQrScanner by remember { mutableStateOf(false) }
+    var showAdvancedJoin by remember { mutableStateOf(false) }
+    var showCreateCircle by remember { mutableStateOf(false) }
     var joinName by remember { mutableStateOf("") }
     var joinPass by remember { mutableStateOf("") }
     var joinHint by remember { mutableStateOf("") }
@@ -85,7 +97,12 @@ fun SharingScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = density.gutter,
+            end = density.gutter,
+            top = 6.dp,
+            bottom = 28.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
@@ -96,29 +113,58 @@ fun SharingScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Hives & Sharing",
+                        text = if (tech) "Hives & Peers" else "Your Circles",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
+                        color = colors.inkPrimary,
                     )
                     Text(
-                        text = "Works over Wi-Fi LAN & 5G+ via iroh QUIC P2P",
+                        text = if (tech) {
+                            "Wi-Fi LAN & 5G+ via iroh QUIC P2P"
+                        } else {
+                            "Shared groups synced directly between your devices"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = HiveTextMuted,
+                        color = colors.inkSecondary,
                     )
                 }
-                OutlinedButton(onClick = { vm.syncAllHives() }) {
+                OutlinedButton(
+                    onClick = { vm.syncAllHives() },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.rimSubtle),
+                ) {
                     Icon(Icons.Default.Sync, contentDescription = "Sync", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (state.isSyncing) "Syncing" else "Sync All")
+                    Text(if (state.isSyncing) "Syncing" else "Sync")
                 }
             }
         }
 
-        // Active Hives
+        if (state.groups.isEmpty()) {
+            item {
+                HiveEmptyState(
+                    title = if (tech) "No Hives joined yet" else "No shared circles yet",
+                    subtitle = "Scan a friend's invite QR to join their group, or create your own Circle to pool storage across your devices.",
+                    ctaLabel = "Scan QR Code",
+                    onCta = { showHiveQrScanner = true },
+                )
+            }
+        }
+
+        // Active Circles / Hives
         items(state.groups, key = { it.id }) { group ->
             HiveGroupCard(
                 group = group,
                 myVaultId = state.vaultOwnerId,
+                techMode = tech,
+                onShareInvite = {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Join my S3-Hive circle: ${group.name}")
+                        putExtra(Intent.EXTRA_TEXT, group.magnetUri)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Share ${group.name} invite"))
+                },
                 onCopyInvite = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("S3-Hive Invite", group.magnetUri))
@@ -128,144 +174,187 @@ fun SharingScreen(
             )
         }
 
-        // Join via QR or Invite Link
+        // Join via QR (simple upfront, manual/URI collapsed in Tech/Advanced)
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = HiveSurface),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            HiveCard {
+                Text(
+                    text = if (tech) "Join a Hive" else "Join a Circle",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.inkPrimary,
+                )
+                Text(
+                    text = "Point your camera at a Hive invite or pairing QR code from Mac, Linux, Windows, or iPhone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary,
+                )
+                Button(
+                    onClick = { showHiveQrScanner = true },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentPrimary,
+                        contentColor = colors.onAccentPrimary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Scan QR Code", fontWeight = FontWeight.SemiBold)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvancedJoin = !showAdvancedJoin }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Join a Hive",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        text = if (tech) "Paste invite link or join by passphrase" else "Have an invite link?",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkSecondary,
                     )
-                    Button(
-                        onClick = { showHiveQrScanner = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Scan Hive Invite or Pairing QR")
-                    }
-                    OutlinedTextField(
-                        value = inviteLink,
-                        onValueChange = { inviteLink = it },
-                        label = { Text("Or paste s3fly://join?... link") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            focus.clearFocus()
-                            vm.handleScannedOrDeepLink(inviteLink)
-                            inviteLink = ""
-                        }),
+                    Icon(
+                        imageVector = if (showAdvancedJoin) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = colors.inkSecondary,
                     )
-                    if (inviteLink.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
+                }
+
+                AnimatedVisibility(visible = showAdvancedJoin) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = inviteLink,
+                            onValueChange = { inviteLink = it },
+                            label = { Text(if (tech) "Paste s3fly://join?... URI" else "Paste invite link") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
                                 focus.clearFocus()
                                 vm.handleScannedOrDeepLink(inviteLink)
                                 inviteLink = ""
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Join From Link")
+                            }),
+                        )
+                        if (inviteLink.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    focus.clearFocus()
+                                    vm.handleScannedOrDeepLink(inviteLink)
+                                    inviteLink = ""
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Join From Link")
+                            }
                         }
-                    }
 
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Or join by Hive Name + Passphrase",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = HiveTextMuted,
-                    )
-                    OutlinedTextField(
-                        value = joinName,
-                        onValueChange = { joinName = it },
-                        label = { Text("Hive Name (e.g. My Hive)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = joinPass,
-                        onValueChange = { joinPass = it },
-                        label = { Text("Shared Passphrase") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = joinHint,
-                        onValueChange = { joinHint = it },
-                        label = { Text("Optional Mac/PC LAN URL or iroh ID") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                    )
-                    Button(
-                        onClick = {
-                            focus.clearFocus()
-                            vm.joinHiveByPassphrase(joinName, joinPass, joinHint)
-                        },
-                        enabled = joinName.isNotBlank() && joinPass.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Join Hive")
+                        if (tech) {
+                            OutlinedTextField(
+                                value = joinName,
+                                onValueChange = { joinName = it },
+                                label = { Text("Hive Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = joinPass,
+                                onValueChange = { joinPass = it },
+                                label = { Text("Shared Passphrase") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = joinHint,
+                                onValueChange = { joinHint = it },
+                                label = { Text("Optional Mac/PC LAN URL or iroh ID") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                            )
+                            Button(
+                                onClick = {
+                                    focus.clearFocus()
+                                    vm.joinHiveByPassphrase(joinName, joinPass, joinHint)
+                                },
+                                enabled = joinName.isNotBlank() && joinPass.isNotBlank(),
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Join by Passphrase")
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Create New Hive
+        // Create New Circle / Hive (collapsible in Everyday, open in Tech)
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = HiveSurface),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            HiveCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showCreateCircle = !showCreateCircle },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Create New Hive",
+                        text = if (tech) "Create New Hive" else "Create a New Circle",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
+                        color = colors.inkPrimary,
                     )
-                    OutlinedTextField(
-                        value = newHiveName,
-                        onValueChange = { newHiveName = it },
-                        label = { Text("Hive Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                    Icon(
+                        imageVector = if (showCreateCircle || tech) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = colors.inkSecondary,
                     )
-                    OutlinedTextField(
-                        value = newHivePass,
-                        onValueChange = { newHivePass = it },
-                        label = { Text("Optional Passphrase") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            focus.clearFocus()
-                            vm.createHive(newHiveName, newHivePass)
-                            newHiveName = ""
-                            newHivePass = ""
-                        },
-                        enabled = newHiveName.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Create Hive")
+                }
+
+                AnimatedVisibility(visible = showCreateCircle || tech) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = newHiveName,
+                            onValueChange = { newHiveName = it },
+                            label = { Text(if (tech) "Hive Name" else "Circle Name (e.g. Family Photos)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (tech) {
+                            OutlinedTextField(
+                                value = newHivePass,
+                                onValueChange = { newHivePass = it },
+                                label = { Text("Optional Passphrase") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                focus.clearFocus()
+                                vm.createHive(newHiveName, newHivePass)
+                                newHiveName = ""
+                                newHivePass = ""
+                            },
+                            enabled = newHiveName.isNotBlank(),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.rimSubtle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 46.dp),
+                        ) {
+                            Text(if (tech) "Create Hive" else "Create Circle", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -274,7 +363,7 @@ fun SharingScreen(
 
     if (showHiveQrScanner) {
         QrScannerDialog(
-            title = "Scan Hive or Identity QR",
+            title = if (tech) "Scan Hive or Identity QR" else "Scan Circle QR Code",
             subtitle = "Point at a Mac, Linux, Windows, or iPhone S3-Hive QR code",
             onScanned = { scanned -> vm.handleScannedOrDeepLink(scanned) },
             onDismiss = { showHiveQrScanner = false },
@@ -286,10 +375,13 @@ fun SharingScreen(
 private fun HiveGroupCard(
     group: HiveGroupItem,
     myVaultId: String,
+    techMode: Boolean,
+    onShareInvite: () -> Unit,
     onCopyInvite: () -> Unit,
     onSetQuotaMb: (Long) -> Unit,
     onScanIdentityQr: () -> Unit,
 ) {
+    val colors = HiveTheme.colors
     val st = group.storage
     val totalBar = (st.myDataBytes + st.othersDataBytes + st.parityOverheadBytes).coerceAtLeast(1L)
     val myFrac = (st.myDataBytes.toFloat() / totalBar).coerceIn(0f, 1f)
@@ -300,67 +392,53 @@ private fun HiveGroupCard(
         !dev.isLocal && (dev.ownerVaultId == null || dev.ownerVaultId != myVaultId)
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = HiveSurface),
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    HiveCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = group.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${group.onlineDevices}/${group.totalDevices} devices online · ${formatBytes(st.totalLocalBytes)} local",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HiveTextMuted,
-                    )
-                }
-                OutlinedButton(
-                    onClick = onCopyInvite,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Invite")
-                }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = group.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.inkPrimary,
+                )
+                Text(
+                    text = "${group.onlineDevices}/${group.totalDevices} online · ${formatBytes(st.totalLocalBytes)} used",
+                    style = if (techMode) HiveMonoStyle.copy(fontSize = 12.sp) else MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary,
+                )
             }
+            LivenessPill(online = group.onlineDevices > 0, labelOverride = "${group.onlineDevices} Online")
+        }
 
-            // Visual Storage Breakdown Bar (My Data / For Others / Parity)
+        if (techMode) {
+            // Tech Mode Storage Breakdown Bar + Per-Hive Caps
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(HiveBlueSoft),
+                    .height(9.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceWell),
             ) {
                 if (myFrac > 0f) {
-                    Box(modifier = Modifier.weight(myFrac).height(10.dp).background(HiveBlue))
+                    Box(modifier = Modifier.weight(myFrac).height(9.dp).background(colors.laneShared))
                 }
                 if (othersFrac > 0f) {
-                    Box(modifier = Modifier.weight(othersFrac).height(10.dp).background(HivePurple))
+                    Box(modifier = Modifier.weight(othersFrac).height(9.dp).background(colors.laneLockbox))
                 }
                 if (parityFrac > 0f) {
-                    Box(modifier = Modifier.weight(parityFrac).height(10.dp).background(HiveAmber))
+                    Box(modifier = Modifier.weight(parityFrac).height(9.dp).background(colors.statusCharging))
                 }
             }
             Text(
                 text = "My data: ${formatBytes(st.myDataBytes)} (${st.myFilesCount}) · For others: ${formatBytes(st.othersDataBytes)} (${st.othersFilesCount}) · Parity: ${formatBytes(st.parityOverheadBytes)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = HiveTextMuted,
+                style = HiveMonoStyle.copy(fontSize = 11.sp),
+                color = colors.inkSecondary,
             )
 
-            // Per-Hive Storage Cap Chips
             val caps = listOf(
                 5_120L to "5 GB",
                 25_600L to "25 GB",
@@ -382,16 +460,18 @@ private fun HiveGroupCard(
                     )
                 }
             }
+        }
 
-            // Devices in this Hive with Your device vs Other member pills
-            group.devices.forEach { dev ->
-                val isYours = dev.isLocal || (dev.ownerVaultId != null && dev.ownerVaultId == myVaultId)
+        // Devices List
+        group.devices.forEach { dev ->
+            val isYours = dev.isLocal || (dev.ownerVaultId != null && dev.ownerVaultId == myVaultId)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.surfaceWell,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isYours) HiveBlueSoft.copy(alpha = 0.5f) else HivePurpleSoft.copy(alpha = 0.45f))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -400,46 +480,91 @@ private fun HiveGroupCard(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (dev.online) HiveGreen else HiveTextMuted),
+                                .background(if (dev.online) colors.statusOnline else colors.statusOffline),
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
                                 text = dev.deviceName,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                color = colors.inkPrimary,
                             )
                             Text(
-                                text = dev.transport,
+                                text = if (dev.online) {
+                                    if (techMode) dev.transport else "Connected now"
+                                } else {
+                                    val base = "Last seen ${formatLastSeenAgo(dev.lastSeen)}"
+                                    if (techMode) "$base · ${dev.transport}" else base
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = HiveTextMuted,
+                                color = colors.inkSecondary,
                             )
                         }
                     }
-                    Surface(
-                        color = if (isYours) HiveGreenSoft else HivePurpleSoft,
-                        shape = RoundedCornerShape(8.dp),
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = if (isYours) "Your device" else "Other member",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isYours) HiveGreen else HivePurple,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                        LivenessPill(online = dev.online)
+                        Surface(
+                            color = if (isYours) colors.laneSharedTint else colors.laneLockboxTint,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = if (isYours) "You" else (dev.ownerName ?: "Member"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isYours) colors.laneShared else colors.laneLockbox,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
             }
+        }
 
-            if (hasUnlinkedOtherDevice) {
-                OutlinedButton(
-                    onClick = onScanIdentityQr,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Own that computer? Scan Pairing QR to Link")
-                }
+        // Invite actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onShareInvite,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, colors.rimSubtle),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 44.dp),
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share Invite")
+            }
+            OutlinedButton(
+                onClick = onCopyInvite,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, colors.rimSubtle),
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+            ) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Copy")
+            }
+        }
+
+        if (hasUnlinkedOtherDevice) {
+            TextButton(
+                onClick = onScanIdentityQr,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (techMode) "Own one of those devices? Scan Pairing QR to Link" else "Own one of those devices? Link it",
+                    color = colors.laneShared,
+                )
             }
         }
     }

@@ -419,3 +419,19 @@ pub fn file_badge_style(key: &str) -> (&'static str, u32, u32) {
         _ => ("BIN", 0x6366f1, 0x3b82f6),
     }
 }
+
+/// Format how long ago a peer was last seen into a compact human-readable label.
+pub fn format_last_seen_ago(ts: chrono::DateTime<chrono::Utc>) -> String {
+    let secs = (chrono::Utc::now() - ts).num_seconds().max(0);
+    if secs < 15 {
+        "just now".to_string()
+    } else if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86_400)
+    }
+}

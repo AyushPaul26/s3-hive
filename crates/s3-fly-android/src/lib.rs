@@ -147,16 +147,22 @@ impl AndroidHiveHandle {
             .map(|ov| {
                 let online_cnt = ov.group.devices.values().filter(|d| d.online).count();
                 let total_cnt = ov.group.devices.len();
-                let devices: Vec<serde_json::Value> = ov
-                    .group
-                    .devices
-                    .values()
+                let mut devs: Vec<_> = ov.group.devices.values().collect();
+                devs.sort_by(|a, b| {
+                    b.is_local
+                        .cmp(&a.is_local)
+                        .then_with(|| b.online.cmp(&a.online))
+                        .then_with(|| a.device_name.cmp(&b.device_name))
+                });
+                let devices: Vec<serde_json::Value> = devs
+                    .into_iter()
                     .map(|d| {
                         serde_json::json!({
                             "device_id": d.device_id,
                             "device_name": d.device_name,
                             "is_local": d.is_local,
                             "online": d.online,
+                            "last_seen": d.last_seen.to_rfc3339(),
                             "transport": d.transport,
                             "owner_vault_id": d.owner_vault_id,
                             "owner_name": d.owner_name,

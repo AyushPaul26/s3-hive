@@ -8,25 +8,30 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,17 +40,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.s3hive.app.core.S3HiveViewModel
 import com.s3hive.app.ui.DriveScreen
 import com.s3hive.app.ui.IdentitySafetyScreen
 import com.s3hive.app.ui.MobilePeerScreen
+import com.s3hive.app.ui.OnboardingScreen
 import com.s3hive.app.ui.SharingScreen
-import com.s3hive.app.ui.theme.HiveBg
-import com.s3hive.app.ui.theme.HiveBlue
-import com.s3hive.app.ui.theme.HiveRed
+import com.s3hive.app.ui.components.HiveSwitcherSheet
+import com.s3hive.app.ui.components.HiveTopBar
+import com.s3hive.app.ui.components.QuickStatusAndModeSheet
+import com.s3hive.app.ui.theme.HiveTheme
 import com.s3hive.app.ui.theme.S3HiveTheme
+import com.s3hive.app.ui.theme.UiMode
 
 class MainActivity : ComponentActivity() {
     private val vm: S3HiveViewModel by viewModels()
@@ -55,7 +62,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         handleIncomingIntent(intent)
         setContent {
-            S3HiveTheme {
+            val state by vm.state.collectAsState()
+            S3HiveTheme(mode = state.uiMode) {
                 S3HiveRootApp(vm)
             }
         }
@@ -88,41 +96,92 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun S3HiveRootApp(vm: S3HiveViewModel) {
     val state by vm.state.collectAsState()
+    val colors = HiveTheme.colors
+    val tech = state.uiMode == UiMode.TECH
+
     var selectedTab by remember { mutableIntStateOf(0) }
     var openIdentityScanner by remember { mutableStateOf(false) }
+    var showHiveSwitcher by remember { mutableStateOf(false) }
+    var showStatusSheet by remember { mutableStateOf(false) }
+
+    val maxTabIndex = if (tech) 3 else 2
+    LaunchedEffect(tech) {
+        if (selectedTab > maxTabIndex) {
+            selectedTab = maxTabIndex
+        }
+    }
+
+    if (!state.onboardingComplete && state.groups.isEmpty() && state.browse.files.isEmpty()) {
+        OnboardingScreen(vm = vm)
+        return
+    }
+
+    val navItemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = colors.accentPrimary,
+        selectedTextColor = colors.inkPrimary,
+        indicatorColor = colors.surfaceWell,
+        unselectedIconColor = colors.inkSecondary,
+        unselectedTextColor = colors.inkSecondary,
+    )
 
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(HiveBg)
+            .background(colors.canvas)
             .imePadding(),
-        containerColor = HiveBg,
+        containerColor = colors.canvas,
+        topBar = {
+            HiveTopBar(
+                state = state,
+                onOpenHiveSwitcher = { showHiveSwitcher = true },
+                onOpenStatusSheet = { showStatusSheet = true },
+            )
+        },
         bottomBar = {
-            NavigationBar(containerColor = Color.White) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Folder, contentDescription = "Drive") },
-                    label = { Text("Drive") },
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.rimSubtle),
                 )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Cloud, contentDescription = "Hives") },
-                    label = { Text("Hives") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.VerifiedUser, contentDescription = "Identity") },
-                    label = { Text("Identity") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.PhoneAndroid, contentDescription = "Peer") },
-                    label = { Text("Peer") },
-                )
+                NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Default.Folder, contentDescription = "Files") },
+                        label = { Text("Files") },
+                        colors = navItemColors,
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Default.Cloud, contentDescription = if (tech) "Hives" else "Circles") },
+                        label = { Text(if (tech) "Hives" else "Circles") },
+                        colors = navItemColors,
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = {
+                            Icon(
+                                if (tech) Icons.Default.VerifiedUser else Icons.Default.Settings,
+                                contentDescription = if (tech) "Safety" else "Settings",
+                            )
+                        },
+                        label = { Text(if (tech) "Safety" else "Settings") },
+                        colors = navItemColors,
+                    )
+                    if (tech) {
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            icon = { Icon(Icons.Default.PhoneAndroid, contentDescription = "Node") },
+                            label = { Text("Node") },
+                            colors = navItemColors,
+                        )
+                    }
+                }
             }
         },
     ) { innerPadding ->
@@ -135,19 +194,24 @@ private fun S3HiveRootApp(vm: S3HiveViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(if (state.bannerIsError) HiveRed else HiveBlue)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .background(if (state.bannerIsError) colors.statusOffline else colors.accentPrimary)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val bannerFg = if (state.bannerIsError) {
+                        androidx.compose.ui.graphics.Color.White
+                    } else {
+                        colors.onAccentPrimary
+                    }
                     Text(
                         text = msg,
-                        color = Color.White,
+                        color = bannerFg,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = { vm.clearBanner() }) {
-                        Text("Dismiss", color = Color.White)
+                        Text("Dismiss", color = bannerFg)
                     }
                 }
             }
@@ -170,8 +234,26 @@ private fun S3HiveRootApp(vm: S3HiveViewModel) {
                     onScannerClosed = { openIdentityScanner = false },
                     modifier = Modifier.weight(1f),
                 )
-                else -> MobilePeerScreen(state = state, vm = vm, modifier = Modifier.weight(1f))
+                3 -> MobilePeerScreen(state = state, vm = vm, modifier = Modifier.weight(1f))
             }
         }
+    }
+
+    if (showHiveSwitcher) {
+        HiveSwitcherSheet(
+            state = state,
+            onSelectGroup = { vm.selectGroup(it) },
+            onOpenCirclesTab = { selectedTab = 1 },
+            onDismiss = { showHiveSwitcher = false },
+        )
+    }
+
+    if (showStatusSheet) {
+        QuickStatusAndModeSheet(
+            state = state,
+            onSelectMode = { vm.setUiMode(it) },
+            onSyncNow = { vm.syncAllHives() },
+            onDismiss = { showStatusSheet = false },
+        )
     }
 }

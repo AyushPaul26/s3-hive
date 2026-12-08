@@ -1,4 +1,3 @@
-use chrono::Utc;
 use parking_lot::RwLock;
 use s3_fly_core::{
     assemble_metadata_torrent, build_metadata_torrent, rarest_first_pieces, slugify_bucket,
@@ -548,7 +547,6 @@ impl GroupRegistry {
     }
 
     pub fn merge_pex_devices(group: &mut SwarmGroup, incoming: &[GroupDevice]) {
-        let now = Utc::now();
         for dev in incoming {
             if group.is_device_revoked(&dev.device_id) {
                 continue;
@@ -581,7 +579,6 @@ impl GroupRegistry {
                 None => {
                     let mut d = dev.clone();
                     d.is_local = false;
-                    d.last_seen = now;
                     group.devices.insert(d.device_id.clone(), d);
                 }
             }
@@ -596,6 +593,7 @@ impl GroupRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
     use s3_fly_core::{ErasureProfile, HlcTimestamp, ObjectMetadata, ShardDescriptor, StorageVisibility};
 
     #[test]

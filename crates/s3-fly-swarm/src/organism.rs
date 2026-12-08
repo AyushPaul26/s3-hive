@@ -66,6 +66,8 @@ pub struct GossipMessage {
     pub catalog: CatalogSnapshot,
 }
 
+const GROUP_DEVICE_STALE_SECS: i64 = 90;
+
 /// Summary report of reference-counted orphan shard garbage collection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GcReport {
@@ -657,9 +659,13 @@ impl HiveOrganism {
                 }
                 // Remove obsolete old-key opaque alias if distinct
                 if item.old_key != item.readable_key {
-                    let _ = self
-                        .metadata
-                        .delete_object(&item.bucket, &item.old_key, None, false);
+                    let _ = self.metadata.delete_object_for_node(
+                        &item.bucket,
+                        &item.old_key,
+                        None,
+                        false,
+                        &self.local_node_id,
+                    );
                 }
                 migrated_private += 1;
             }
@@ -862,11 +868,33 @@ impl HiveOrganism {
     /// Build an ownership-accurate `GroupOverview` passing local `bee_id`, `vault_owner_id`,
     /// and `display_name` so foreign private vaults & remote devices are always counted as "For others".
     fn build_group_overview(&self, group: &SwarmGroup, catalog: &CatalogSnapshot) -> GroupOverview {
+        let mut live_group = group.clone();
+        let now = Utc::now();
+        for dev in live_group.devices.values_mut() {
+            if dev.device_id == self.local_node_id {
+                dev.is_local = true;
+                dev.online = true;
+                continue;
+            }
+            if let Some(peer) = self.peers.get(&dev.device_id) {
+                if peer.info.is_virtual {
+                    dev.online = peer.info.state == NodeState::Alive;
+                    continue;
+                }
+                if peer.info.state == NodeState::Dead {
+                    dev.online = false;
+                    continue;
+                }
+            }
+            if dev.online && (now - dev.last_seen).num_seconds() > GROUP_DEVICE_STALE_SECS {
+                dev.online = false;
+            }
+        }
         let viewer = self.local_viewer();
         let ep = self.lan_endpoint_url();
         let iroh_id = self.iroh_node_id();
         GroupRegistry::build_overview_with_owner(
-            group,
+            &live_group,
             catalog,
             &self.local_node_id,
             Some(&viewer.bee_id),
@@ -2577,9 +2605,13 @@ impl HiveOrganism {
             );
         }
         self.cache.invalidate_prefix(&format!("{bucket}/{key}#"));
-        let res = self
-            .metadata
-            .delete_object(bucket, key, version_id, shield_triggered)?;
+        let res = self.metadata.delete_object_for_node(
+            bucket,
+            key,
+            version_id,
+            shield_triggered,
+            &self.local_node_id,
+        )?;
         for gid in self.groups.groups_for_bucket(bucket) {
             let _ = self.publish_group_metadata(&gid);
         }
@@ -3178,7 +3210,7 @@ impl HiveOrganism {
                 live.insert(h.clone());
             }
         }
-        let current_hlc = self.metadata.tick_hlc(&self.local_node_id);
+        let current_hlc = self.metadata.current_hlc();
         let now = Utc::now();
         let mut report = GcReport {
             shards_scanned: 0,
@@ -3565,9 +3597,11 @@ impl HiveOrganism {
 
     pub fn merge_gossip(&self, msg: GossipMessage) -> Result<usize> {
         let sender_id = msg.sender.id.clone();
-        if !msg.catalog_digest.bucket_digests.is_empty() && sender_id != self.local_node_id {
+        let sender_is_dormant = msg.sender.device_profile.storage_role == StorageRole::Dormant;
+        let remote_bucket_digests = msg.catalog_digest.bucket_digests.clone();
+        if !remote_bucket_digests.is_empty() && sender_id != self.local_node_id {
             self.peer_digests
-                .insert(sender_id, msg.catalog_digest.bucket_digests);
+                .insert(sender_id.clone(), remote_bucket_digests.clone());
         }
         let incoming_peers = std::iter::once(msg.sender).chain(msg.peers.into_iter());
         for peer in incoming_peers {
@@ -3640,7 +3674,37 @@ impl HiveOrganism {
             });
             true
         });
-        self.metadata.merge_snapshot(catalog)
+        let max_remote_hlc = catalog
+            .objects
+            .values()
+            .flat_map(|bucket_objs| bucket_objs.values())
+            .flat_map(|versions| versions.iter())
+            .filter(|v| v.hlc.physical_ms > 0)
+            .map(|v| v.hlc.clone())
+            .max();
+        let merged = self.metadata.merge_snapshot(catalog)?;
+        if sender_id != self.local_node_id {
+            let local_digests = MetadataStore::digest_snapshot(&self.export_gossip_catalog_filtered())
+                .bucket_digests;
+            let converged = !remote_bucket_digests.is_empty()
+                && local_digests
+                    .iter()
+                    .all(|(bucket, digest)| remote_bucket_digests.get(bucket) == Some(digest));
+            let watermark_hlc = if converged {
+                Some(
+                    self.metadata
+                        .current_hlc()
+                        .max(max_remote_hlc.unwrap_or_default()),
+                )
+            } else {
+                max_remote_hlc
+            };
+            if let Some(hlc) = watermark_hlc {
+                self.causal_gc
+                    .record_peer_watermark(&sender_id, hlc, sender_is_dormant);
+            }
+        }
+        Ok(merged)
     }
 
     // -------------------------------------------------------------------------
@@ -5290,15 +5354,17 @@ impl HiveOrganism {
         let my_iroh = self.iroh_node_id();
 
         for dev in group.devices.values() {
-            if dev.device_id == self.local_node_id || !dev.online {
+            if dev.device_id == self.local_node_id {
                 continue;
             }
 
+            let mut attempted_transport = false;
             let mut reply_opt: Option<TorrentSyncMsg> = None;
 
             // Try `iroh` QUIC first if remote has an `iroh_node_id`
             if let (Some(p2p), Some(remote_ir)) = (&p2p_opt, &dev.iroh_node_id) {
                 if my_iroh.as_deref() != Some(remote_ir.as_str()) {
+                    attempted_transport = true;
                     if let Ok(P2pResponse::Sync(reply)) =
                         p2p.request(remote_ir, &P2pRequest::Sync(msg.clone())).await
                     {
@@ -5311,6 +5377,7 @@ impl HiveOrganism {
             if reply_opt.is_none()
                 && (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
             {
+                attempted_transport = true;
                 let url = format!("{}/_peer/torrent/sync", dev.addr.trim_end_matches('/'));
                 if let Ok(resp) = self
                     .http_client
@@ -5340,6 +5407,10 @@ impl HiveOrganism {
                     let mut all = reply.peers.clone();
                     all.push(reply.device.clone());
                     GroupRegistry::merge_pex_devices(g, &all);
+                    if let Some(d) = g.devices.get_mut(&dev.device_id) {
+                        d.online = true;
+                        d.last_seen = Utc::now();
+                    }
                     if reply.metadata_torrent.revision > g.metadata_torrent.revision {
                         g.metadata_torrent = reply.metadata_torrent.clone();
                         for r in &reply.peers {
@@ -5374,6 +5445,13 @@ impl HiveOrganism {
                         let _ = self.publish_group_metadata(&group.id);
                     }
                 }
+            } else if attempted_transport {
+                let _ = self.groups.update(&group.id, |g| {
+                    if let Some(d) = g.devices.get_mut(&dev.device_id) {
+                        d.online = false;
+                    }
+                    g.clone()
+                });
             }
         }
     }
@@ -6646,6 +6724,141 @@ mod tests {
             orig_private.version_id.as_str()
         );
         assert_eq!(restored_priv_bytes, private_payload);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn causal_gc_protects_shards_until_offline_peer_gossips_back() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-causal-gc-{}", Uuid::new_v4()));
+        let boot = |id: &str, addr: &str| {
+            HiveOrganism::boot(
+                dir.join(id),
+                id,
+                addr,
+                "az-alpha",
+                9,
+                "test-cluster-secret",
+                SigV4Credentials::default(),
+            )
+            .unwrap()
+        };
+        let peer_a = boot("peer-a", "127.0.0.1:9220");
+        let peer_b = boot("peer-b", "127.0.0.1:9221");
+        let bucket = "gc-sync-bucket";
+        let key = "large.bin";
+
+        peer_a.create_bucket(bucket).unwrap();
+        peer_a
+            .put_object(
+                bucket,
+                key,
+                Bytes::from(vec![0x5Au8; 4096]),
+                "application/octet-stream".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // Both peers converge before peer_b goes offline -> peer_a learns peer_b's watermark
+        peer_b.merge_gossip(peer_a.build_gossip_message()).unwrap();
+        peer_a.merge_gossip(peer_b.build_gossip_message()).unwrap();
+
+        // peer_b goes offline while peer_a deletes the object
+        peer_a.delete_object(bucket, key, None, "test-client").unwrap();
+        let gc_before_resync = peer_a.gc_orphan_shards(0).unwrap();
+        assert_eq!(
+            gc_before_resync.shards_deleted, 0,
+            "orphan shards must stay protected while peer-b is behind the delete HLC"
+        );
+
+        // peer_b comes back online and converges with peer_a via delta gossip
+        let b_digests = peer_b.metadata.catalog_digest().bucket_digests;
+        let delta_to_b = peer_a.build_gossip_message_for_digests(Some(&b_digests));
+        peer_b.merge_gossip(delta_to_b).unwrap();
+
+        // peer_b reports its updated converged digests back to peer_a
+        let a_digests = peer_a.metadata.catalog_digest().bucket_digests;
+        let ack_from_b = peer_b.build_gossip_message_for_digests(Some(&a_digests));
+        peer_a.merge_gossip(ack_from_b).unwrap();
+
+        let gc_after_resync = peer_a.gc_orphan_shards(0).unwrap();
+        assert!(
+            gc_after_resync.shards_deleted > 0,
+            "orphan shards should be reclaimed once all peers observe the delete"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn group_overview_marks_stale_and_dead_devices_offline() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-group-liveness-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "local-mac",
+            "127.0.0.1:9230",
+            "az-alpha",
+            3,
+            "test-cluster-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+
+        let created = hive
+            .create_group("Family Hive", Some("family-hive".into()))
+            .unwrap();
+        let group_id = created.group.id;
+
+        let now = Utc::now();
+        let stale_ts = now - chrono::Duration::seconds(GROUP_DEVICE_STALE_SECS + 30);
+
+        hive.join_remote_peer("fresh-phone", "http://10.0.0.20:9000", "mobile");
+        hive.groups
+            .update(&group_id, |g| {
+                let make_dev = |id: &str, seen: chrono::DateTime<Utc>| GroupDevice {
+                    device_id: id.into(),
+                    device_name: id.into(),
+                    addr: "http://10.0.0.21:9000".into(),
+                    iroh_node_id: None,
+                    transport: "iroh-quic".into(),
+                    is_local: false,
+                    online: true,
+                    joined_at: seen,
+                    last_seen: seen,
+                    have_pieces: std::collections::BTreeSet::new(),
+                    uploaded_bytes: 0,
+                    downloaded_bytes: 0,
+                    device_profile: DeviceProfile::detect_local(),
+                    owner_vault_id: None,
+                    owner_name: None,
+                };
+                g.devices.insert("stale-laptop".into(), make_dev("stale-laptop", stale_ts));
+                g.devices.insert("fresh-phone".into(), make_dev("fresh-phone", now));
+                if let Some(local) = g.devices.get_mut("local-mac") {
+                    local.online = false; // build_group_overview must always treat local device as online
+                }
+                g.clone()
+            })
+            .unwrap();
+
+        let overviews = hive.list_groups();
+        let ov = overviews.iter().find(|o| o.group.id == group_id).unwrap();
+        assert!(ov.group.devices["local-mac"].online);
+        assert!(!ov.group.devices["stale-laptop"].online);
+        assert!(ov.group.devices["fresh-phone"].online);
+        assert_eq!(ov.group.devices.values().filter(|d| d.online).count(), 2);
+        assert_eq!(ov.group.devices.len(), 3);
+
+        // If SWIM marks fresh-phone Dead, overview reflects offline immediately
+        if let Some(mut p) = hive.peers.get_mut("fresh-phone") {
+            p.info.state = NodeState::Dead;
+        }
+        let overviews_after = hive.list_groups();
+        let ov_after = overviews_after.iter().find(|o| o.group.id == group_id).unwrap();
+        assert!(!ov_after.group.devices["fresh-phone"].online);
+        assert_eq!(ov_after.group.devices.values().filter(|d| d.online).count(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

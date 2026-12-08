@@ -418,10 +418,24 @@ struct SharingView: View {
                             Circle()
                                 .fill(d.online ? Color.green : Color.red)
                                 .frame(width: 6, height: 6)
-                            Text(d.device_name)
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(d.device_name)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                if !d.online {
+                                    Text("Last seen \(formatLastSeenAgo(d.last_seen))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                             Spacer()
+                            Text(d.online ? "Online" : "Offline")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background((d.online ? Color.green : Color.red).opacity(0.13))
+                                .foregroundStyle(d.online ? .green : .red)
+                                .clipShape(Capsule())
                             Text(isMine ? "Your device" : (d.owner_name ?? "Other member"))
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)

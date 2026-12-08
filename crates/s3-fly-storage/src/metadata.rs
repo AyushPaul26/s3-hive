@@ -18,12 +18,34 @@ const BUCKETS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("bucket
 const OBJECTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("objects");
 const MULTIPART_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("multipart");
 const UNVERSIONED_DELETE_PREFIX: &str = "unversioned-delete:";
+const VERSION_PURGE_PREFIX: &str = "version-purge:";
 
 // The revision ID also carries the internal marker type through older gossip peers.
 fn is_unversioned_tombstone(meta: &ObjectMetadata) -> bool {
     meta.is_delete_marker
         && meta.version_id == "null"
         && meta.revision_id.starts_with(UNVERSIONED_DELETE_PREFIX)
+}
+
+fn is_version_purge_tombstone(meta: &ObjectMetadata) -> bool {
+    meta.is_delete_marker && meta.revision_id.starts_with(VERSION_PURGE_PREFIX)
+}
+
+fn is_internal_tombstone(meta: &ObjectMetadata) -> bool {
+    is_unversioned_tombstone(meta) || is_version_purge_tombstone(meta)
+}
+
+fn refresh_is_latest(versions: &mut [ObjectMetadata]) {
+    for v in versions.iter_mut() {
+        v.is_latest = false;
+    }
+    if let Some(last_visible) = versions
+        .iter_mut()
+        .rev()
+        .find(|v| !is_version_purge_tombstone(v))
+    {
+        last_visible.is_latest = true;
+    }
 }
 
 fn obj_row_key(bucket: &str, key: &str) -> String {
@@ -268,6 +290,11 @@ impl MetadataStore {
         next
     }
 
+    /// Return the current local Hybrid Logical Clock snapshot without advancing it.
+    pub fn current_hlc(&self) -> HlcTimestamp {
+        self.hlc.read().clone()
+    }
+
     // -------------------------------------------------------------------------
     // Bucket Operations
     // -------------------------------------------------------------------------
@@ -335,7 +362,7 @@ impl MetadataStore {
             objects
                 .values()
                 .flatten()
-                .any(|version| !is_unversioned_tombstone(version))
+                .any(|version| !is_internal_tombstone(version))
         }) {
             return Err(S3FlyError::BucketNotEmpty(name.to_string()));
         }
@@ -583,7 +610,12 @@ impl MetadataStore {
                 .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?,
         };
 
-        if is_unversioned_tombstone(meta) {
+        if is_internal_tombstone(meta) {
+            if let Some(vid) = version_id {
+                if is_version_purge_tombstone(meta) {
+                    return Err(S3FlyError::NoSuchVersion(vid.to_string()));
+                }
+            }
             return Err(S3FlyError::NoSuchKey(key.to_string()));
         }
         if meta.is_delete_marker {
@@ -699,7 +731,7 @@ impl MetadataStore {
                 .find(|v| v.is_latest)
                 .ok_or_else(|| S3FlyError::NoSuchKey(key.to_string()))?,
         };
-        if is_unversioned_tombstone(target) {
+        if is_internal_tombstone(target) {
             return Err(S3FlyError::NoSuchKey(key.to_string()));
         }
         target.tags = tags;
@@ -717,6 +749,18 @@ impl MetadataStore {
         version_id: Option<&str>,
         force_ransomware_protection: bool,
     ) -> Result<(bool, Option<String>)> {
+        self.delete_object_for_node(bucket, key, version_id, force_ransomware_protection, "local")
+    }
+
+    /// Delete an object or a specific version, stamping HLC events with `node_id`.
+    pub fn delete_object_for_node(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+        force_ransomware_protection: bool,
+        node_id: &str,
+    ) -> Result<(bool, Option<String>)> {
         let mut guard = self.state.write();
         let bucket_cfg = guard
             .buckets
@@ -731,24 +775,68 @@ impl MetadataStore {
         }
         let versioning = bucket_cfg.versioning;
         let erasure_profile = bucket_cfg.erasure_profile;
+        let bucket_visibility = bucket_cfg.visibility;
+        let bucket_vault_owner_id = bucket_cfg.vault_owner_id.clone();
         let unversioned = versioning == VersioningState::Disabled;
         let bucket_map = guard.objects.entry(bucket.to_string()).or_default();
 
         if let Some(vid) = version_id {
             if !unversioned || vid != "null" {
                 if let Some(versions) = bucket_map.get_mut(key) {
-                    let mut remaining = versions.clone();
-                    remaining.retain(|v| v.version_id != vid || is_unversioned_tombstone(v));
-                    if remaining.len() < versions.len() {
-                        if let Some(last) = remaining.last_mut() {
-                            last.is_latest = true;
-                        }
+                    if let Some(idx) = versions
+                        .iter()
+                        .position(|v| v.version_id == vid && !is_internal_tombstone(v))
+                    {
+                        let target = versions[idx].clone();
+                        self.observe_hlc(&target.hlc, node_id);
+                        let now = Utc::now();
+                        let purge_tombstone = ObjectMetadata {
+                            bucket: bucket.to_string(),
+                            key: key.to_string(),
+                            version_id: vid.to_string(),
+                            revision_id: format!("{VERSION_PURGE_PREFIX}{}", Uuid::new_v4()),
+                            encryption_version_id: None,
+                            is_delete_marker: true,
+                            is_latest: false,
+                            size: 0,
+                            etag: String::new(),
+                            content_type: String::new(),
+                            blake3_root: String::new(),
+                            user_metadata: BTreeMap::new(),
+                            tags: BTreeMap::new(),
+                            storage_class: "STANDARD".to_string(),
+                            encrypted: false,
+                            sse_nonce: None,
+                            created_at: now,
+                            erasure_profile,
+                            encoded_payload_len: 0,
+                            shards: Vec::new(),
+                            stripes: Vec::new(),
+                            hlc: self.tick_hlc(node_id),
+                            key_epoch: 0,
+                            access_count: 0,
+                            last_accessed: now,
+                            storage_scope: target.storage_scope,
+                            uploaded_by_id: String::new(),
+                            uploaded_by_name: String::new(),
+                            uploaded_from_device: String::new(),
+                            vault_owner_id: target.vault_owner_id.clone(),
+                            encrypted_key_b64: None,
+                            encrypted_key_nonce: None,
+                            redundancy_strategy: None,
+                            object_class: None,
+                            compression: s3_fly_core::CompressionCodec::None,
+                            original_uncompressed_size: 0,
+                            dedup_chunks: Vec::new(),
+                            manifest_signature_hex: None,
+                            manifest_signer_pubkey_hex: None,
+                            write_count: 0,
+                        };
+                        let mut remaining = versions.clone();
+                        remaining[idx] = purge_tombstone;
+                        refresh_is_latest(&mut remaining);
                         self.persist_object_versions(bucket, key, &remaining)?;
-                        if remaining.is_empty() {
-                            bucket_map.remove(key);
-                        } else {
-                            *versions = remaining;
-                        }
+                        *versions = remaining;
                         return Ok((false, Some(vid.to_string())));
                     }
                 }
@@ -757,23 +845,37 @@ impl MetadataStore {
         }
 
         let current = bucket_map.get(key);
-        let (storage_scope, vault_owner_id) = if unversioned {
-            let Some(live) = current
-                .and_then(|versions| {
+        let latest_non_purge = current.and_then(|versions| {
+            versions
+                .iter()
+                .rev()
+                .find(|version| version.is_latest && !is_version_purge_tombstone(version))
+                .or_else(|| {
                     versions
                         .iter()
                         .rev()
-                        .find(|version| version.is_latest)
-                        .or_else(|| versions.last())
+                        .find(|version| !is_version_purge_tombstone(version))
                 })
-                .filter(|version| !version.is_delete_marker)
-            else {
+        });
+
+        let (storage_scope, vault_owner_id) = if unversioned {
+            let Some(live) = latest_non_purge.filter(|version| !version.is_delete_marker) else {
                 return Ok((false, None));
             };
             (live.storage_scope, live.vault_owner_id.clone())
+        } else if let Some(live) = latest_non_purge {
+            (live.storage_scope, live.vault_owner_id.clone())
         } else {
-            (StorageVisibility::Common, None)
+            (bucket_visibility, bucket_vault_owner_id)
         };
+
+        if let Some(existing) = current {
+            for entry in existing {
+                if entry.hlc.physical_ms > 0 {
+                    self.observe_hlc(&entry.hlc, node_id);
+                }
+            }
+        }
 
         let marker_id = if versioning == VersioningState::Enabled {
             Uuid::new_v4().to_string()
@@ -808,7 +910,7 @@ impl MetadataStore {
             encoded_payload_len: 0,
             shards: Vec::new(),
             stripes: Vec::new(),
-            hlc: self.tick_hlc("local"),
+            hlc: self.tick_hlc(node_id),
             key_epoch: 0,
             access_count: 0,
             last_accessed: now,
@@ -836,10 +938,8 @@ impl MetadataStore {
         if versioning == VersioningState::Suspended {
             next.retain(|version| !is_unversioned_tombstone(version));
         }
-        for version in &mut next {
-            version.is_latest = false;
-        }
         next.push(marker);
+        refresh_is_latest(&mut next);
         self.persist_object_versions(bucket, key, &next)?;
         bucket_map.insert(key.to_string(), next);
 
@@ -943,7 +1043,7 @@ impl MetadataStore {
                     out.extend(
                         versions
                             .iter()
-                            .filter(|version| !is_unversioned_tombstone(version))
+                            .filter(|version| !is_internal_tombstone(version))
                             .cloned(),
                     );
                 }
@@ -1197,7 +1297,7 @@ impl MetadataStore {
                     }
                     let before = versions.len();
                     versions.retain(|v| {
-                        if is_unversioned_tombstone(v) {
+                        if is_internal_tombstone(v) {
                             return true;
                         }
                         let age = now.signed_duration_since(v.created_at);
@@ -1225,9 +1325,7 @@ impl MetadataStore {
                     dirty_rows.push((bcfg.name.clone(), key.clone(), Vec::new()));
                 } else {
                     if !versions.iter().any(|v| v.is_latest) {
-                        if let Some(last) = versions.last_mut() {
-                            last.is_latest = true;
-                        }
+                        refresh_is_latest(versions);
                     }
                     if key_changed {
                         dirty_rows.push((bcfg.name.clone(), key.clone(), versions.clone()));
@@ -1437,12 +1535,7 @@ impl MetadataStore {
                 if key_dirty {
                     // Causal HLC ordering (falls back cleanly to created_at & revision_id)
                     lversions.sort_by(|a, b| causal_order_key(a).cmp(&causal_order_key(b)));
-                    for v in lversions.iter_mut() {
-                        v.is_latest = false;
-                    }
-                    if let Some(last) = lversions.last_mut() {
-                        last.is_latest = true;
-                    }
+                    refresh_is_latest(lversions);
                     dirty_objects.push((bname.clone(), key, lversions.clone()));
                 }
             }
@@ -1760,6 +1853,332 @@ mod tests {
         let still_v2 = store_b.get_object_meta("docs", "report.txt", None).unwrap();
         assert_eq!(still_v2.revision_id, rev2.revision_id);
         assert_eq!(still_v2.blake3_root, "root-v2");
+
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_dir_all(&dir_b);
+    }
+
+    fn make_test_object(
+        bucket: &str,
+        key: &str,
+        version_id: &str,
+        root: &str,
+        hlc: HlcTimestamp,
+        scope: StorageVisibility,
+        vault_owner_id: Option<&str>,
+    ) -> ObjectMetadata {
+        ObjectMetadata {
+            bucket: bucket.into(),
+            key: key.into(),
+            version_id: version_id.into(),
+            revision_id: Uuid::new_v4().to_string(),
+            encryption_version_id: Some(version_id.into()),
+            is_delete_marker: false,
+            is_latest: true,
+            size: 128,
+            etag: format!("\"{root}\""),
+            content_type: "text/plain".into(),
+            blake3_root: root.into(),
+            user_metadata: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            storage_class: "STANDARD".into(),
+            encrypted: true,
+            sse_nonce: Some("bm9uY2U=".into()),
+            created_at: Utc::now(),
+            erasure_profile: ErasureProfile::compact(),
+            encoded_payload_len: 128,
+            shards: Vec::new(),
+            stripes: Vec::new(),
+            hlc,
+            key_epoch: 0,
+            access_count: 0,
+            last_accessed: Utc::now(),
+            storage_scope: scope,
+            uploaded_by_id: "bee-a".into(),
+            uploaded_by_name: "Peer A".into(),
+            uploaded_from_device: "Mac".into(),
+            vault_owner_id: vault_owner_id.map(str::to_string),
+            encrypted_key_b64: None,
+            encrypted_key_nonce: None,
+            redundancy_strategy: None,
+            object_class: None,
+            compression: s3_fly_core::CompressionCodec::None,
+            original_uncompressed_size: 128,
+            dedup_chunks: Vec::new(),
+            manifest_signature_hex: None,
+            manifest_signer_pubkey_hex: None,
+            write_count: 1,
+        }
+    }
+
+    #[test]
+    fn versioned_hard_delete_replicates_without_resurrection() {
+        let dir_a = temp_dir("vhard-a");
+        let dir_b = temp_dir("vhard-b");
+        let store_a = MetadataStore::open(&dir_a).unwrap();
+        let store_b = MetadataStore::open(&dir_b).unwrap();
+
+        store_a
+            .create_bucket("archive", ErasureProfile::compact())
+            .unwrap();
+        store_a
+            .set_bucket_versioning("archive", VersioningState::Enabled)
+            .unwrap();
+
+        let h1 = store_a.tick_hlc("peer-a");
+        let v1 = store_a
+            .put_object_meta(make_test_object(
+                "archive",
+                "notes.txt",
+                "ver-1",
+                "root-1",
+                h1,
+                StorageVisibility::Common,
+                None,
+            ))
+            .unwrap();
+        let h2 = store_a.tick_hlc("peer-a");
+        let v2 = store_a
+            .put_object_meta(make_test_object(
+                "archive",
+                "notes.txt",
+                "ver-2",
+                "root-2",
+                h2,
+                StorageVisibility::Common,
+                None,
+            ))
+            .unwrap();
+
+        store_b.merge_snapshot(store_a.export_snapshot()).unwrap();
+        assert_eq!(store_b.list_object_versions("archive", "").unwrap().len(), 2);
+
+        // Peer A hard-deletes ver-2 while Peer B keeps stale copy
+        let stale_b = store_b.export_snapshot();
+        assert_eq!(
+            store_a
+                .delete_object_for_node("archive", "notes.txt", Some(&v2.version_id), false, "peer-a")
+                .unwrap(),
+            (false, Some(v2.version_id.clone()))
+        );
+
+        // Merging stale Peer B must NOT resurrect ver-2 on Peer A
+        store_a.merge_snapshot(stale_b.clone()).unwrap();
+        let vers_a = store_a.list_object_versions("archive", "").unwrap();
+        assert_eq!(vers_a.len(), 1);
+        assert_eq!(vers_a[0].version_id, v1.version_id);
+        assert!(vers_a[0].is_latest);
+
+        // Gossip from Peer A to Peer B deletes ver-2 on Peer B and restores ver-1 as latest
+        let digest_b = store_b.catalog_digest();
+        let delta = store_a.export_delta_for_digests(&digest_b.bucket_digests);
+        assert!(delta.objects.contains_key("archive"));
+        store_b.merge_snapshot(delta).unwrap();
+        store_b.merge_snapshot(stale_b).unwrap();
+
+        let vers_b = store_b.list_object_versions("archive", "").unwrap();
+        assert_eq!(vers_b.len(), 1);
+        assert_eq!(vers_b[0].version_id, v1.version_id);
+        assert!(vers_b[0].is_latest);
+        assert!(matches!(
+            store_b.get_object_meta("archive", "notes.txt", Some(&v2.version_id)),
+            Err(S3FlyError::NoSuchVersion(_))
+        ));
+        assert_eq!(
+            store_b
+                .get_object_meta("archive", "notes.txt", None)
+                .unwrap()
+                .version_id,
+            v1.version_id
+        );
+
+        // Deleting remaining ver-1 leaves bucket deletable even with purge tombstones on disk
+        store_a
+            .delete_object_for_node("archive", "notes.txt", Some(&v1.version_id), false, "peer-a")
+            .unwrap();
+        assert!(matches!(
+            store_a.get_object_meta("archive", "notes.txt", None),
+            Err(S3FlyError::NoSuchKey(_))
+        ));
+        store_a.delete_bucket("archive").unwrap();
+
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn deleting_delete_marker_undeletes_across_peers() {
+        let dir_a = temp_dir("dm-undelete-a");
+        let dir_b = temp_dir("dm-undelete-b");
+        let store_a = MetadataStore::open(&dir_a).unwrap();
+        let store_b = MetadataStore::open(&dir_b).unwrap();
+
+        store_a
+            .create_bucket("photos", ErasureProfile::compact())
+            .unwrap();
+        store_a
+            .set_bucket_versioning("photos", VersioningState::Enabled)
+            .unwrap();
+
+        let h1 = store_a.tick_hlc("peer-a");
+        let v1 = store_a
+            .put_object_meta(make_test_object(
+                "photos",
+                "sunset.jpg",
+                "img-1",
+                "root-img-1",
+                h1,
+                StorageVisibility::Common,
+                None,
+            ))
+            .unwrap();
+        let (is_dm, dm_vid) = store_a
+            .delete_object_for_node("photos", "sunset.jpg", None, false, "peer-a")
+            .unwrap();
+        assert!(is_dm);
+        let dm_vid = dm_vid.unwrap();
+
+        store_b.merge_snapshot(store_a.export_snapshot()).unwrap();
+        assert!(matches!(
+            store_b.get_object_meta("photos", "sunset.jpg", None),
+            Err(S3FlyError::NoSuchKey(_))
+        ));
+
+        // Peer A deletes the DeleteMarker by versionId -> restores img-1 on both peers
+        let stale_b = store_b.export_snapshot();
+        store_a
+            .delete_object_for_node("photos", "sunset.jpg", Some(&dm_vid), false, "peer-a")
+            .unwrap();
+        let delta = store_a.export_delta_for_digests(&store_b.catalog_digest().bucket_digests);
+        store_b.merge_snapshot(delta).unwrap();
+        store_b.merge_snapshot(stale_b).unwrap();
+
+        assert_eq!(
+            store_a
+                .get_object_meta("photos", "sunset.jpg", None)
+                .unwrap()
+                .version_id,
+            v1.version_id
+        );
+        assert_eq!(
+            store_b
+                .get_object_meta("photos", "sunset.jpg", None)
+                .unwrap()
+                .version_id,
+            v1.version_id
+        );
+
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn versioned_delete_preserves_private_and_local_scope() {
+        let dir = temp_dir("scope-dm");
+        let store = MetadataStore::open(&dir).unwrap();
+        store
+            .create_bucket("vaulted", ErasureProfile::compact())
+            .unwrap();
+        store
+            .set_bucket_versioning("vaulted", VersioningState::Enabled)
+            .unwrap();
+
+        let h1 = store.tick_hlc("peer-a");
+        store
+            .put_object_meta(make_test_object(
+                "vaulted",
+                "secret.txt",
+                "priv-1",
+                "root-priv",
+                h1,
+                StorageVisibility::PrivateVault,
+                Some("vault-owner-alice"),
+            ))
+            .unwrap();
+        let h2 = store.tick_hlc("peer-a");
+        store
+            .put_object_meta(make_test_object(
+                "vaulted",
+                "local.txt",
+                "loc-1",
+                "root-loc",
+                h2,
+                StorageVisibility::LocalOnly,
+                None,
+            ))
+            .unwrap();
+
+        store
+            .delete_object_for_node("vaulted", "secret.txt", None, false, "peer-a")
+            .unwrap();
+        store
+            .delete_object_for_node("vaulted", "local.txt", None, false, "peer-a")
+            .unwrap();
+
+        let versions = store.list_object_versions("vaulted", "").unwrap();
+        let priv_dm = versions
+            .iter()
+            .find(|v| v.key == "secret.txt" && v.is_delete_marker)
+            .unwrap();
+        assert_eq!(priv_dm.storage_scope, StorageVisibility::PrivateVault);
+        assert_eq!(priv_dm.vault_owner_id.as_deref(), Some("vault-owner-alice"));
+
+        let local_dm = versions
+            .iter()
+            .find(|v| v.key == "local.txt" && v.is_delete_marker)
+            .unwrap();
+        assert_eq!(local_dm.storage_scope, StorageVisibility::LocalOnly);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_under_backwards_clock_skew_still_wins() {
+        let dir_a = temp_dir("skew-a");
+        let dir_b = temp_dir("skew-b");
+        let store_a = MetadataStore::open(&dir_a).unwrap();
+        let store_b = MetadataStore::open(&dir_b).unwrap();
+
+        store_a
+            .create_bucket("skewed", ErasureProfile::compact())
+            .unwrap();
+        let future_hlc = HlcTimestamp {
+            physical_ms: Utc::now().timestamp_millis().max(0) as u64 + 300_000,
+            logical: 5,
+            node_id: "peer-b-skewed".into(),
+        };
+        let obj = make_test_object(
+            "skewed",
+            "doc.bin",
+            "null",
+            "root-skew",
+            future_hlc.clone(),
+            StorageVisibility::Common,
+            None,
+        );
+        store_b
+            .create_bucket("skewed", ErasureProfile::compact())
+            .unwrap();
+        store_b.put_object_meta(obj).unwrap();
+        store_a.merge_snapshot(store_b.export_snapshot()).unwrap();
+
+        // Even though Peer B's clock is +5 min ahead, Peer A's delete must observe & beat future_hlc
+        let stale_b = store_b.export_snapshot();
+        store_a
+            .delete_object_for_node("skewed", "doc.bin", None, false, "peer-a")
+            .unwrap();
+        assert!(store_a.current_hlc() > future_hlc);
+
+        store_a.merge_snapshot(stale_b).unwrap();
+        assert!(matches!(
+            store_a.get_object_meta("skewed", "doc.bin", None),
+            Err(S3FlyError::NoSuchKey(_))
+        ));
+        store_b.merge_snapshot(store_a.export_snapshot()).unwrap();
+        assert!(matches!(
+            store_b.get_object_meta("skewed", "doc.bin", None),
+            Err(S3FlyError::NoSuchKey(_))
+        ));
 
         let _ = fs::remove_dir_all(&dir_a);
         let _ = fs::remove_dir_all(&dir_b);

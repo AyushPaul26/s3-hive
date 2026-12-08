@@ -895,6 +895,17 @@ function fmtBytes(b) {
   if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
   return b + ' B';
 }
+function fmtLastSeen(iso) {
+  if (!iso) return 'unknown';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 'unknown';
+  const secs = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (secs < 15) return 'just now';
+  if (secs < 60) return secs + 's ago';
+  if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+  if (secs < 86400) return Math.floor(secs / 3600) + 'h ago';
+  return Math.floor(secs / 86400) + 'd ago';
+}
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
@@ -1822,8 +1833,9 @@ function renderEverydaySharingView() {
 function renderEverydaySafetyView() {
   const st = S.status;
   const v = S.vault || {};
-  const alive = st?.alive_nodes || 0;
-  const total = st?.total_nodes || 0;
+  const topoDevs = getTopologyNodes();
+  const alive = topoDevs.length ? topoDevs.filter(n => n.state === 'Alive').length : (st?.alive_nodes || 0);
+  const total = topoDevs.length || (st?.total_nodes || 0);
   const offline = Math.max(0, total - alive);
   const healthy = offline === 0 && alive > 0;
   const losses = st?.durability?.max_simultaneous_losses || 0;
@@ -1879,19 +1891,22 @@ function renderEverydaySafetyView() {
         <span class="chip">${alive} Online</span>
       </div>
       <div class="grid-2">
-        ${S.nodes.map(n => {
+        ${topoDevs.map(n => {
           const up = n.state === 'Alive';
           const dp = n.device_profile || {};
           const aging = isAgingDevice(dp);
           const clientOnly = dp.storage_eligible === false;
-          const statusLbl = !up ? 'Offline' : clientOnly ? 'Viewing Only' : aging ? 'Older Device' : 'Backed Up';
+          const statusLbl = !up ? 'Offline' : clientOnly ? 'Online · Viewing Only' : aging ? 'Online · Older Device' : 'Online · Backed Up';
           const statusCls = !up ? 'chip-red' : clientOnly ? '' : aging ? 'chip-gold' : 'chip-green';
+          const subLbl = !up
+            ? 'Last seen ' + fmtLastSeen(n.last_heartbeat || n.last_seen)
+            : (clientOnly ? 'Does not store backup pieces' : fmtBytes(n.bytes_stored) + ' stored');
           return `<div class="row-between" style="padding:12px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
             <div class="row-nowrap" style="gap:10px;min-width:0">
               <span class="dot" style="background:${!up?'var(--rose)':aging?'var(--amber)':'var(--emerald)'}"></span>
               <div style="min-width:0">
                 <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(dp.model_name || n.id)}</div>
-                <div style="font-size:11px;color:var(--ink-3);margin-top:2px">${clientOnly ? 'Does not store backup pieces' : fmtBytes(n.bytes_stored) + ' stored'}</div>
+                <div style="font-size:11px;color:var(--ink-3);margin-top:2px">${subLbl}</div>
               </div>
             </div>
             <span class="chip ${statusCls}">${statusLbl}</span>
@@ -2333,7 +2348,12 @@ function renderGroupsView() {
 
     ${S.groups.map(ov => {
       const g = ov.group;
-      const devs = Object.values(g.devices);
+      const devs = Object.values(g.devices).sort((a, b) => {
+        if (Boolean(a.is_local) !== Boolean(b.is_local)) return a.is_local ? -1 : 1;
+        if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1;
+        return String(a.device_name || '').localeCompare(String(b.device_name || ''));
+      });
+      const onlineCount = devs.filter(d => d.online).length;
       const st = ov.storage || { my_data_bytes: 0, others_data_bytes: 0, parity_and_meta_bytes: 0, total_local_bytes: 0, my_file_count: 0, others_file_count: 0, quota_bytes: null };
       const denom = Math.max(st.quota_bytes || st.total_local_bytes || 1, 1);
       const pMy = Math.min(100, (st.my_data_bytes / denom) * 100);
@@ -2348,7 +2368,7 @@ function renderGroupsView() {
             <div>
               <div class="row">
                 <strong style="font-size:15px">${esc(g.name)}</strong>
-                <span class="chip chip-green">${devs.length} device(s)</span>
+                <span class="chip ${onlineCount > 0 ? 'chip-green' : 'chip-red'}">${onlineCount}/${devs.length} online</span>
                 <span class="chip">${fmtBytes(st.total_local_bytes)} / ${capLbl}</span>
               </div>
               <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">Spaces: ${g.buckets.map(b => `<a href="javascript:void(0)" style="color:var(--blue);font-weight:600;margin-right:8px" onclick="selectBucket('${esc(b)}','')">${esc(S.tech ? b : humanizeName(b))}</a>`).join('')} <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="openCreateSpaceModal('${esc(g.id)}')">+ Space</button></div>
@@ -2387,13 +2407,14 @@ function renderGroupsView() {
                 <div class="row">
                   <span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>
                   <strong>${deviceIcon(d.device_profile?.device_class)} ${esc(d.device_name)}</strong>
+                  <span class="chip ${d.online ? 'chip-green' : 'chip-red'}">${d.online ? 'Online' : 'Offline'}</span>
                   ${(d.is_local || (d.owner_vault_id && d.owner_vault_id === S.vault?.owner_id))
                     ? '<span class="chip chip-blue">Your device</span>'
                     : `<span class="chip chip-violet">${esc(d.owner_name ? d.owner_name + ' (Other)' : 'Other member')}</span>`}
                   <span class="chip">${esc(formatPeerTransport(d))}</span>
                 </div>
-                <div class="row">
-                  <span style="color:${pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${pct}% synced</span>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span style="color:${!d.online ? 'var(--rose)' : pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${d.online ? (pct + '% synced') : ('Last seen ' + fmtLastSeen(d.last_seen))}</span>
                   ${!d.is_local ? `<button class="btn btn-sm btn-red" onclick="revokeGroupMember('${esc(g.id)}','${esc(d.device_id)}','${esc(d.device_name)}')">Revoke</button>` : ''}
                 </div>
               </div>
@@ -2426,7 +2447,7 @@ function getTopologyNodes() {
     .map(dev => {
       const existing = clusterById.get(dev.device_id);
       if (existing) {
-        return { ...existing, state: dev.online ? existing.state : 'Dead', isClusterPeer: true };
+        return { ...existing, state: dev.online ? existing.state : 'Dead', last_heartbeat: existing.last_heartbeat || dev.last_seen, isClusterPeer: true };
       }
       const dp = { ...(dev.device_profile || {}) };
       if (!dp.model_name && dev.device_name) dp.model_name = dev.device_name;
@@ -2435,6 +2456,7 @@ function getTopologyNodes() {
         addr: dev.addr || '',
         zone: dev.transport || 'hive',
         state: dev.online ? 'Alive' : 'Dead',
+        last_heartbeat: dev.last_seen,
         shard_count: Array.isArray(dev.have_pieces) ? dev.have_pieces.length : 0,
         bytes_stored: (dev.uploaded_bytes || 0) + (dev.downloaded_bytes || 0),
         device_profile: dp,

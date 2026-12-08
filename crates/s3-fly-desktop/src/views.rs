@@ -2811,16 +2811,20 @@ impl S3FlyDesktopApp {
                                                         .whitespace_nowrap()
                                                         .child(g.name.clone()),
                                                 )
-                                                .child(soft_chip(
-                                                    format!(
-                                                        "{} device{}",
-                                                        g.devices.len(),
-                                                        if g.devices.len() == 1 { "" } else { "s" }
-                                                    ),
-                                                    TINT_GREEN_BG,
-                                                    TINT_GREEN_BD,
-                                                    ACCENT_EMERALD,
-                                                )),
+                                                .child({
+                                                    let online_cnt = g.devices.values().filter(|d| d.online).count();
+                                                    let (bg, bd, fg) = if online_cnt > 0 {
+                                                        (TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
+                                                    } else {
+                                                        (TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE)
+                                                    };
+                                                    soft_chip(
+                                                        format!("{online_cnt}/{} online", g.devices.len()),
+                                                        bg,
+                                                        bd,
+                                                        fg,
+                                                    )
+                                                }),
                                         )
                                         .child(
                                             div()
@@ -2996,7 +3000,14 @@ impl S3FlyDesktopApp {
                 .child(spaces_row);
 
             let mut dev_list = div().flex().flex_col().flex_shrink_0().gap_2().w_full();
-            for dev in g.devices.values() {
+            let mut devs: Vec<_> = g.devices.values().collect();
+            devs.sort_by(|a, b| {
+                b.is_local
+                    .cmp(&a.is_local)
+                    .then_with(|| b.online.cmp(&a.online))
+                    .then_with(|| a.device_name.cmp(&b.device_name))
+            });
+            for dev in devs {
                 let ratio = dev.seed_ratio(ov.total_pieces);
                 let pct = ratio * 100.0;
                 dev_list = dev_list.child(
@@ -3046,6 +3057,11 @@ impl S3FlyDesktopApp {
                                                 .whitespace_nowrap()
                                                 .child(dev.device_name.clone()),
                                         )
+                                        .child(if dev.online {
+                                            soft_chip("Online", TINT_GREEN_BG, TINT_GREEN_BD, ACCENT_EMERALD)
+                                        } else {
+                                            soft_chip("Offline", TINT_RED_BG, TINT_RED_BD, ACCENT_ROSE)
+                                        })
                                         .child({
                                             let is_same_user = dev.is_local
                                                 || dev.owner_vault_id.as_deref()
@@ -3080,12 +3096,19 @@ impl S3FlyDesktopApp {
                                         .font_weight(FontWeight::MEDIUM)
                                         .whitespace_nowrap()
                                         .flex_shrink_0()
-                                        .text_color(rgb(if pct >= 99.0 {
+                                        .text_color(rgb(if !dev.online {
+                                            ACCENT_ROSE
+                                        } else if pct >= 99.0 {
                                             ACCENT_EMERALD
                                         } else {
                                             ACCENT_HONEY
                                         }))
-                                        .child(if tech {
+                                        .child(if !dev.online {
+                                            format!(
+                                                "Offline · last seen {}",
+                                                format_last_seen_ago(dev.last_seen)
+                                            )
+                                        } else if tech {
                                             format!(
                                                 "{:.0}% Seeding ({}/{} pieces)",
                                                 pct,
@@ -3099,7 +3122,13 @@ impl S3FlyDesktopApp {
                         )
                         .child(progress_meter(
                             ratio,
-                            if pct >= 99.0 { ACCENT_EMERALD } else { ACCENT_HONEY },
+                            if !dev.online {
+                                ACCENT_ROSE
+                            } else if pct >= 99.0 {
+                                ACCENT_EMERALD
+                            } else {
+                                ACCENT_HONEY
+                            },
                         )),
                 );
             }

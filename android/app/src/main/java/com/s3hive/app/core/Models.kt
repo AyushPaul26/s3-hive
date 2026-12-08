@@ -1,13 +1,16 @@
 package com.s3hive.app.core
 
+import com.s3hive.app.ui.theme.UiMode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.Locale
 
-enum class PrivacyLane(val wire: String, val label: String, val subtitle: String) {
-    COMMON("common", "Common", "Shared with your Hive"),
-    PRIVATE_VAULT("private_vault", "Private Lockbox", "Zero-knowledge, only your linked devices"),
-    LOCAL_ONLY("local_only", "Local Only", "Stays strictly on this phone"),
+enum class PrivacyLane(val wire: String, val label: String, val everydayLabel: String, val subtitle: String) {
+    COMMON("common", "Common", "Shared", "Shared with your Circle"),
+    PRIVATE_VAULT("private_vault", "Private Lockbox", "Private", "Only you across your linked devices"),
+    LOCAL_ONLY("local_only", "Local Only", "This Phone", "Stays strictly on this phone"),
 }
 
 data class BrowseFileItem(
@@ -30,10 +33,25 @@ data class HiveDeviceItem(
     val deviceName: String,
     val isLocal: Boolean,
     val online: Boolean,
+    val lastSeen: String? = null,
     val transport: String,
     val ownerVaultId: String?,
     val ownerName: String?,
 )
+
+fun formatLastSeenAgo(iso: String?): String {
+    if (iso.isNullOrBlank()) return "unknown"
+    val instant = runCatching { OffsetDateTime.parse(iso).toInstant() }
+        .getOrElse { return "unknown" }
+    val secs = ((Instant.now().toEpochMilli() - instant.toEpochMilli()) / 1000L).coerceAtLeast(0L)
+    return when {
+        secs < 15L -> "just now"
+        secs < 60L -> "${secs}s ago"
+        secs < 3600L -> "${secs / 60L}m ago"
+        secs < 86_400L -> "${secs / 3600L}h ago"
+        else -> "${secs / 86_400L}d ago"
+    }
+}
 
 data class HiveStorageBreakdown(
     val myDataBytes: Long = 0L,
@@ -95,6 +113,9 @@ data class SimulationResult(
 data class HiveUiState(
     val engineReady: Boolean = false,
     val nativeLoaded: Boolean = false,
+    val uiMode: UiMode = UiMode.EVERYDAY,
+    val onboardingComplete: Boolean = false,
+    val isGridView: Boolean = false,
     val localNodeId: String = "android-phone",
     val deviceLabel: String = "Android",
     val userDisplayName: String = "My Devices",
@@ -112,6 +133,7 @@ data class HiveUiState(
     val localBytesStored: Long = 0L,
     val durabilityNines: Double = 0.0,
     val profileLabel: String = "RS(1,0)",
+    val selectedGroupId: String? = null,
     val selectedBucket: String = "my-hive",
     val currentPrefix: String = "",
     val activeLane: PrivacyLane = PrivacyLane.COMMON,
@@ -126,6 +148,22 @@ data class HiveUiState(
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false,
 )
+
+fun humanizeSpaceName(raw: String): String {
+    if (raw == "my-hive") return "Personal Drive"
+    return raw.split('-', '_')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { part ->
+            part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString() }
+        }
+        .ifBlank { raw }
+}
+
+fun isImageFile(file: BrowseFileItem): Boolean {
+    if (file.contentType.startsWith("image/", ignoreCase = true)) return true
+    val ext = file.name.substringAfterLast('.', "").lowercase(Locale.US)
+    return ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif")
+}
 
 fun formatBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
@@ -242,6 +280,7 @@ object HiveJsonParser {
                         deviceName = dev.optString("device_name", "Device"),
                         isLocal = dev.optBoolean("is_local", false),
                         online = dev.optBoolean("online", false),
+                        lastSeen = dev.optString("last_seen", "").ifBlank { null },
                         transport = dev.optString("transport", "p2p"),
                         ownerVaultId = dev.optString("owner_vault_id", "").ifBlank { null },
                         ownerName = dev.optString("owner_name", "").ifBlank { null },
@@ -302,10 +341,19 @@ object HiveJsonParser {
         val k = prof?.optInt("data_shards", 1) ?: 1
         val m = prof?.optInt("parity_shards", 0) ?: 0
 
-        val selectedBucket = if (buckets.contains(prev.selectedBucket)) {
+        val selectedGroupId = prev.selectedGroupId
+            ?.takeIf { id -> groups.any { it.id == id } }
+            ?: groups.firstOrNull()?.id
+        val activeGroupBuckets = groups
+            .firstOrNull { it.id == selectedGroupId }
+            ?.buckets
+            ?.filter { buckets.contains(it) }
+            .orEmpty()
+        val scopedBuckets = if (activeGroupBuckets.isNotEmpty()) activeGroupBuckets else buckets
+        val selectedBucket = if (scopedBuckets.contains(prev.selectedBucket)) {
             prev.selectedBucket
         } else {
-            buckets.first()
+            scopedBuckets.first()
         }
 
         return prev.copy(
@@ -324,6 +372,7 @@ object HiveJsonParser {
             totalNodes = orgStatus?.optInt("total_nodes", 1) ?: 1,
             durabilityNines = dur?.optDouble("effective_durability_nines", 0.0) ?: 0.0,
             profileLabel = "RS($k,$m)",
+            selectedGroupId = selectedGroupId,
             selectedBucket = selectedBucket,
             buckets = buckets,
             groups = groups,

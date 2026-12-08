@@ -3,7 +3,9 @@ package com.s3hive.app.ui
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,15 +14,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,23 +34,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -58,27 +69,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.s3hive.app.core.ActiveUploadItem
 import com.s3hive.app.core.BrowseFileItem
 import com.s3hive.app.core.HiveUiState
 import com.s3hive.app.core.PrivacyLane
 import com.s3hive.app.core.S3HiveViewModel
 import com.s3hive.app.core.formatBytes
-import com.s3hive.app.ui.theme.HiveBlue
-import com.s3hive.app.ui.theme.HiveBlueSoft
-import com.s3hive.app.ui.theme.HiveGreen
-import com.s3hive.app.ui.theme.HivePurple
-import com.s3hive.app.ui.theme.HivePurpleSoft
-import com.s3hive.app.ui.theme.HiveSurface
-import com.s3hive.app.ui.theme.HiveTextMuted
+import com.s3hive.app.core.humanizeSpaceName
+import com.s3hive.app.ui.components.ConfirmDeleteSheet
+import com.s3hive.app.ui.components.FileMonogramTile
+import com.s3hive.app.ui.components.HiveCard
+import com.s3hive.app.ui.components.HiveEmptyState
+import com.s3hive.app.ui.components.LivenessPill
+import com.s3hive.app.ui.components.PrivacyLaneBadge
+import com.s3hive.app.ui.theme.HiveMonoStyle
+import com.s3hive.app.ui.theme.HiveTheme
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DriveScreen(
     state: HiveUiState,
@@ -87,10 +102,17 @@ fun DriveScreen(
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
+    val colors = HiveTheme.colors
+    val density = HiveTheme.density
+    val tech = HiveTheme.isTech
+
+    var showAddSheet by remember { mutableStateOf(false) }
     var showNewFolder by remember { mutableStateOf(false) }
     var showNewSpace by remember { mutableStateOf(false) }
     var folderName by remember { mutableStateOf("") }
     var spaceName by remember { mutableStateOf("") }
+    var actionTargetFile by remember { mutableStateOf<BrowseFileItem?>(null) }
+    var deleteConfirmFile by remember { mutableStateOf<BrowseFileItem?>(null) }
 
     val docPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -98,237 +120,622 @@ fun DriveScreen(
         uris.forEach { vm.uploadUri(it) }
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Header + Quick Actions
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "My Drive",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${state.aliveNodes} peer(s) online · ${state.profileLabel} · ${state.deviceLabel}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HiveTextMuted,
-                    )
+    val activeGroup = state.groups.firstOrNull { it.id == state.selectedGroupId } ?: state.groups.firstOrNull()
+    val scopedBuckets = remember(state.buckets, activeGroup) {
+        val groupBuckets = activeGroup?.buckets?.filter { state.buckets.contains(it) }.orEmpty()
+        if (groupBuckets.isNotEmpty()) groupBuckets else state.buckets
+    }
+    val onlineDevices = activeGroup?.onlineDevices ?: state.aliveNodes
+    val totalDevices = activeGroup?.totalDevices ?: state.totalNodes
+
+    val openOrShareFile: (BrowseFileItem) -> Unit = { file ->
+        vm.openFile(file) { viewIntent ->
+            runCatching {
+                context.startActivity(Intent.createChooser(viewIntent, "Open ${file.name}"))
+            }.onFailure {
+                vm.shareFile(file) { shareIntent ->
+                    context.startActivity(Intent.createChooser(shareIntent, "Share ${file.name}"))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { vm.syncAllHives() },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = density.gutter,
+                end = density.gutter,
+                top = 6.dp,
+                bottom = 96.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Trust-at-a-Glance Hero Card (Everyday) / Compact Swarm Summary (Tech)
+            item {
+                HiveCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Sync, contentDescription = "Sync", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (state.isSyncing) "Syncing" else "Sync")
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = when {
+                                    state.activeUploads.isNotEmpty() || state.isSyncing -> "Syncing your files..."
+                                    totalDevices > 1 && onlineDevices > 1 -> "Backed up across $onlineDevices devices"
+                                    state.browse.files.isEmpty() -> "Ready for your first backup"
+                                    else -> "Saved safely on this phone"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.inkPrimary,
+                            )
+                            Text(
+                                text = when (state.activeLane) {
+                                    PrivacyLane.COMMON -> "Visible to members in this ${if (tech) "Hive" else "Circle"}."
+                                    PrivacyLane.PRIVATE_VAULT -> "Encrypted for you only across your linked devices."
+                                    PrivacyLane.LOCAL_ONLY -> "Kept only on this phone and never synced to peers."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.inkSecondary,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        LivenessPill(
+                            online = onlineDevices > 0 || state.p2pOnline,
+                            labelOverride = if (state.isSyncing) "Syncing" else null,
+                        )
                     }
-                    Button(
-                        onClick = { docPicker.launch(arrayOf("*/*")) },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Icon(Icons.Default.UploadFile, contentDescription = "Upload", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Upload")
-                    }
-                }
-            }
-        }
 
-        // Space / Bucket Chips
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                state.buckets.forEach { bucket ->
-                    FilterChip(
-                        selected = bucket == state.selectedBucket,
-                        onClick = { vm.selectBucket(bucket) },
-                        label = { Text(bucket) },
-                    )
-                }
-                OutlinedButton(
-                    onClick = { showNewSpace = true },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "New Space", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Space")
-                }
-            }
-        }
-
-        // 3 Privacy Lanes Switcher
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PrivacyLane.entries.forEach { lane ->
-                    val icon = when (lane) {
-                        PrivacyLane.COMMON -> Icons.Default.Public
-                        PrivacyLane.PRIVATE_VAULT -> Icons.Default.Lock
-                        PrivacyLane.LOCAL_ONLY -> Icons.Default.PhoneAndroid
-                    }
-                    FilterChip(
-                        selected = state.activeLane == lane,
-                        onClick = { vm.selectLane(lane) },
-                        leadingIcon = {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(lane.label) },
-                    )
-                }
-            }
-        }
-
-        // Breadcrumb + New Folder Row
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { vm.navigateToPrefix("") }) {
-                        Text(state.selectedBucket, fontWeight = FontWeight.SemiBold)
-                    }
-                    val parts = state.currentPrefix.trim('/').split('/').filter { it.isNotEmpty() }
-                    var acc = ""
-                    parts.forEach { seg ->
-                        acc += "$seg/"
-                        val target = acc
-                        Text("/", color = HiveTextMuted)
-                        TextButton(onClick = { vm.navigateToPrefix(target) }) {
-                            Text(seg)
+                    if (tech) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.surfaceWell,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${state.profileLabel} · ${String.format(Locale.US, "%.1f", state.durabilityNines)} nines · ${state.localShardCount} shards (${formatBytes(state.localBytesStored)})",
+                                    style = HiveMonoStyle.copy(fontSize = 11.sp),
+                                    color = colors.inkSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { vm.syncAllHives() },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Sync,
+                                        contentDescription = "Sync",
+                                        tint = colors.accentPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                IconButton(onClick = { showNewFolder = true }) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = "New folder", tint = HiveBlue)
-                }
             }
-        }
 
-        // Live Optimistic Upload Progress Cards
-        if (state.activeUploads.isNotEmpty()) {
-            items(state.activeUploads, key = { it.id }) { upload ->
-                UploadProgressCard(upload)
-            }
-        }
-
-        // Folders
-        items(state.browse.folders, key = { "dir-$it" }) { folderNameItem ->
-            val clean = folderNameItem.trimEnd('/').substringAfterLast('/')
-            val nextPrefix = state.currentPrefix + clean + "/"
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { vm.navigateToPrefix(nextPrefix) },
-                colors = CardDefaults.cardColors(containerColor = HiveSurface),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(HiveBlueSoft),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Default.Folder, contentDescription = null, tint = HiveBlue)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = clean,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        // Files
-        if (state.browse.files.isEmpty() && state.browse.folders.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = HiveSurface),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Column(
+            // Spaces / Folders Row (scoped to Active Circle / Hive)
+            if (scopedBuckets.size > 1 || tech) {
+                item {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Default.UploadFile,
-                            contentDescription = null,
-                            tint = HiveBlue,
-                            modifier = Modifier.size(36.dp),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "No files in ${state.activeLane.label} yet",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = state.activeLane.subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = HiveTextMuted,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Button(onClick = { docPicker.launch(arrayOf("*/*")) }) {
-                            Text("Choose Photos or Files")
+                        scopedBuckets.forEach { b ->
+                            val selected = state.selectedBucket == b
+                            FilterChip(
+                                selected = selected,
+                                onClick = { vm.selectBucket(b) },
+                                label = { Text(if (tech) b else humanizeSpaceName(b)) },
+                            )
+                        }
+                        if (tech) {
+                            OutlinedButton(
+                                onClick = { showNewSpace = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colors.rimSubtle),
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Space", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
             }
-        } else {
-            items(state.browse.files, key = { it.key }) { file ->
-                FileRowCard(
-                    file = file,
-                    onShare = {
-                        vm.shareFile(file) { intent ->
-                            context.startActivity(Intent.createChooser(intent, "Share ${file.name}"))
+
+            // Privacy Lane Switcher
+            item {
+                if (tech) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PrivacyLane.entries.forEach { lane ->
+                            val selected = state.activeLane == lane
+                            FilterChip(
+                                selected = selected,
+                                onClick = { vm.selectLane(lane) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = when (lane) {
+                                            PrivacyLane.COMMON -> Icons.Default.Public
+                                            PrivacyLane.PRIVATE_VAULT -> Icons.Default.Lock
+                                            PrivacyLane.LOCAL_ONLY -> Icons.Default.PhoneAndroid
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                },
+                                label = { Text(lane.label) },
+                            )
                         }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(colors.surfaceWell)
+                                .border(1.dp, colors.rimSubtle, CircleShape)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf(
+                                PrivacyLane.COMMON to "Shared",
+                                PrivacyLane.PRIVATE_VAULT to "Private (Just Me)",
+                            ).forEach { (lane, label) ->
+                                val selected = state.activeLane == lane
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 40.dp)
+                                        .clickable { vm.selectLane(lane) },
+                                    shape = CircleShape,
+                                    color = if (selected) colors.accentPrimary else colors.surfaceWell,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (lane == PrivacyLane.COMMON) Icons.Default.Public else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (selected) colors.onAccentPrimary else colors.inkSecondary,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) colors.onAccentPrimary else colors.inkSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.activeLane == PrivacyLane.LOCAL_ONLY) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.laneLocalTint,
+                                modifier = Modifier.clickable { vm.selectLane(PrivacyLane.COMMON) },
+                            ) {
+                                Text(
+                                    text = "Viewing: This Phone Only (tap to return to Shared)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.laneLocal,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active Upload Progress Cards
+            if (state.activeUploads.isNotEmpty()) {
+                items(state.activeUploads, key = { it.id }) { up ->
+                    UploadProgressCard(up)
+                }
+            }
+
+            // Breadcrumb Trail + List / Photo Grid Toggle
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (state.currentPrefix.isEmpty()) colors.surfaceWell else colors.surface,
+                            border = BorderStroke(1.dp, colors.rimSubtle),
+                            modifier = Modifier.clickable { vm.navigateToPrefix("") },
+                        ) {
+                            Text(
+                                text = if (tech) state.selectedBucket else humanizeSpaceName(state.selectedBucket),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.inkPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                        if (state.currentPrefix.isNotEmpty()) {
+                            val parts = state.currentPrefix.trimEnd('/').split('/')
+                            var acc = ""
+                            parts.forEach { part ->
+                                acc += "$part/"
+                                val target = acc
+                                Text("/", color = colors.inkSecondary)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceWell,
+                                    modifier = Modifier.clickable { vm.navigateToPrefix(target) },
+                                ) {
+                                    Text(
+                                        text = part,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.inkPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!tech) {
+                            TextButton(
+                                onClick = {
+                                    vm.selectLane(
+                                        if (state.activeLane == PrivacyLane.LOCAL_ONLY) PrivacyLane.COMMON
+                                        else PrivacyLane.LOCAL_ONLY,
+                                    )
+                                },
+                            ) {
+                                Text(
+                                    text = if (state.activeLane == PrivacyLane.LOCAL_ONLY) "Shared" else "This Phone",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.inkSecondary,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { vm.setGridView(!state.isGridView) },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (state.isGridView) Icons.Default.ViewList else Icons.Default.GridView,
+                                contentDescription = if (state.isGridView) "Switch to List" else "Switch to Grid",
+                                tint = colors.inkPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Empty State
+            if (state.browse.folders.isEmpty() && state.browse.files.isEmpty()) {
+                item {
+                    HiveEmptyState(
+                        title = when (state.activeLane) {
+                            PrivacyLane.PRIVATE_VAULT -> "Your private vault is empty"
+                            PrivacyLane.LOCAL_ONLY -> "Nothing stored only on this phone"
+                            PrivacyLane.COMMON -> "No shared files yet"
+                        },
+                        subtitle = when (state.activeLane) {
+                            PrivacyLane.PRIVATE_VAULT -> "Photos or documents you add here are locked exclusively to your own linked devices."
+                            PrivacyLane.LOCAL_ONLY -> "Files added here stay offline on this phone without syncing to any Circle."
+                            PrivacyLane.COMMON -> "Tap + below to add photos or files and sync them across your online devices."
+                        },
+                        ctaLabel = "Add Photos or Files",
+                        onCta = { docPicker.launch(arrayOf("*/*")) },
+                    )
+                }
+            }
+
+            // Folders
+            items(state.browse.folders, key = { "dir:$it" }) { folder ->
+                val clean = folder.trimEnd('/').substringAfterLast('/')
+                HiveCard(
+                    onClick = {
+                        val next = if (folder.endsWith('/')) folder else "$folder/"
+                        vm.navigateToPrefix(next)
                     },
-                    onDelete = { vm.deleteFile(file.key) },
-                )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.laneSharedTint),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = colors.laneShared)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = clean,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.inkPrimary,
+                            )
+                            Text(
+                                text = "Folder",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.inkSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Files: 3-Column Photo/File Grid OR Clean List Rows
+            if (state.isGridView) {
+                val rows = state.browse.files.chunked(3)
+                items(rows.size) { rowIdx ->
+                    val chunk = rows[rowIdx]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        chunk.forEach { file ->
+                            FileGridTile(
+                                file = file,
+                                techMode = tech,
+                                modifier = Modifier.weight(1f),
+                                onOpen = { openOrShareFile(file) },
+                                onMore = { actionTargetFile = file },
+                            )
+                        }
+                        repeat(3 - chunk.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                items(state.browse.files, key = { "file:${it.key}" }) { file ->
+                    FileRowCard(
+                        file = file,
+                        techMode = tech,
+                        onOpen = { openOrShareFile(file) },
+                        onMore = { actionTargetFile = file },
+                    )
+                }
             }
         }
+
+        // Thumb-friendly primary "+" CTA
+        ExtendedFloatingActionButton(
+            onClick = { showAddSheet = true },
+            containerColor = colors.accentPrimary,
+            contentColor = colors.onAccentPrimary,
+            shape = CircleShape,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = density.gutter, bottom = 16.dp),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = "Add")
+            Spacer(Modifier.width(8.dp))
+            Text("Add", fontWeight = FontWeight.Bold)
+        }
+    }
+
+    // Add Sheet (Upload / New Folder / New Space)
+    if (showAddSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAddSheet = false },
+            containerColor = colors.surface,
+            contentColor = colors.inkPrimary,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Add to ${if (tech) state.selectedBucket else humanizeSpaceName(state.selectedBucket)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Button(
+                    onClick = {
+                        showAddSheet = false
+                        docPicker.launch(arrayOf("*/*"))
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentPrimary,
+                        contentColor = colors.onAccentPrimary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Upload Photos or Files", fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        showAddSheet = false
+                        showNewFolder = true
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.rimSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("New Folder")
+                }
+                if (tech) {
+                    OutlinedButton(
+                        onClick = {
+                            showAddSheet = false
+                            showNewSpace = true
+                        },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.rimSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("New Space (Bucket)")
+                    }
+                }
+            }
+        }
+    }
+
+    // File Overflow Actions Sheet (Open / Share / Delete with confirm)
+    actionTargetFile?.let { file ->
+        ModalBottomSheet(
+            onDismissRequest = { actionTargetFile = null },
+            containerColor = colors.surface,
+            contentColor = colors.inkPrimary,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    FileMonogramTile(fileName = file.name, contentType = file.contentType)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = file.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = formatBytes(file.size),
+                            style = HiveMonoStyle.copy(fontSize = 12.sp),
+                            color = colors.inkSecondary,
+                        )
+                    }
+                    PrivacyLaneBadge(scope = file.scope, techMode = tech)
+                }
+
+                Button(
+                    onClick = {
+                        actionTargetFile = null
+                        openOrShareFile(file)
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentPrimary,
+                        contentColor = colors.onAccentPrimary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Preview", fontWeight = FontWeight.SemiBold)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        actionTargetFile = null
+                        vm.shareFile(file) { shareIntent ->
+                            context.startActivity(Intent.createChooser(shareIntent, "Share ${file.name}"))
+                        }
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.rimSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Share File")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        actionTargetFile = null
+                        deleteConfirmFile = file
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.statusOffline.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        Icons.Default.DeleteOutline,
+                        contentDescription = null,
+                        tint = colors.statusOffline,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Delete", color = colors.statusOffline, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+
+    deleteConfirmFile?.let { target ->
+        ConfirmDeleteSheet(
+            fileName = target.name,
+            onConfirm = { vm.deleteFile(target.key) },
+            onDismiss = { deleteConfirmFile = null },
+        )
     }
 
     if (showNewFolder) {
         AlertDialog(
             onDismissRequest = { showNewFolder = false },
-            title = { Text("New Folder") },
+            title = { Text("Create Folder") },
             text = {
                 OutlinedTextField(
                     value = folderName,
@@ -336,21 +743,17 @@ fun DriveScreen(
                     label = { Text("Folder name") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        focus.clearFocus()
-                        vm.createFolder(folderName)
-                        folderName = ""
-                        showNewFolder = false
-                    }),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    focus.clearFocus()
-                    vm.createFolder(folderName)
-                    folderName = ""
-                    showNewFolder = false
-                }) { Text("Create") }
+                Button(
+                    onClick = {
+                        vm.createFolder(folderName)
+                        folderName = ""
+                        showNewFolder = false
+                    },
+                ) { Text("Create") }
             },
             dismissButton = {
                 TextButton(onClick = { showNewFolder = false }) { Text("Cancel") }
@@ -361,7 +764,7 @@ fun DriveScreen(
     if (showNewSpace) {
         AlertDialog(
             onDismissRequest = { showNewSpace = false },
-            title = { Text("New Space") },
+            title = { Text("Create Space (Bucket)") },
             text = {
                 OutlinedTextField(
                     value = spaceName,
@@ -369,21 +772,17 @@ fun DriveScreen(
                     label = { Text("Space name (e.g. family-photos)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        focus.clearFocus()
-                        vm.createSpace(spaceName, state.groups.firstOrNull()?.id)
-                        spaceName = ""
-                        showNewSpace = false
-                    }),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    focus.clearFocus()
-                    vm.createSpace(spaceName, state.groups.firstOrNull()?.id)
-                    spaceName = ""
-                    showNewSpace = false
-                }) { Text("Create") }
+                Button(
+                    onClick = {
+                        vm.createSpace(spaceName, state.selectedGroupId)
+                        spaceName = ""
+                        showNewSpace = false
+                    },
+                ) { Text("Create") }
             },
             dismissButton = {
                 TextButton(onClick = { showNewSpace = false }) { Text("Cancel") }
@@ -393,114 +792,177 @@ fun DriveScreen(
 }
 
 @Composable
-private fun UploadProgressCard(upload: ActiveUploadItem) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = HiveBlueSoft),
-        shape = RoundedCornerShape(14.dp),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = upload.fileName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = upload.stageLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (upload.isComplete) HiveGreen else HiveBlue,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { upload.progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = if (upload.isComplete) HiveGreen else HiveBlue,
+private fun UploadProgressCard(item: ActiveUploadItem) {
+    val colors = HiveTheme.colors
+    HiveCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = item.fileName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = item.stageLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (item.isComplete) colors.statusOnline else colors.inkSecondary,
             )
         }
+        LinearProgressIndicator(
+            progress = { item.progress },
+            color = colors.accentPrimary,
+            trackColor = colors.surfaceWell,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CircleShape),
+        )
     }
 }
 
 @Composable
 private fun FileRowCard(
     file: BrowseFileItem,
-    onShare: () -> Unit,
-    onDelete: () -> Unit,
+    techMode: Boolean,
+    onOpen: () -> Unit,
+    onMore: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = HiveSurface),
-        shape = RoundedCornerShape(14.dp),
+    val colors = HiveTheme.colors
+    val density = HiveTheme.density
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = density.rowMinHeight)
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(density.cardRadius),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.rimSubtle),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (file.scope == "private_vault") HivePurpleSoft else HiveBlueSoft),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (file.scope == "private_vault") Icons.Default.Lock else Icons.Default.Description,
-                    contentDescription = null,
-                    tint = if (file.scope == "private_vault") HivePurple else HiveBlue,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            FileMonogramTile(fileName = file.name, contentType = file.contentType)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = file.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = colors.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(2.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = formatBytes(file.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HiveTextMuted,
+                        text = if (techMode && file.uploadedFromDevice.isNotBlank()) {
+                            "${formatBytes(file.size)} · ${file.uploadedFromDevice}"
+                        } else {
+                            formatBytes(file.size)
+                        },
+                        style = HiveMonoStyle.copy(fontSize = 11.sp),
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (file.uploadedFromDevice.isNotBlank()) {
-                        Surface(
-                            color = HiveBlueSoft,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            Text(
-                                text = "from ${file.uploadedFromDevice}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = HiveBlue,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
+                    PrivacyLaneBadge(scope = file.scope, techMode = techMode)
                 }
             }
-            IconButton(onClick = onShare) {
-                Icon(Icons.Default.Share, contentDescription = "Share", tint = HiveBlue)
+            IconButton(
+                onClick = onMore,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    Icons.Default.MoreVert,
+                    contentDescription = "File options",
+                    tint = colors.inkSecondary,
+                )
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFDC2626))
+        }
+    }
+}
+
+@Composable
+private fun FileGridTile(
+    file: BrowseFileItem,
+    techMode: Boolean,
+    modifier: Modifier = Modifier,
+    onOpen: () -> Unit,
+    onMore: () -> Unit,
+) {
+    val colors = HiveTheme.colors
+    Surface(
+        modifier = modifier
+            .aspectRatio(0.92f)
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.rimSubtle),
+    ) {
+        Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(10.dp))
+                FileMonogramTile(fileName = file.name, contentType = file.contentType, size = 46.dp)
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formatBytes(file.size),
+                        style = HiveMonoStyle.copy(fontSize = 10.sp),
+                        color = colors.inkSecondary,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMore),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.MoreVert,
+                    contentDescription = "File options",
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (file.scope == "private_vault") {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .clip(CircleShape)
+                        .background(colors.laneLockboxTint)
+                        .padding(4.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Lock,
+                        contentDescription = if (techMode) "Private Lockbox" else "Private",
+                        tint = colors.laneLockbox,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
             }
         }
     }

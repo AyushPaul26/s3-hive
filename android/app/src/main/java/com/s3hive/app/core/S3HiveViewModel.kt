@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.s3hive.app.ui.theme.UiMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +43,18 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
     init {
         val overnight = prefs.getBoolean("overnight_sync", true)
         val quotaMb = prefs.getLong("quota_mb", 16_384L)
-        _state.update { it.copy(overnightSyncEnabled = overnight, quotaMb = quotaMb) }
+        val savedMode = if (prefs.getString("ui_mode", "everyday") == "tech") UiMode.TECH else UiMode.EVERYDAY
+        val onboarded = prefs.getBoolean("onboarding_complete", false)
+        val gridView = prefs.getBoolean("files_grid_view", false)
+        _state.update {
+            it.copy(
+                overnightSyncEnabled = overnight,
+                quotaMb = quotaMb,
+                uiMode = savedMode,
+                onboardingComplete = onboarded,
+                isGridView = gridView,
+            )
+        }
         ChargingSyncWorker.schedule(application, overnight)
 
         val filter = IntentFilter().apply {
@@ -132,7 +144,51 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
             updated.activeLane.wire,
         )
         val browse = HiveJsonParser.parseBrowse(browseRaw)
-        _state.value = updated.copy(vault = vault, browse = browse)
+        val shouldMarkOnboarded = updated.onboardingComplete || updated.groups.isNotEmpty() || browse.files.isNotEmpty()
+        if (shouldMarkOnboarded && !updated.onboardingComplete) {
+            prefs.edit().putBoolean("onboarding_complete", true).apply()
+        }
+        _state.value = updated.copy(
+            vault = vault,
+            browse = browse,
+            onboardingComplete = shouldMarkOnboarded,
+        )
+    }
+
+    fun setUiMode(mode: UiMode) {
+        prefs.edit().putString("ui_mode", if (mode == UiMode.TECH) "tech" else "everyday").apply()
+        _state.update { it.copy(uiMode = mode) }
+    }
+
+    fun setGridView(grid: Boolean) {
+        prefs.edit().putBoolean("files_grid_view", grid).apply()
+        _state.update { it.copy(isGridView = grid) }
+    }
+
+    fun completeOnboarding(startInPrivate: Boolean = false) {
+        prefs.edit().putBoolean("onboarding_complete", true).apply()
+        _state.update {
+            it.copy(
+                onboardingComplete = true,
+                activeLane = if (startInPrivate) PrivacyLane.PRIVATE_VAULT else it.activeLane,
+                currentPrefix = "",
+            )
+        }
+        refreshAll()
+    }
+
+    fun selectGroup(groupId: String) {
+        val grp = _state.value.groups.firstOrNull { it.id == groupId }
+        val nextBucket = grp?.buckets?.firstOrNull { _state.value.buckets.contains(it) }
+            ?: _state.value.selectedBucket
+        _state.update {
+            it.copy(
+                selectedGroupId = groupId,
+                selectedBucket = nextBucket,
+                currentPrefix = "",
+            )
+        }
+        refreshAll()
     }
 
     fun selectBucket(bucket: String) {
@@ -233,6 +289,14 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun shareFile(file: BrowseFileItem, onReady: (Intent) -> Unit) {
+        prepareLocalFileIntent(file, Intent.ACTION_SEND, onReady)
+    }
+
+    fun openFile(file: BrowseFileItem, onReady: (Intent) -> Unit) {
+        prepareLocalFileIntent(file, Intent.ACTION_VIEW, onReady)
+    }
+
+    private fun prepareLocalFileIntent(file: BrowseFileItem, action: String, onReady: (Intent) -> Unit) {
         val bucket = _state.value.selectedBucket
         viewModelScope.launch(Dispatchers.IO) {
             val h = handle
@@ -246,10 +310,18 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
             val outFile = File(app.cacheDir, file.name.replace('/', '_'))
             outFile.writeBytes(bytes)
             val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", outFile)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = file.contentType.ifBlank { "*/*" }
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val mime = file.contentType.ifBlank { "*/*" }
+            val intent = if (action == Intent.ACTION_VIEW) {
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
             }
             withContext(Dispatchers.Main) { onReady(intent) }
         }
@@ -276,7 +348,7 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun createSpace(name: String, groupId: String?) {
+    fun createSpace(name: String, groupId: String? = _state.value.selectedGroupId) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         val lane = _state.value.activeLane
@@ -287,10 +359,10 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
                 S3HiveNative.nativeCreateBucketJson(h, clean, lane.wire, groupId ?: "")
             )
             if (res.isSuccess) {
-                setBanner("Created space '$clean'", isError = false)
+                setBanner("Created folder '$clean'", isError = false)
                 refreshAllSync()
             } else {
-                setBanner(res.exceptionOrNull()?.message ?: "Space creation failed", isError = true)
+                setBanner(res.exceptionOrNull()?.message ?: "Folder creation failed", isError = true)
             }
         }
     }
@@ -335,6 +407,10 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
     fun handleScannedOrDeepLink(raw: String) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
+        if (!prefs.getBoolean("onboarding_complete", false)) {
+            prefs.edit().putBoolean("onboarding_complete", true).apply()
+            _state.update { it.copy(onboardingComplete = true) }
+        }
         if (trimmed.startsWith("s3fly://identity?")) {
             linkUserIdentity(trimmed)
         } else if (trimmed.startsWith("s3fly://join?") || trimmed.startsWith("magnet:?")) {
