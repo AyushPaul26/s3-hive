@@ -11,8 +11,8 @@ use axum::{Json, Router};
 use chrono::Utc;
 use percent_encoding::percent_decode_str;
 use s3_fly_core::crypto::{
-    blake3_hex, generate_presigned_url, generate_presigned_url_with_params, sha256_hex,
-    verify_presigned_query, verify_sigv4_header,
+    blake3_hex, canonical_s3_query, generate_presigned_url, generate_presigned_url_with_params,
+    sha256_hex, verify_presigned_query, verify_sigv4_header,
 };
 use s3_fly_core::{
     DeviceClass, DeviceProfile, EncryptionConfig, S3FlyError, StorageVisibility, VersioningState,
@@ -395,11 +395,11 @@ fn check_immune_and_presign(
                 }
                 actual_sha.as_str()
             };
-            let canonical_query = uri.query().unwrap_or("");
+            let canonical_query = canonical_s3_query(query);
             if let Err(e) = verify_sigv4_header(
                 method.as_str(),
                 uri.path(),
-                canonical_query,
+                &canonical_query,
                 &hdr_map,
                 payload_hash,
                 auth_hdr,
@@ -631,6 +631,13 @@ async fn s3_bucket_dispatch(
         };
     }
 
+    if query.contains_key("location") && method == Method::GET {
+        return match state.hive.get_bucket(&bucket) {
+            Ok(cfg) => xml_ok(xml::bucket_location_xml(&cfg.region)),
+            Err(e) => s3_err_response(e, &resource),
+        };
+    }
+
     if query.contains_key("versions") && method == Method::GET {
         let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
         return match state.hive.list_object_versions(&bucket, prefix) {
@@ -719,6 +726,10 @@ async fn s3_object_dispatch(
         return resp;
     }
     let resource = format!("/{bucket}/{key}");
+    // Decode AWS streaming SigV4 (`aws-chunked`) bodies (e.g. Restic/minio-go
+    // uploads) after authentication, which already accepts STREAMING-*
+    // payload hashes. Without this the framing bytes would be stored as
+    // object data.
     let body = match decode_aws_chunked_if_needed(&headers, body) {
         Ok(decoded) => decoded,
         Err(e) => return s3_err_response(e, &resource),
@@ -841,6 +852,54 @@ async fn s3_object_dispatch(
                 Ok(v) => v,
                 Err(resp) => return resp,
             };
+
+            // Conditional write preconditions (AWS S3 PutObject If-None-Match / If-Match)
+            let if_none_match = headers.get("if-none-match").and_then(|v| v.to_str().ok());
+            let if_match = headers.get("if-match").and_then(|v| v.to_str().ok());
+            if if_none_match.is_some() || if_match.is_some() {
+                let existing = match state.hive.head_object(&bucket, &key, None) {
+                    Ok(meta) => Some(meta),
+                    Err(S3FlyError::NoSuchKey(_)) => None,
+                    Err(e) => return s3_err_response(e, &resource),
+                };
+                if let Some(inm) = if_none_match {
+                    if let Some(ref meta) = existing {
+                        if etag_matches(inm, &meta.etag, true) {
+                            return s3_err_response(
+                                S3FlyError::PreconditionFailed(
+                                    "object already exists (If-None-Match)".into(),
+                                ),
+                                &resource,
+                            );
+                        }
+                    }
+                }
+                if let Some(im) = if_match {
+                    match existing {
+                        None => {
+                            let err = if im.trim() == "*" {
+                                S3FlyError::PreconditionFailed(
+                                    "object does not exist (If-Match: *)".into(),
+                                )
+                            } else {
+                                S3FlyError::NoSuchKey(format!("{bucket}/{key}"))
+                            };
+                            return s3_err_response(err, &resource);
+                        }
+                        Some(ref meta) => {
+                            if !etag_matches(im, &meta.etag, false) {
+                                return s3_err_response(
+                                    S3FlyError::PreconditionFailed(
+                                        "ETag mismatch (If-Match)".into(),
+                                    ),
+                                    &resource,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
             match state
                 .hive
                 .put_object_burst(
@@ -885,49 +944,76 @@ async fn s3_object_dispatch(
                 Err(resp) => return resp,
             };
 
-            // Fast O(1) Stripe-Selective HTTP 206 Byte-Range Read (never decodes whole multi-GB file!)
+            // Evaluate metadata visibility and RFC 9110 conditional headers in O(1) before
+            // touching erasure shards or hot cache (prevents unnecessary shard decoding on 304/412
+            // and prevents range probing on unauthorized objects).
+            let head_meta = match state.hive.head_object(&bucket, &key, version_id) {
+                Ok(m) => m,
+                Err(e) => return s3_err_response(e, &resource),
+            };
+            if !viewer.can_view_object(&head_meta) {
+                return s3_err_response(
+                    S3FlyError::AccessDenied("access denied for current viewer".into()),
+                    &resource,
+                );
+            }
+            if let Some(cond_resp) =
+                evaluate_read_preconditions(&headers, &head_meta, &resource, false)
+            {
+                return cond_resp;
+            }
+
+            // Fast O(1) Stripe-Selective HTTP 206 Byte-Range Read (respecting If-Range)
             if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
-                let head_meta = match state.hive.head_object(&bucket, &key, version_id) {
-                    Ok(m) => m,
-                    Err(e) => return s3_err_response(e, &resource),
-                };
-                let (start, end) = match parse_byte_range(range_hdr, head_meta.size as usize) {
-                    Ok(r) => r,
-                    Err(e) => return s3_err_response(e, &resource),
-                };
-                return match state
-                    .hive
-                    .get_object_range_for_viewer(
-                        &bucket,
-                        &key,
-                        version_id,
-                        start as u64,
-                        end as u64,
-                        &viewer,
-                    )
-                    .await
-                {
-                    Ok((meta, slice, stripes_decoded)) => {
-                        let mut resp_headers = build_object_headers(&meta);
-                        insert_header(
-                            &mut resp_headers,
-                            "content-range",
-                            &format!("bytes {start}-{end}/{}", meta.size),
-                        );
-                        insert_header(
-                            &mut resp_headers,
-                            "content-length",
-                            &slice.len().to_string(),
-                        );
-                        insert_header(
-                            &mut resp_headers,
-                            "x-hive-stripes-decoded",
-                            &stripes_decoded.to_string(),
-                        );
-                        (StatusCode::PARTIAL_CONTENT, resp_headers, slice).into_response()
-                    }
-                    Err(e) => s3_err_response(e, &resource),
-                };
+                if should_apply_range(&headers, &head_meta) {
+                    let (start, end) = match parse_byte_range(range_hdr, head_meta.size as usize) {
+                        Ok(r) => r,
+                        Err(e) => return invalid_range_response(e, head_meta.size, &resource),
+                    };
+                    return match state
+                        .hive
+                        .get_object_range_for_viewer(
+                            &bucket,
+                            &key,
+                            version_id,
+                            start as u64,
+                            end as u64,
+                            &viewer,
+                        )
+                        .await
+                    {
+                        Ok((meta, slice, stripes_decoded)) => {
+                            let mut resp_headers = build_object_headers(&meta);
+                            insert_header(
+                                &mut resp_headers,
+                                "content-range",
+                                &format!("bytes {start}-{end}/{}", meta.size),
+                            );
+                            insert_header(
+                                &mut resp_headers,
+                                "content-length",
+                                &slice.len().to_string(),
+                            );
+                            insert_header(
+                                &mut resp_headers,
+                                "x-hive-stripes-decoded",
+                                &stripes_decoded.to_string(),
+                            );
+                            if let Some(disp) = query.get("response-content-disposition") {
+                                insert_header(&mut resp_headers, "content-disposition", disp);
+                            } else if query.contains_key("download") {
+                                let fname = key.rsplit('/').next().unwrap_or(&key);
+                                insert_header(
+                                    &mut resp_headers,
+                                    "content-disposition",
+                                    &format!("attachment; filename=\"{fname}\""),
+                                );
+                            }
+                            (StatusCode::PARTIAL_CONTENT, resp_headers, slice).into_response()
+                        }
+                        Err(e) => s3_err_response(e, &resource),
+                    };
+                }
             }
 
             match state
@@ -936,23 +1022,6 @@ async fn s3_object_dispatch(
                 .await
             {
                 Ok((meta, bytes)) => {
-                    // Conditional headers: If-None-Match / If-Match
-                    let quoted_etag = format!("\"{}\"", meta.etag);
-                    if let Some(inm) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
-                        if inm.trim_matches('"') == meta.etag {
-                            return (StatusCode::NOT_MODIFIED, [("etag", quoted_etag)])
-                                .into_response();
-                        }
-                    }
-                    if let Some(im) = headers.get("if-match").and_then(|v| v.to_str().ok()) {
-                        if im.trim_matches('"') != meta.etag {
-                            return s3_err_response(
-                                S3FlyError::PreconditionFailed("ETag mismatch".into()),
-                                &resource,
-                            );
-                        }
-                    }
-
                     let mut resp_headers = build_object_headers(&meta);
                     if let Some(disp) = query.get("response-content-disposition") {
                         insert_header(&mut resp_headers, "content-disposition", disp);
@@ -984,6 +1053,11 @@ async fn s3_object_dispatch(
                             S3FlyError::AccessDenied("access denied for current viewer".into()),
                             &resource,
                         );
+                    }
+                    if let Some(cond_resp) =
+                        evaluate_read_preconditions(&headers, &meta, &resource, true)
+                    {
+                        return cond_resp;
                     }
                     let mut resp_headers = build_object_headers(&meta);
                     if let Some(disp) = query.get("response-content-disposition") {
@@ -1054,11 +1128,7 @@ fn build_object_headers(meta: &s3_fly_core::ObjectMetadata) -> HeaderMap {
     insert_header(&mut h, "content-type", &meta.content_type);
     insert_header(&mut h, "etag", &format!("\"{}\"", meta.etag));
     insert_header(&mut h, "accept-ranges", "bytes");
-    insert_header(
-        &mut h,
-        "last-modified",
-        &meta.created_at.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
-    );
+    insert_header(&mut h, "last-modified", &format_http_date(meta.created_at));
     insert_header(&mut h, "x-amz-version-id", &meta.version_id);
     insert_header(&mut h, "x-amz-storage-class", &meta.storage_class);
     insert_header(&mut h, "x-fly-erasure-profile", &meta.erasure_profile.label());
@@ -1128,7 +1198,11 @@ fn decode_aws_chunked_if_needed(headers: &HeaderMap, body: Bytes) -> s3_fly_core
 
     let raw = body.as_ref();
     let mut cursor = 0usize;
-    let mut out = Vec::with_capacity(expected_len.unwrap_or(raw.len()));
+    // Cap the pre-allocation at the framed body size: the decoded output can
+    // never exceed it, and expected_len is client-supplied — an unbounded
+    // with_capacity(huge) would abort instead of reaching the length-mismatch
+    // rejection below.
+    let mut out = Vec::with_capacity(expected_len.unwrap_or(raw.len()).min(raw.len()));
     let mut saw_terminator = false;
 
     while cursor < raw.len() {
@@ -1188,16 +1262,160 @@ fn decode_aws_chunked_if_needed(headers: &HeaderMap, body: Bytes) -> s3_fly_core
     Ok(Bytes::from(out))
 }
 
+fn format_http_date(dt: chrono::DateTime<Utc>) -> String {
+    dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
+}
+
+/// Parse an RFC 9110 §5.6.7 HTTP-date (IMF-fixdate / RFC 2822, RFC 850, or ANSI C asctime).
+fn parse_http_date(raw: &str) -> Option<chrono::DateTime<Utc>> {
+    let trimmed = raw.trim();
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(trimmed) {
+        return Some(dt.with_timezone(&Utc));
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, "%a, %d %b %Y %H:%M:%S GMT")
+    {
+        return Some(naive.and_utc());
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, "%A, %d-%b-%y %H:%M:%S GMT")
+    {
+        return Some(naive.and_utc());
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, "%a %b %e %H:%M:%S %Y") {
+        return Some(naive.and_utc());
+    }
+    None
+}
+
+/// Match an `If-Match` / `If-None-Match` header value against an object's ETag per RFC 9110 §8.8.3.
+/// Supports `*`, comma-separated ETag lists, quoted/unquoted values, and strong vs weak comparison.
+fn etag_matches(header_val: &str, object_etag: &str, weak_comparison: bool) -> bool {
+    let trimmed = header_val.trim();
+    if trimmed == "*" {
+        return true;
+    }
+    let clean_target = object_etag.trim().trim_matches('"');
+    for candidate in trimmed.split(',') {
+        let item = candidate.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let tag = if let Some(rest) = item.strip_prefix("W/").or_else(|| item.strip_prefix("w/")) {
+            if !weak_comparison {
+                continue;
+            }
+            rest.trim()
+        } else {
+            item
+        };
+        if tag.trim_matches('"') == clean_target {
+            return true;
+        }
+    }
+    false
+}
+
+/// Evaluate RFC 9110 §13.2.2 conditional read headers (`If-Match`, `If-Unmodified-Since`,
+/// `If-None-Match`, `If-Modified-Since`) for `GET` and `HEAD` requests.
+fn evaluate_read_preconditions(
+    headers: &HeaderMap,
+    meta: &s3_fly_core::ObjectMetadata,
+    resource: &str,
+    is_head: bool,
+) -> Option<Response> {
+    let last_mod_secs = meta.created_at.timestamp();
+    let make_412 = |msg: &str| -> Response {
+        if is_head {
+            let mut h = HeaderMap::new();
+            insert_header(&mut h, "x-amz-request-id", &Uuid::new_v4().to_string());
+            (StatusCode::PRECONDITION_FAILED, h).into_response()
+        } else {
+            s3_err_response(S3FlyError::PreconditionFailed(msg.into()), resource)
+        }
+    };
+    let make_304 = || -> Response {
+        let mut h = HeaderMap::new();
+        insert_header(&mut h, "etag", &format!("\"{}\"", meta.etag));
+        insert_header(&mut h, "last-modified", &format_http_date(meta.created_at));
+        insert_header(&mut h, "x-amz-version-id", &meta.version_id);
+        (StatusCode::NOT_MODIFIED, h).into_response()
+    };
+
+    // 1. If-Match (strong comparison) -> 412 Precondition Failed
+    if let Some(im) = headers.get("if-match").and_then(|v| v.to_str().ok()) {
+        if !etag_matches(im, &meta.etag, false) {
+            return Some(make_412("ETag mismatch (If-Match)"));
+        }
+    } else if let Some(ius) = headers
+        .get("if-unmodified-since")
+        .and_then(|v| v.to_str().ok())
+    {
+        // 2. If-Unmodified-Since (evaluated only when If-Match is absent) -> 412
+        if let Some(since) = parse_http_date(ius) {
+            if last_mod_secs > since.timestamp() {
+                return Some(make_412("object modified after If-Unmodified-Since"));
+            }
+        }
+    }
+
+    // 3. If-None-Match (weak comparison) -> 304 Not Modified
+    if let Some(inm) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
+        if etag_matches(inm, &meta.etag, true) {
+            return Some(make_304());
+        }
+    } else if let Some(ims) = headers
+        .get("if-modified-since")
+        .and_then(|v| v.to_str().ok())
+    {
+        // 4. If-Modified-Since (evaluated only when If-None-Match is absent) -> 304
+        if let Some(since) = parse_http_date(ims) {
+            if last_mod_secs <= since.timestamp() {
+                return Some(make_304());
+            }
+        }
+    }
+
+    None
+}
+
+/// Evaluate RFC 9110 §13.1.5 `If-Range`: returns `true` when `Range` should be applied,
+/// or `false` when the server should ignore `Range` and return the full `200 OK` representation.
+fn should_apply_range(headers: &HeaderMap, meta: &s3_fly_core::ObjectMetadata) -> bool {
+    let Some(if_range) = headers.get("if-range").and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let trimmed = if_range.trim();
+    if trimmed.starts_with('"') || trimmed.starts_with("W/") || trimmed.starts_with("w/") {
+        etag_matches(trimmed, &meta.etag, false)
+    } else if let Some(since) = parse_http_date(trimmed) {
+        meta.created_at.timestamp() <= since.timestamp()
+    } else {
+        trimmed == meta.etag
+    }
+}
+
+/// Return HTTP `416 Range Not Satisfiable` with the RFC 9110 required `Content-Range: bytes */<len>`.
+fn invalid_range_response(err: S3FlyError, total_len: u64, resource: &str) -> Response {
+    let mut resp = s3_err_response(err, resource);
+    if let Ok(val) = HeaderValue::from_str(&format!("bytes */{total_len}")) {
+        resp.headers_mut().insert(HeaderName::from_static("content-range"), val);
+    }
+    resp
+}
+
 fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usize, usize)> {
     if total_len == 0 {
         return Err(S3FlyError::InvalidRange("empty object".into()));
     }
     let spec = header
+        .trim()
         .strip_prefix("bytes=")
-        .ok_or_else(|| S3FlyError::InvalidRange(header.into()))?;
+        .ok_or_else(|| S3FlyError::InvalidRange(header.into()))?
+        .trim();
     let (start_s, end_s) = spec
         .split_once('-')
         .ok_or_else(|| S3FlyError::InvalidRange(header.into()))?;
+    let start_s = start_s.trim();
+    let end_s = end_s.trim();
 
     let (start, end) = if start_s.is_empty() {
         let suffix: usize = end_s
@@ -1226,6 +1444,86 @@ fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usiz
         return Err(S3FlyError::InvalidRange(header.into()));
     }
     Ok((start, end))
+}
+
+#[cfg(test)]
+mod aws_chunked_tests {
+    use super::*;
+
+    fn framed(chunks: &[&str]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in chunks {
+            out.extend_from_slice(format!("{:x};chunk-signature=00\r\n", chunk.len()).as_bytes());
+            out.extend_from_slice(chunk.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0;chunk-signature=00\r\nx-amz-checksum-crc32=AAAAAA==\r\n\r\n");
+        out
+    }
+
+    fn streaming_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
+        headers
+    }
+
+    fn decode_stream(input: &[u8]) -> s3_fly_core::Result<Bytes> {
+        decode_aws_chunked_if_needed(&streaming_headers(), Bytes::copy_from_slice(input))
+    }
+
+    #[test]
+    fn decodes_multi_chunk_stream_with_signatures_and_trailer() {
+        let decoded =
+            decode_stream(&framed(&["Hello ", "aws-chunked", " world!"])).unwrap();
+        assert_eq!(decoded.as_ref(), b"Hello aws-chunked world!");
+    }
+
+    #[test]
+    fn empty_stream_decodes_to_empty() {
+        assert_eq!(decode_stream(&framed(&[])).unwrap(), Bytes::from_static(b""));
+    }
+
+    #[test]
+    fn rejects_malformed_streams() {
+        assert!(decode_stream(b"zz\r\nabc\r\n0\r\n\r\n").is_err());
+        assert!(decode_stream(b"ffffffffffffffff;chunk-signature=00\r\nabc\r\n").is_err());
+        assert!(decode_stream(b"5\r\nabc").is_err());
+        assert!(decode_stream(b"3\r\nabcXX0\r\n\r\n").is_err());
+        assert!(decode_stream(b"3\r\nabc\r\n").is_err());
+    }
+
+    #[test]
+    fn body_passes_through_without_streaming_headers() {
+        let literal = b"3;chunk-signature=00\r\nabc\r\n0;chunk-signature=00\r\n\r\n";
+        let plain = HeaderMap::new();
+        assert_eq!(
+            decode_aws_chunked_if_needed(&plain, Bytes::from_static(literal))
+                .unwrap()
+                .as_ref(),
+            literal.as_slice()
+        );
+
+        let mut encoding = HeaderMap::new();
+        encoding.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
+        assert_eq!(
+            decode_aws_chunked_if_needed(&encoding, Bytes::from_static(literal))
+                .unwrap()
+                .as_ref(),
+            b"abc".as_slice()
+        );
+
+        let mut streaming = HeaderMap::new();
+        streaming.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        assert_eq!(
+            decode_aws_chunked_if_needed(&streaming, Bytes::from_static(literal))
+                .unwrap()
+                .as_ref(),
+            b"abc".as_slice()
+        );
+    }
 }
 
 // =============================================================================
@@ -2593,6 +2891,7 @@ async fn fly_get_object(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((bucket, key)): Path<(String, String)>,
+    uri: Uri,
     Query(q): Query<PassQuery>,
 ) -> Response {
     let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
@@ -2600,16 +2899,90 @@ async fn fly_get_object(
         Err(resp) => return resp,
     };
     let clean_key = key.trim_start_matches('/');
+    let query = parse_query_map(&uri);
+
+    let head_meta = match state.hive.head_object(&bucket, clean_key, None) {
+        Ok(m) => m,
+        Err(e) => return s3_err_response(e, "/_fly/objects"),
+    };
+    if !viewer.can_view_object(&head_meta) {
+        return s3_err_response(
+            S3FlyError::AccessDenied("access denied for current viewer".into()),
+            "/_fly/objects",
+        );
+    }
+    if let Some(cond_resp) =
+        evaluate_read_preconditions(&headers, &head_meta, "/_fly/objects", false)
+    {
+        return cond_resp;
+    }
+
+    if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
+        if should_apply_range(&headers, &head_meta) {
+            let (start, end) = match parse_byte_range(range_hdr, head_meta.size as usize) {
+                Ok(r) => r,
+                Err(e) => return invalid_range_response(e, head_meta.size, "/_fly/objects"),
+            };
+            return match state
+                .hive
+                .get_object_range_for_viewer(
+                    &bucket,
+                    clean_key,
+                    None,
+                    start as u64,
+                    end as u64,
+                    &viewer,
+                )
+                .await
+            {
+                Ok((meta, slice, stripes_decoded)) => {
+                    let mut resp_headers = build_object_headers(&meta);
+                    insert_header(
+                        &mut resp_headers,
+                        "content-range",
+                        &format!("bytes {start}-{end}/{}", meta.size),
+                    );
+                    insert_header(&mut resp_headers, "content-length", &slice.len().to_string());
+                    insert_header(
+                        &mut resp_headers,
+                        "x-hive-stripes-decoded",
+                        &stripes_decoded.to_string(),
+                    );
+                    if let Some(disp) = query.get("response-content-disposition") {
+                        insert_header(&mut resp_headers, "content-disposition", disp);
+                    } else if query.contains_key("download") {
+                        let fname = clean_key.rsplit('/').next().unwrap_or(clean_key).replace('"', "");
+                        insert_header(
+                            &mut resp_headers,
+                            "content-disposition",
+                            &format!("attachment; filename=\"{fname}\""),
+                        );
+                    }
+                    (StatusCode::PARTIAL_CONTENT, resp_headers, slice).into_response()
+                }
+                Err(e) => s3_err_response(e, "/_fly/objects"),
+            };
+        }
+    }
+
     match state
         .hive
         .get_object_for_viewer(&bucket, clean_key, None, &viewer)
         .await
     {
         Ok((meta, data)) => {
-            let mut resp_headers = HeaderMap::new();
-            insert_header(&mut resp_headers, "content-type", &meta.content_type);
-            insert_header(&mut resp_headers, "etag", &meta.etag);
-            insert_header(&mut resp_headers, "x-amz-version-id", &meta.version_id);
+            let mut resp_headers = build_object_headers(&meta);
+            insert_header(&mut resp_headers, "content-length", &data.len().to_string());
+            if let Some(disp) = query.get("response-content-disposition") {
+                insert_header(&mut resp_headers, "content-disposition", disp);
+            } else if query.contains_key("download") {
+                let fname = clean_key.rsplit('/').next().unwrap_or(clean_key).replace('"', "");
+                insert_header(
+                    &mut resp_headers,
+                    "content-disposition",
+                    &format!("attachment; filename=\"{fname}\""),
+                );
+            }
             (StatusCode::OK, resp_headers, data).into_response()
         }
         Err(e) => s3_err_response(e, "/_fly/objects"),
@@ -3058,10 +3431,68 @@ mod tests {
     }
 
     #[test]
+    fn rejects_huge_decoded_content_length_without_preallocating_it() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        headers.insert(
+            "x-amz-decoded-content-length",
+            HeaderValue::from_str(&usize::MAX.to_string()).unwrap(),
+        );
+
+        // Valid framing of 4 bytes, but the client claims an enormous decoded
+        // length: must be a length-mismatch InvalidArgument, not an abort from
+        // Vec::with_capacity(usize::MAX).
+        let body = Bytes::from_static(b"4;chunk-signature=deadbeef\r\nabcd\r\n0\r\n\r\n");
+        assert!(matches!(
+            decode_aws_chunked_if_needed(&headers, body),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
     fn passes_through_normal_non_chunked_payload() {
         let headers = HeaderMap::new();
         let body = Bytes::from_static(b"4;not-aws-chunked\r\nhello");
         let decoded = decode_aws_chunked_if_needed(&headers, body.clone()).unwrap();
         assert_eq!(decoded, body);
+    }
+
+    #[test]
+    fn etag_matching_handles_wildcards_lists_and_weak_tags() {
+        assert!(etag_matches("*", "abc123", false));
+        assert!(etag_matches("\"abc123\"", "abc123", false));
+        assert!(etag_matches("\"other\", \"abc123\", \"third\"", "abc123", false));
+        assert!(!etag_matches("W/\"abc123\"", "abc123", false));
+        assert!(etag_matches("W/\"abc123\"", "abc123", true));
+        assert!(etag_matches("\"other\", W/\"abc123\"", "abc123", true));
+        assert!(!etag_matches("\"other\"", "abc123", true));
+    }
+
+    #[test]
+    fn http_date_parsing_supports_rfc9110_formats() {
+        let imf = parse_http_date("Tue, 08 Dec 2026 21:45:00 GMT").unwrap();
+        assert_eq!(format_http_date(imf), "Tue, 08 Dec 2026 21:45:00 GMT");
+        let rfc850 = parse_http_date("Tuesday, 08-Dec-26 21:45:00 GMT").unwrap();
+        assert_eq!(rfc850, imf);
+        let asctime = parse_http_date("Tue Dec  8 21:45:00 2026").unwrap();
+        assert_eq!(asctime, imf);
+        assert!(parse_http_date("not-a-valid-date").is_none());
+    }
+
+    #[test]
+    fn byte_range_parsing_covers_edge_cases() {
+        assert_eq!(parse_byte_range("bytes=0-4", 10).unwrap(), (0, 4));
+        assert_eq!(parse_byte_range("bytes= 5- ", 10).unwrap(), (5, 9));
+        assert_eq!(parse_byte_range("bytes=-3", 10).unwrap(), (7, 9));
+        assert_eq!(parse_byte_range("bytes=-999", 10).unwrap(), (0, 9));
+        assert_eq!(parse_byte_range("bytes=4-999", 10).unwrap(), (4, 9));
+        assert!(parse_byte_range("bytes=10-12", 10).is_err());
+        assert!(parse_byte_range("bytes=6-2", 10).is_err());
+        assert!(parse_byte_range("bytes=-0", 10).is_err());
+        assert!(parse_byte_range("bytes=0-0", 0).is_err());
+        assert!(parse_byte_range("items=0-5", 10).is_err());
     }
 }

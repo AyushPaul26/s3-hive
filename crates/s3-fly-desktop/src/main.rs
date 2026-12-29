@@ -21,8 +21,8 @@ use s3_fly_core::{
     StorageVisibility, ViewerContext,
 };
 use s3_fly_swarm::{
-    BrowseResponse, GroupOverview, ObjectPreview, OrganismStatus, P2pStatus, SearchResponse,
-    V3EngineStatus, VaultInfo,
+    BrowseResponse, FolderSyncRule, GroupOverview, ObjectPreview, OrganismStatus, P2pStatus,
+    SearchResponse, V3EngineStatus, VaultInfo,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -124,7 +124,10 @@ pub struct S3FlyDesktopApp {
     pub buckets: Vec<BucketConfig>,
     pub objects: Vec<ObjectMetadata>,
     pub groups: Vec<GroupOverview>,
+    pub sync_folders: Vec<FolderSyncRule>,
     pub selected_topology_group_id: Option<String>,
+    pub expanded_group_qr_id: Option<String>,
+    pub pending_delete: Option<(String, String)>,
     pub events: Vec<OrganismEvent>,
     pub toast_message: String,
     pub toast_is_error: bool,
@@ -161,6 +164,7 @@ impl S3FlyDesktopApp {
         let p2p_status = core.p2p_status();
         let vault_info = core.vault_info();
         let web_passcode_enabled = core.web_passcode_enabled();
+        let sync_folders = core.list_sync_folders();
         let v3_status = core.hive.v3_status();
 
         let app = Self {
@@ -213,9 +217,12 @@ impl S3FlyDesktopApp {
             buckets,
             objects,
             selected_topology_group_id: initial_topology_group_id,
+            expanded_group_qr_id: None,
+            pending_delete: None,
             groups,
+            sync_folders,
             events,
-            toast_message: "S3-Hive online — 11+ Nines Durability · Press Cmd+K to search or open Web UI".to_string(),
+            toast_message: String::new(),
             toast_is_error: false,
             share_link: None,
             anim_start: Instant::now(),
@@ -251,15 +258,13 @@ impl S3FlyDesktopApp {
             return;
         }
         self.mode = mode;
-        if mode == UserMode::Everyday
+        if (mode == UserMode::Everyday
             && !matches!(
                 self.active_tab,
                 NavTab::Buckets | NavTab::Groups | NavTab::Settings
-            )
-        {
-            self.active_tab = NavTab::Buckets;
-        } else if mode == UserMode::Simple
-            && matches!(self.active_tab, NavTab::Immune | NavTab::Api)
+            ))
+            || (mode == UserMode::Simple
+                && matches!(self.active_tab, NavTab::Immune | NavTab::Api))
         {
             self.active_tab = NavTab::Buckets;
         }
@@ -335,6 +340,7 @@ impl S3FlyDesktopApp {
         self.p2p_status = self.core.p2p_status();
         self.vault_info = self.core.vault_info();
         self.web_passcode_enabled = self.core.web_passcode_enabled();
+        self.sync_folders = self.core.list_sync_folders();
         self.v3_status = self.core.hive.v3_status();
         self.events = events;
     }
@@ -483,9 +489,45 @@ impl S3FlyDesktopApp {
             return;
         }
 
+        // Cmd+C / Ctrl+C copy active field contents to clipboard
+        if (ks.modifiers.platform || ks.modifiers.control) && ks.key.eq_ignore_ascii_case("c") {
+            let copied = self.active_buffer_mut().map(|b| b.clone()).unwrap_or_default();
+            if !copied.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied));
+                self.set_toast("Copied field text", false);
+                cx.notify();
+            }
+            return;
+        }
+
+        // Tab cycles across multi-field group form inputs
+        if ks.key == "tab" {
+            let next = match self.active_input {
+                ActiveInput::GroupName => Some(ActiveInput::GroupPassphrase),
+                ActiveInput::GroupPassphrase => {
+                    if self.group_form_mode == GroupFormMode::JoinPassphrase {
+                        Some(ActiveInput::GroupPeerHint)
+                    } else {
+                        Some(ActiveInput::GroupName)
+                    }
+                }
+                ActiveInput::GroupPeerHint => Some(ActiveInput::GroupName),
+                _ => None,
+            };
+            if let Some(target) = next {
+                self.active_input = target;
+                cx.notify();
+            }
+            return;
+        }
+
         if ks.key == "backspace" {
             if let Some(buf) = self.active_buffer_mut() {
-                buf.pop();
+                if ks.modifiers.platform || ks.modifiers.control || ks.modifiers.alt {
+                    buf.clear();
+                } else {
+                    buf.pop();
+                }
             }
             if self.active_input == ActiveInput::Search {
                 let viewer = self.current_viewer();
@@ -505,6 +547,7 @@ impl S3FlyDesktopApp {
                         self.action_select_preview(&first_file.key, cx);
                     } else if let Some(first_dir) = self.search_results.folders.first().cloned() {
                         self.action_close_search(cx);
+                        self.active_scope = StorageVisibility::Common;
                         self.action_select_bucket(&first_dir.bucket, &first_dir.prefix, cx);
                     } else if let Some(first_b) = self.search_results.buckets.first().cloned() {
                         self.action_close_search(cx);
@@ -515,7 +558,9 @@ impl S3FlyDesktopApp {
                 ActiveInput::NewSpace => self.action_submit_new_space(cx),
                 ActiveInput::GroupName
                 | ActiveInput::GroupPassphrase
-                | ActiveInput::GroupPeerHint => self.action_submit_group_form(cx),
+                | ActiveInput::GroupPeerHint => {
+                    let _ = self.action_submit_group_form(cx);
+                }
                 ActiveInput::PollinatorName => self.action_submit_pollinator_pass(cx),
                 ActiveInput::VaultRecover => self.action_submit_vault_recover(cx),
                 ActiveInput::WebPasscode => self.action_submit_web_passcode(cx),
@@ -884,7 +929,7 @@ impl S3FlyDesktopApp {
         cx.notify();
     }
 
-    pub fn action_submit_group_form(&mut self, cx: &mut Context<Self>) {
+    pub fn action_submit_group_form(&mut self, cx: &mut Context<Self>) -> bool {
         let name = self.input_group_name.trim().to_string();
         let pass = self.input_group_pass.trim().to_string();
         let peer = self.input_group_peer.trim().to_string();
@@ -893,10 +938,10 @@ impl S3FlyDesktopApp {
                 if name.is_empty() {
                     self.set_toast("Enter a Group Name to create", true);
                     cx.notify();
-                    return;
+                    return false;
                 }
                 let pass_opt = if pass.is_empty() { None } else { Some(pass.as_str()) };
-                match self.core.create_group_with_passphrase(&name, pass_opt) {
+                let ok = match self.core.create_group_with_passphrase(&name, pass_opt) {
                     Ok(ov) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(ov.magnet_uri.clone()));
                         self.input_group_name.clear();
@@ -904,22 +949,62 @@ impl S3FlyDesktopApp {
                         self.active_input = ActiveInput::None;
                         self.set_toast(
                             format!(
-                                "Created group '{}' & copied s3fly:// internet invite link!",
+                                "Created group '{}' and copied invite link",
                                 ov.group.name
                             ),
                             false,
                         );
+                        true
                     }
-                    Err(e) => self.set_toast(e, true),
-                }
+                    Err(e) => {
+                        self.set_toast(e, true);
+                        false
+                    }
+                };
                 self.refresh();
                 cx.notify();
+                ok
             }
             GroupFormMode::JoinPassphrase => {
-                if name.is_empty() || pass.is_empty() {
-                    self.set_toast("Enter both Group Name and Passphrase to join", true);
+                if name.starts_with("s3fly://join?")
+                    || name.starts_with("s3hive://join?")
+                    || name.starts_with("magnet:?")
+                {
+                    let normalized = if name.starts_with("s3hive://") {
+                        name.replacen("s3hive://", "s3fly://", 1)
+                    } else {
+                        name
+                    };
+                    let rx = self.core.spawn_join_group_magnet(normalized);
+                    self.input_group_name.clear();
+                    self.input_group_pass.clear();
+                    self.input_group_peer.clear();
+                    self.active_input = ActiveInput::None;
+                    self.set_toast("Connecting via pasted invite link...", false);
                     cx.notify();
-                    return;
+                    let entity = cx.entity().downgrade();
+                    cx.spawn(async move |_, cx| {
+                        if let Ok(res) = rx.await {
+                            let _ = entity.update(cx, |this, cx| {
+                                match res {
+                                    Ok(msg) => this.set_toast(msg, false),
+                                    Err(e) => this.set_toast(e, true),
+                                }
+                                this.refresh();
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                    return true;
+                }
+                if name.is_empty() || pass.is_empty() {
+                    self.set_toast(
+                        "Enter Group Name + Password, or paste an s3fly://join?... link",
+                        true,
+                    );
+                    cx.notify();
+                    return false;
                 }
                 let peer_opt = if peer.is_empty() { None } else { Some(peer) };
                 let rx = self.core.spawn_join_group_passphrase(name, pass, peer_opt);
@@ -943,6 +1028,7 @@ impl S3FlyDesktopApp {
                     }
                 })
                 .detach();
+                true
             }
         }
     }
@@ -1026,6 +1112,9 @@ impl S3FlyDesktopApp {
         if self.core.active_transfer().is_some() {
             return 0.85;
         }
+        if self.core.active_syncs().iter().any(|s| s.stage != "synced") {
+            return 0.72;
+        }
         match self.burst_until {
             Some(until) => {
                 let now = Instant::now();
@@ -1092,6 +1181,12 @@ impl S3FlyDesktopApp {
                 node
             })
             .collect();
+
+        for n in &self.nodes {
+            if !out.iter().any(|existing| existing.id == n.id) {
+                out.push(n.clone());
+            }
+        }
 
         out.sort_by(|a, b| {
             let a_local = a.id == *local_id;
@@ -1223,19 +1318,22 @@ impl S3FlyDesktopApp {
         key: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.active_scope != StorageVisibility::Common {
+            self.set_toast(
+                "Only Shared Drive files can be shared externally (Private Lockbox and Local files stay on your devices)",
+                true,
+            );
+            cx.notify();
+            return;
+        }
         let (download_url, preview_url) = self.core.presign_object_links(bucket, key);
         let (hive_name, hive_invite_uri) = match self.core.hive_share_context(bucket) {
             Some((name, uri)) => (Some(name), Some(uri)),
             None => (None, None),
         };
-        let clip_target = hive_invite_uri
-            .clone()
-            .unwrap_or_else(|| download_url.clone());
-        cx.write_to_clipboard(ClipboardItem::new_string(clip_target));
+        cx.write_to_clipboard(ClipboardItem::new_string(download_url.clone()));
         let msg = if let Some(ref hn) = hive_name {
-            format!(
-                "Copied Hive invite link for '{hn}' (members open '{key}' via Hive Name + Passcode; Wi-Fi link also ready)"
-            )
+            format!("Copied 5-min Wi-Fi download link for '{key}' (or copy Hive invite for '{hn}')")
         } else {
             format!("Copied 5-min Wi-Fi download link for '{key}'")
         };
@@ -1329,9 +1427,123 @@ impl S3FlyDesktopApp {
         .detach();
     }
 
+    pub(crate) fn action_request_or_confirm_delete(
+        &mut self,
+        bucket: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .pending_delete
+            .as_ref()
+            .is_some_and(|(b, k)| b == bucket && k == key)
+        {
+            self.action_delete_object(bucket, key, cx);
+        } else {
+            self.pending_delete = Some((bucket.to_string(), key.to_string()));
+            self.set_toast(format!("Click 'Confirm' to permanently delete '{key}'"), true);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn action_delete_object(&mut self, bucket: &str, key: &str, cx: &mut Context<Self>) {
+        self.pending_delete = None;
+        if self.selected_preview_key.as_deref() == Some(key) {
+            self.selected_preview_key = None;
+            self.selected_preview = None;
+        }
         match self.core.delete_object(bucket, key) {
             Ok(msg) => self.set_toast(msg, false),
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub(crate) fn action_pick_and_add_sync_folder(&mut self, cx: &mut Context<Self>) {
+        let bucket = self.selected_bucket.clone();
+        let scope = if self.active_scope == StorageVisibility::LocalOnly {
+            StorageVisibility::Common
+        } else {
+            self.active_scope
+        };
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(SharedString::from(format!("Choose folder to sync with {bucket}"))),
+        });
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = entity.update(cx, |this, cx| {
+                        match this.core.add_sync_folder(path, &bucket, scope) {
+                            Ok(rule) => {
+                                let rid = rule.id.clone();
+                                this.set_toast(
+                                    format!("Added sync folder '{}'", rule.local_path.display()),
+                                    false,
+                                );
+                                this.refresh();
+                                this.action_run_sync_folder(rid, cx);
+                            }
+                            Err(e) => {
+                                this.set_toast(e, true);
+                                cx.notify();
+                            }
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn action_toggle_sync_folder(
+        &mut self,
+        rule_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match self.core.toggle_sync_folder(rule_id, enabled) {
+            Ok(rule) => self.set_toast(
+                if rule.enabled {
+                    "Resumed folder sync".to_string()
+                } else {
+                    "Paused folder sync".to_string()
+                },
+                false,
+            ),
+            Err(e) => self.set_toast(e, true),
+        }
+        self.refresh();
+        cx.notify();
+    }
+
+    pub(crate) fn action_run_sync_folder(&mut self, rule_id: String, cx: &mut Context<Self>) {
+        let rx = self.core.spawn_sync_folder(rule_id);
+        self.set_toast("Syncing folder with Hive...", false);
+        cx.notify();
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(res) = rx.await {
+                let _ = entity.update(cx, |this, cx| {
+                    match res {
+                        Ok(msg) => this.set_toast(msg, false),
+                        Err(e) => this.set_toast(e, true),
+                    }
+                    this.refresh();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn action_remove_sync_folder(&mut self, rule_id: &str, cx: &mut Context<Self>) {
+        match self.core.remove_sync_folder(rule_id) {
+            Ok(()) => self.set_toast("Removed sync folder rule (local files untouched)", false),
             Err(e) => self.set_toast(e, true),
         }
         self.refresh();
@@ -1349,15 +1561,6 @@ impl S3FlyDesktopApp {
 
     pub(crate) fn action_toggle_encryption(&mut self, bucket: &str, cx: &mut Context<Self>) {
         match self.core.toggle_encryption(bucket) {
-            Ok(msg) => self.set_toast(msg, false),
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
-        cx.notify();
-    }
-
-    pub(crate) fn action_hot_add_host(&mut self, cx: &mut Context<Self>) {
-        match self.core.hot_add_host() {
             Ok(msg) => self.set_toast(msg, false),
             Err(e) => self.set_toast(e, true),
         }
@@ -1435,24 +1638,6 @@ impl S3FlyDesktopApp {
     // BitTorrent Swarm Group Actions
     // =========================================================================
 
-    pub(crate) fn action_create_group(&mut self, cx: &mut Context<Self>) {
-        match self.core.create_next_group() {
-            Ok(ov) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(ov.magnet_uri.clone()));
-                self.set_toast(
-                    format!(
-                        "Created group '{}' & copied s3fly:// invite link to clipboard",
-                        ov.group.name
-                    ),
-                    false,
-                );
-            }
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
-        cx.notify();
-    }
-
     pub(crate) fn action_join_group_from_clipboard(&mut self, cx: &mut Context<Self>) {
         let clip_text = cx
             .read_from_clipboard()
@@ -1469,27 +1654,6 @@ impl S3FlyDesktopApp {
         }
         let rx = self.core.spawn_join_group_magnet(trimmed);
         self.set_toast("Connecting to group peers & pulling BitTorrent metadata...", false);
-        cx.notify();
-        let entity = cx.entity().downgrade();
-        cx.spawn(async move |_, cx| {
-            if let Ok(res) = rx.await {
-                let _ = entity.update(cx, |this, cx| {
-                    match res {
-                        Ok(msg) => this.set_toast(msg, false),
-                        Err(e) => this.set_toast(e, true),
-                    }
-                    this.refresh();
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn action_add_group_device(&mut self, group_id: &str, cx: &mut Context<Self>) {
-        let rx = self.core.spawn_add_group_device(group_id.to_string());
-        self.set_toast("Connecting new device & syncing group pieces...", false);
         cx.notify();
         let entity = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
@@ -1578,11 +1742,13 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // Centered Apple/Google Spotlight Search Pill
+        // Centered responsive Apple/Google Spotlight Search Pill
         let spotlight = div()
             .id("ev-spotlight-search")
             .cursor_pointer()
-            .w(px(360.0))
+            .flex_1()
+            .min_w_0()
+            .max_w(px(360.0))
             .px_4()
             .py(px(8.0))
             .rounded_full()
@@ -1600,12 +1766,16 @@ impl S3FlyDesktopApp {
             }))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(rgb(LIGHT_INK_MUTED))
                     .child("Search files, photos, and folders…"),
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(5.0))
@@ -1675,6 +1845,7 @@ impl S3FlyDesktopApp {
             .w_full()
             .h(px(58.0))
             .flex_shrink_0()
+            .overflow_hidden()
             .bg(rgb(LIGHT_SIDEBAR))
             .border_b_1()
             .border_color(rgba(LIGHT_RIM_SUBTLE))
@@ -2186,6 +2357,7 @@ impl S3FlyDesktopApp {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
                     .p_3()
@@ -2253,11 +2425,13 @@ impl S3FlyDesktopApp {
     // =========================================================================
 
     fn render_top_chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Centered Apple Spotlight Search Pill (same calm focal anchor as Everyday mode)
+        // Centered responsive Apple Spotlight Search Pill
         let spotlight = div()
             .id("top-search-trigger")
             .cursor_pointer()
-            .w(px(340.0))
+            .flex_1()
+            .min_w_0()
+            .max_w(px(340.0))
             .px_4()
             .py(px(7.0))
             .rounded_full()
@@ -2275,12 +2449,16 @@ impl S3FlyDesktopApp {
             }))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(rgb(INK_MUTED))
                     .child("Search files, spaces, or hives..."),
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .px(px(6.0))
                     .py(px(1.5))
                     .rounded(px(5.0))
@@ -2316,7 +2494,7 @@ impl S3FlyDesktopApp {
                     .py(px(5.0))
                     .rounded_full()
                     .bg(if act {
-                        rgb(SURFACE_CARD).into()
+                        rgb(SURFACE_CARD)
                     } else {
                         rgba(0x00000000)
                     })
@@ -2987,6 +3165,7 @@ impl S3FlyDesktopApp {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
             .p_3()
@@ -3284,7 +3463,176 @@ impl S3FlyDesktopApp {
             .child(bottom_card)
     }
 
+    /// Compact non-blocking live transfer & shard burst-sync dock shown across all non-Files views
+    /// so drag-and-drop uploads, downloads, and background shard pushes always surface live feedback.
+    fn render_global_transfer_dock(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.active_tab == NavTab::Buckets {
+            return None;
+        }
+        let transfer = self.core.active_transfer();
+        let in_flight_sync = self
+            .core
+            .active_syncs()
+            .into_iter()
+            .find(|s| s.stage != "synced");
+
+        let (title, detail, pct, accent) = if let Some(tp) = transfer {
+            (
+                tp.title,
+                tp.detail,
+                tp.fraction.clamp(0.0, 1.0),
+                ACCENT_BLUE,
+            )
+        } else if let Some(sp) = in_flight_sync {
+            let stage_lbl = if sp.stage == "rebalancing" {
+                "Optimizing durability placement...".to_string()
+            } else {
+                format!(
+                    "Burst-syncing {}/{} shards across Hive",
+                    sp.shards_pushed, sp.shards_total
+                )
+            };
+            (
+                sp.key,
+                stage_lbl,
+                f64::from(sp.fraction.clamp(0.0, 1.0)),
+                ACCENT_CYAN,
+            )
+        } else {
+            return None;
+        };
+
+        Some(
+            div()
+                .id("global-transfer-dock")
+                .cursor_pointer()
+                .flex_shrink_0()
+                .px_6()
+                .py_3()
+                .bg(rgb(SURFACE_CARD))
+                .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                .border_t_1()
+                .border_color(rgba(TINT_BLUE_BD))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_tab = NavTab::Buckets;
+                    this.refresh();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w(px(7.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(accent)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!("{title} · {detail}")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(accent))
+                                        .whitespace_nowrap()
+                                        .child(format!("{:.0}%", pct * 100.0)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .whitespace_nowrap()
+                                        .child("View in Files →"),
+                                ),
+                        ),
+                )
+                .child(progress_meter(pct, accent))
+                .into_any_element(),
+        )
+    }
+
     fn render_status_bar(&self) -> impl IntoElement {
+        let live_transfer_lbl = if let Some(tp) = self.core.active_transfer() {
+            Some(format!("Transfer {:.0}%", tp.fraction.clamp(0.0, 1.0) * 100.0))
+        } else {
+            let active_cnt = self
+                .core
+                .active_syncs()
+                .iter()
+                .filter(|s| s.stage != "synced")
+                .count();
+            if active_cnt > 0 {
+                Some(format!("Syncing {active_cnt} object(s)"))
+            } else {
+                None
+            }
+        };
+
+        let mut right_meta = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .flex_shrink_0();
+        if let Some(lbl) = live_transfer_lbl {
+            right_meta = right_meta.child(soft_chip(lbl, TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE));
+        }
+        right_meta = right_meta.child(
+            div()
+                .text_xs()
+                .text_color(rgb(INK_MUTED))
+                .whitespace_nowrap()
+                .flex_shrink_0()
+                .child(if self.is_everyday() {
+                    format!(
+                        "Encrypted & backed up across {} device{}",
+                        self.status.alive_nodes,
+                        if self.status.alive_nodes == 1 { "" } else { "s" }
+                    )
+                } else if self.is_tech() {
+                    format!(
+                        "p99 {:.2}ms  ·  {} heals  ·  Metal 3D",
+                        self.status.latency.p99_ms, self.status.total_heals
+                    )
+                } else {
+                    "S3-Hive  ·  Encrypted & Self-Healing".to_string()
+                }),
+        );
+
         div()
             .h(px(32.0))
             .flex_shrink_0()
@@ -3331,27 +3679,7 @@ impl S3FlyDesktopApp {
                             .child(self.toast_message.clone()),
                     ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(INK_MUTED))
-                    .whitespace_nowrap()
-                    .flex_shrink_0()
-                    .child(if self.is_everyday() {
-                        format!(
-                            "Encrypted & backed up across {} device{}",
-                            self.status.alive_nodes,
-                            if self.status.alive_nodes == 1 { "" } else { "s" }
-                        )
-                    } else if self.is_tech() {
-                        format!(
-                            "p99 {:.2}ms  ·  {} heals  ·  Metal 3D",
-                            self.status.latency.p99_ms, self.status.total_heals
-                        )
-                    } else {
-                        "S3-Hive  ·  Encrypted & Self-Healing".to_string()
-                    }),
-            )
+            .child(right_meta)
     }
 
     /// Floating Cmd+K Global Search Window Overlay (searches readable Files, Folders, Spaces & Groups!)
@@ -3374,6 +3702,7 @@ impl S3FlyDesktopApp {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
             .p_3()
@@ -3534,6 +3863,7 @@ impl S3FlyDesktopApp {
                         .gap_3()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_close_search(cx);
+                            this.active_scope = StorageVisibility::Common;
                             this.action_select_bucket(&b, &p, cx);
                         }))
                         .child(
@@ -3629,6 +3959,7 @@ impl S3FlyDesktopApp {
                     .child(format!("SWARM GROUPS ({})", sr.groups.len())),
             );
             for (idx, g) in sr.groups.iter().enumerate() {
+                let gid_hit = g.id.clone();
                 results = results.child(
                     div()
                         .id(SharedString::from(format!("sr-grp-{idx}")))
@@ -3643,8 +3974,9 @@ impl S3FlyDesktopApp {
                         .items_center()
                         .justify_between()
                         .gap_3()
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_close_search(cx);
+                            this.selected_topology_group_id = Some(gid_hit.clone());
                             this.active_tab = NavTab::Groups;
                             this.refresh();
                             cx.notify();
@@ -3707,6 +4039,7 @@ impl S3FlyDesktopApp {
                     .flex()
                     .flex_col()
                     .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
                         this.focus_input(ActiveInput::Search, window, cx);
                     }))
                     // Search Input Row
@@ -3831,8 +4164,95 @@ impl Render for S3FlyDesktopApp {
             .min_w_0()
             .min_h_0()
             .child(stage);
+        if let Some(dock) = self.render_global_transfer_dock(cx) {
+            main_col = main_col.child(dock);
+        }
         if self.is_tech() {
             main_col = main_col.child(self.render_status_bar());
+        } else if !self.toast_message.is_empty() {
+            let toast_bg = if self.toast_is_error {
+                rgba(if ev { APPLE_RED_TINT } else { TINT_RED_BG })
+            } else {
+                rgb(if ev { LIGHT_CARD } else { SURFACE_CARD })
+            };
+            let toast_fg = if self.toast_is_error {
+                if ev { APPLE_RED } else { ACCENT_ROSE }
+            } else if ev {
+                LIGHT_INK_PRIMARY
+            } else {
+                INK_PRIMARY
+            };
+            let toast_dot = if self.toast_is_error {
+                if ev { APPLE_RED } else { ACCENT_ROSE }
+            } else if ev {
+                APPLE_GREEN
+            } else {
+                ACCENT_EMERALD
+            };
+            let toast_bd = if self.toast_is_error {
+                rgba(TINT_RED_BD)
+            } else {
+                rgba(if ev { LIGHT_RIM } else { RIM_SUBTLE })
+            };
+            main_col = main_col.child(
+                div()
+                    .flex_shrink_0()
+                    .px_6()
+                    .py_2()
+                    .bg(toast_bg)
+                    .border_t_1()
+                    .border_color(toast_bd)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(rgb(toast_dot)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(toast_fg))
+                                    .child(self.toast_message.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("toast-dismiss")
+                            .cursor_pointer()
+                            .flex_shrink_0()
+                            .px_2()
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(toast_fg))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toast_message.clear();
+                                cx.notify();
+                            }))
+                            .child("Dismiss"),
+                    ),
+            );
         }
 
         let top_el = if ev {
